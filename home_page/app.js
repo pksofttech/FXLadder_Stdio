@@ -7,13 +7,12 @@
 const SITE_CONFIG = {
   version: "v0.2.0",
   githubRepoUrl: "https://github.com/pksofttech/FXLadder_Stdio",
+  pksFactorySimUrl: "https://pksofttech.github.io/pks_factory_simulator/",
   releasesUrl: "#download",
   windowsDownloadUrl:
     "https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.2.0-x86_64-pc-windows-msvc.zip",
   linuxDownloadUrl:
     "https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.2.0-x86_64-unknown-linux-gnu.tar.gz",
-  firmwareUf2Url:
-    "https://github.com/pksofttech/FXLadder_Stdio/raw/main/docs/pico_fx1n_v108_tx0_rx1.uf2",
 
   // ข้อมูลรับบริจาค / Support & Donate
   promptPayQrImage: "assets/promptpay-qr.svg",
@@ -38,30 +37,30 @@ const I18N = {
     nav_features: "ฟีเจอร์เด่น",
     nav_whatsnew: "ใหม่ใน v0.2.0",
     nav_getting_started: "เริ่มต้นใช้งาน",
-    nav_hardware: "ฮาร์ดแวร์ & พิน",
+    nav_hardware: "ฮาร์ดแวร์ FX3U",
     nav_examples: "ตัวอย่างวงจร",
     nav_roadmap: "แผนพัฒนา",
     nav_download: "ดาวน์โหลด",
     nav_report: "แจ้งปัญหา",
     nav_donate: "☕ สนับสนุนผู้พัฒนา",
 
-    hero_badge: "Mitsubishi FX3U / FX1N Ladder IDE & Factory I/O Bridge",
+    hero_badge: "Mitsubishi FX3U / FX3U Clone Ladder IDE & PKS Factory Simulator Bridge",
     status_prerelease_short: "สถานะ: ปรับปรุงก่อนปล่อยออกอย่างเป็นทางการ",
     status_prerelease_tag: "PRE-RELEASE",
     status_prerelease_desc: "ปรับปรุงก่อนปล่อยออกอย่างเป็นทางการ — รุ่นทดสอบสำหรับตรวจสอบความเสถียรและฟีเจอร์ก่อนเปิดตัวเวอร์ชันสมบูรณ์",
     hero_title_1: "ออกแบบวงจร PLC Ladder",
-    hero_title_2: "คอมไพล์ FX3U จำลอง และเชื่อมต่อ Factory I/O",
+    hero_title_2: "คอมไพล์ FX3U จำลอง และเชื่อมต่อ PKS Factory Simulator",
     hero_desc:
-      "FXLadder Studio โดย pksofttech.org — ซอฟต์แวร์ออกแบบ คอมไพล์ และจำลองวงจร PLC Ladder Diagram และ Instruction List (.il) สำหรับ Mitsubishi FX3U-40MT / Pico-PLC-FX1N พัฒนาด้วย Rust ล้วน รองรับ 75 คำสั่ง FNC, FX Serial Online Monitor และสะพานเชื่อมต่อ Factory I/O ผ่าน Modbus TCP ในตัว",
+      "FXLadder Studio โดย pksofttech.org — ซอฟต์แวร์ออกแบบ คอมไพล์ และจำลองวงจร PLC Ladder Diagram และ Instruction List (.il) สำหรับบอร์ด Mitsubishi FX3U และ FX3U Clone (FX3U-14MT/24MT/40MT) พัฒนาด้วย Rust ล้วน รองรับ 75 คำสั่ง FNC, FX Serial Online Monitor (38400 7E1) และเชื่อมต่อ PKS Factory Simulator ผ่าน Modbus TCP ในตัว",
     btn_download_now: "⬇ ดาวน์โหลดฟรี (GitHub Releases)",
     btn_quickstart: "🚀 คู่มือเริ่มต้นใช้งาน",
     btn_support_dev: "💖 ร่วมบริจาคสนับสนุน",
 
     stat_1_val: "75 FNC",
     stat_1_lbl: "คำสั่งประยุกต์ FX3U ครบ 9 หมวด",
-    stat_2_val: "FX3U · FX1N",
-    stat_2_lbl: "คอมไพล์/ดีคอมไพล์ Pure Rust (0x805C)",
-    stat_3_val: "Factory I/O",
+    stat_2_val: "FX3U Clone",
+    stat_2_lbl: "รองรับ 14MT / 24MT / 40MT (0x805C)",
+    stat_3_val: "PKS Factory Sim",
     stat_3_lbl: "Modbus TCP Client & Server ในตัว",
 
     sim_window_title: "FXLadder Studio — Live Interactive Preview (ลองคลิกปุ่มด้านล่าง!)",
@@ -69,30 +68,31 @@ const I18N = {
     sim_hint: "💡 คลิกปุ่ม X0 (START) หรือ X1 (STOP) เพื่อทดลองจำลองกระแสไหลบนหน้าเว็บ:",
 
     feat_tag: "KEY CAPABILITIES",
-    feat_title: "ครบเครื่องเรื่อง Mitsubishi FX3U / FX1N ในโปรแกรมเดียว",
-    feat_subtitle: "ออกแบบมาเพื่องานการเรียนการสอน PLC, การเชื่อมต่อบอร์ด FX3U-40MT / Pico-PLC-FX1N และการจำลองสายการผลิต 3 มิติร่วมกับ Factory I/O",
+    feat_title: "ครบเครื่องเรื่อง Mitsubishi FX3U / FX3U Clone ในโปรแกรมเดียว",
+    feat_subtitle: "ออกแบบมาเพื่องานการเรียนการสอน PLC, การเชื่อมต่อบอร์ด FX3U-14MT / 24MT / 40MT และจำลองสายการผลิต 3 มิติร่วมกับ PKS Factory Simulator",
 
     f1_title: "Ladder Diagram & .il IDE (4 Schematic Styles)",
     f1_desc: "วาดวงจร Ladder ความเร็วสูงพร้อมแปลงไป-กลับ Instruction List (.il) รองรับ 4 สไตล์สัญลักษณ์ (IEC 61131-3, JIC / NEMA, European DIN / JIS, Push Button & Pilot Lamp), Multi-line Comments, Global Symbol Table และธีม Light / Dark",
     f2_title: "75 FX3U Applied Instructions (FNC)",
     f2_desc: "รองรับคำสั่งประยุกต์ FX3U ครบ 75 คำสั่งใน 9 หมวด ทั้ง Data Move & Block, Compare, Math, Bitwise & Rotate, FIFO/Shift, Program Flow, Motion/PWM (PLSY/PWM/DRVI), RTC (TRD/TWR) และ RS-485/Modbus/Inverter (ADPRW/RS/IVWR)",
     f3_title: "Real-Time Simulator & FX Online Monitor",
-    f3_desc: "จำลองวงจรออฟไลน์พร้อมไฮไลต์กระแสไฟไหล (Run/Stop, Single Step) หรือเชื่อมต่อ FX3U-40MT / Pico-PLC-FX1N ผ่าน USB-CDC (38400 7E1) สำหรับ Download, Upload, Online Monitor, Parameter Header (0x8000..0x805B) และ RTC Sync (D8013..D8019)",
-    f4_title: "Pure Rust FX3U-40MT / FX1N Compiler & Decompiler",
-    f4_desc: "คอมไพล์วงจรเป็น FX Machine Code (เริ่มที่แอดเดรส 0x805C สูงสุด 4,000 bytes) และดีคอมไพล์กลับจากบอร์ด PLC เป็นผัง Ladder Diagram ได้แบบ Round-trip พร้อมรองรับ Device Map มาตรฐาน X0..X27, Y0..Y17, M0..M511, T0..T255, C0..C199, D0..D7999",
-    f5_title: "Factory I/O — Dual-Role Modbus TCP Bridge",
-    f5_desc: "เขียนด้วย Pure std::net (Zero external dependencies) รองรับทั้ง Modbus TCP Client และ Modbus TCP Server (ค่าเริ่มต้น 127.0.0.1:1502) เชื่อมต่อ Factory I/O โดยตรงผ่าน X0..X27 (DI), Y0..Y17 (DO), D100.. (AI), D200.. (AO)",
-    f6_title: "Safety-Checked Auto-Updater & Pico-PLC-FX1N",
-    f6_desc: "มีระบบอัปเดตอัตโนมัติพร้อม Safety Lock ป้องกันการอัปเดตระหว่าง Online Monitor, Simulation หรือเมื่อไฟล์ยังไม่บันทึก รองรับ GitHub Releases / latest.json และมาพร้อมเฟิร์มแวร์ Pico-PLC-FX1N (.uf2)",
+    f3_desc: "จำลองวงจรออฟไลน์พร้อมไฮไลต์กระแสไฟไหล (Run/Stop, Single Step) หรือเชื่อมต่อบอร์ด Mitsubishi FX3U / FX3U Clone ผ่านพอร์ต RS-232 / USB-to-RS232 (38400 7E1) สำหรับ Download, Upload และ Online Monitor แบบเรียลไทม์",
+    f4_title: "Pure Rust FX3U / FX3U Clone Compiler & Decompiler",
+    f4_desc: "คอมไพล์วงจรเป็น FX Machine Code (เริ่มที่แอดเดรส 0x805C สูงสุด 4,000 bytes) และดีคอมไพล์กลับจากบอร์ด PLC เป็นผัง Ladder Diagram ได้แบบ Round-trip รองรับ Device Map มาตรฐาน X0..X27, Y0..Y17, M0..M511, T0..T255, C0..C199, D0..D7999",
+    f5_title: "PKS Factory Simulator — Dual-Role Modbus TCP Bridge",
+    f5_desc: "เขียนด้วย Pure std::net (Zero external dependencies) รองรับทั้ง Modbus TCP Client และ Modbus TCP Server (ค่าเริ่มต้น 127.0.0.1:1502) เชื่อมต่อ PKS Factory Simulator โดยตรงผ่าน X0..X27 (DI), Y0..Y17 (DO), D100.. (AI), D200.. (AO)",
+    f5_link: "เปิด PKS Factory Simulator ↗",
+    f6_title: "Safety-Checked Auto-Updater & Hardware Utilities",
+    f6_desc: "ระบบอัปเดตอัตโนมัติพร้อม Safety Lock ป้องกันการอัปเดตระหว่าง Online Monitor, Simulation หรือเมื่อไฟล์ยังไม่บันทึก พร้อมเครื่องมือแก้ไข PLC Parameter Header (0x8000..0x805B) และซิงก์นาฬิกา RTC (D8013..D8019)",
 
     wn_tag: "WHAT'S NEW IN v0.2.0",
     wn_badge: "v0.2.0 PRE-RELEASE",
     wn_title: "มีอะไรใหม่ในเวอร์ชัน v0.2.0",
-    wn_subtitle: "ก้าวสู่ IDE สำหรับ Mitsubishi FX3U-40MT / Pico-PLC-FX1N เต็มรูปแบบ พร้อม 75 คำสั่ง FNC, Factory I/O Modbus TCP Bridge, 4 สไตล์สัญลักษณ์ และชุดตัวอย่าง 12 ไฟล์ .il",
-    wn1_title: "FX3U-40MT Compiler & 75 FNC Instructions",
-    wn1_desc: "คอมไพเลอร์และดีคอมไพเลอร์ FX3U/FX1N ด้วย Pure Rust รองรับ 75 คำสั่งประยุกต์ครบ 9 หมวด พร้อมตรวจสอบโครงสร้าง Rung (STRICT_EDITOR) ก่อนคอมไพล์ลงหน่วยความจำ 0x805C",
-    wn2_title: "Factory I/O Dual-Role Modbus TCP Bridge",
-    wn2_desc: "เชื่อมต่อโปรแกรมจำลองโรงงาน Factory I/O ได้ทันทีทั้งโหมด Client และ Server (127.0.0.1:1502) พร้อมตัวอย่างฉาก 17_factory_io_from_a_to_b.il และอีก 11 ตัวอย่างมาตรฐาน",
+    wn_subtitle: "ก้าวสู่ IDE สำหรับบอร์ด Mitsubishi FX3U / FX3U Clone เต็มรูปแบบ พร้อม 75 คำสั่ง FNC, PKS Factory Simulator Modbus TCP Bridge, 4 สไตล์สัญลักษณ์ และชุดตัวอย่าง 12 ไฟล์ .il",
+    wn1_title: "FX3U / FX3U Clone Compiler & 75 FNC Instructions",
+    wn1_desc: "คอมไพเลอร์และดีคอมไพเลอร์ FX3U ด้วย Pure Rust รองรับ 75 คำสั่งประยุกต์ครบ 9 หมวด พร้อมตรวจสอบโครงสร้าง Rung (STRICT_EDITOR) ก่อนคอมไพล์ลงหน่วยความจำ 0x805C",
+    wn2_title: "PKS Factory Simulator Dual-Role Modbus TCP Bridge",
+    wn2_desc: "เชื่อมต่อโปรแกรมจำลองโรงงาน PKS Factory Simulator ได้ทันทีทั้งโหมด Client และ Server (127.0.0.1:1502) พร้อมตัวอย่างฉาก From A to B และอีก 11 ตัวอย่างมาตรฐาน",
     wn3_title: "4 Schematic Styles & Modern Dark/Light UI",
     wn3_desc: "สลับการแสดงผลวงจรได้ 4 มาตรฐาน (IEC 61131-3, JIC/NEMA, European DIN/JIS, Push Button & Pilot Lamp) พร้อมระบบ Copy/Paste, PLC Parameter Editor และ RTC Sync",
     ide_win_title: "FXLadder Studio v0.2.0 — Modern Dark Canvas & STRICT_EDITOR Preview",
@@ -102,7 +102,7 @@ const I18N = {
 
     start_tag: "GETTING STARTED",
     start_title: "เริ่มต้นใช้งาน FXLadder Studio ใน 4 ขั้นตอน",
-    start_subtitle: "เปิดโปรแกรมพร้อมเขียนวงจร FX3U / FX1N ทดสอบด้วย Simulator หรือเชื่อมต่อ Factory I/O และบอร์ด PLC จริงได้ทันที",
+    start_subtitle: "เปิดโปรแกรมพร้อมเขียนวงจร FX3U / FX3U Clone ทดสอบด้วย Simulator หรือเชื่อมต่อ PKS Factory Simulator และบอร์ด PLC จริงได้ทันที",
 
     s1_title: "ดาวน์โหลดและเปิดโปรแกรม",
     s1_desc: "ดาวน์โหลดไฟล์สำหรับ Windows หรือ Linux จากหน้า GitHub Releases แตกไฟล์แล้วเปิดโปรแกรม fxladder-studio ได้ทันทีโดยไม่ต้องติดตั้งไลบรารีเสริม",
@@ -112,61 +112,62 @@ const I18N = {
     s2_desc: "เลือก Contact (NO/NC/↑/↓), Coil (OUT/SET/RST), Timer (T0..T255), Counter (C0..C199) หรือคำสั่ง FNC ทั้ง 75 คำสั่ง แล้วกำหนด Address (X0, Y0, M0, D0) และชื่อ Symbol",
     s2_box: "คีย์ลัด: P = ต่อขนาน (Parallel) | S = ต่ออนุกรม (Series) | Enter = ตั้งค่าอุปกรณ์ | เลือกสไตล์วงจรได้ 4 รูปแบบ",
 
-    s3_title: "จำลองการทำงาน & เชื่อมต่อ Factory I/O",
-    s3_desc: "กด ▶ Run (F5) เพื่อทดสอบใน Offline Simulator คลิกสลับสถานะ X0..X27 ได้ทันที หรือเปิด Modbus TCP Bridge (127.0.0.1:1502) เพื่อควบคุมฉาก 3 มิติใน Factory I/O แบบเรียลไทม์",
+    s3_title: "จำลองการทำงาน & เชื่อมต่อ PKS Factory Simulator",
+    s3_desc: "กด ▶ Run (F5) เพื่อทดสอบใน Offline Simulator คลิกสลับสถานะ X0..X27 ได้ทันที หรือเปิด Modbus TCP Bridge (127.0.0.1:1502) เพื่อควบคุมฉากจำลองโรงงานใน PKS Factory Simulator แบบเรียลไทม์",
     s3_box: "คีย์ลัดจำลอง: F5 = Run / Stop | Shift+F5 = Reset | F6 = Single Step | Modbus TCP Port 1502",
 
-    s4_title: "ดาวน์โหลดลงบอร์ด FX3U-40MT / Pico-PLC-FX1N",
-    s4_desc: "เชื่อมต่อบอร์ด Mitsubishi FX3U-40MT หรือ Pico-PLC-FX1N ผ่านพอร์ต USB Serial (38400 7E1) กด Write to PLC เพื่อส่ง Machine Code (0x805C) หรือ Read from PLC เพื่อดีคอมไพล์กลับเป็น Ladder",
+    s4_title: "ดาวน์โหลดลงบอร์ด FX3U / FX3U Clone",
+    s4_desc: "เชื่อมต่อบอร์ด Mitsubishi FX3U หรือ FX3U Clone (FX3U-14MT/24MT/40MT) ผ่านสาย RS-232 / USB-to-RS232 (38400 7E1) กด Write to PLC เพื่อส่ง Machine Code (0x805C) หรือ Read from PLC เพื่อดีคอมไพล์กลับเป็น Ladder",
     s4_box: "รองรับ Online Monitor สดๆ พร้อมเครื่องมือ PLC Parameter Header Editor (0x8000..0x805B) และ RTC Sync",
 
     hw_tag: "HARDWARE & MEMORY MAP",
-    hw_title: "ตาราง Device Map และพินฮาร์ดแวร์ (FX3U-40MT / Pico-PLC-FX1N)",
-    hw_subtitle: "แผนผังหน่วยความจำมาตรฐาน Mitsubishi PLC FX3U-40MT การแมปขาของ Pico-PLC-FX1N และพอร์ต Modbus TCP สำหรับ Factory I/O",
+    hw_title: "ตาราง Device Map และบอร์ดที่รองรับ (Mitsubishi FX3U / FX3U Clone)",
+    hw_subtitle: "แผนผังหน่วยความจำมาตรฐาน Mitsubishi FX3U-14MT / 24MT / 40MT, พารามิเตอร์พอร์ต RS-232 / RS-485 และพอร์ต Modbus TCP สำหรับ PKS Factory Simulator",
     hw_tab_map: "📊 FX3U Device & Memory Map",
-    hw_tab_config: "🔧 Pico-PLC-FX1N Pinout Reference",
-    hw_tab_wiring: "🔌 Hardware & Factory I/O Wiring",
+    hw_tab_config: "🔧 FX3U Clone Models & Serial Profile",
+    hw_tab_wiring: "🔌 FX3U 24VDC & RS-485 Wiring",
     th_region: "หมวดหมู่ (Region)",
-    th_iec: "FX3U / FX1N Device",
+    th_iec: "FX3U Device",
     th_alias: "ขอบเขต / แอดเดรส",
-    th_pin: "Pico-PLC-FX1N / Bridge Map",
+    th_pin: "Hardware / PKS Factory Sim Map",
     th_desc: "รายละเอียดการใช้งาน",
-    hw_r1_desc: "อินพุตดิจิทัลมาตรฐาน FX3U-40MT (Pico-FX1N: X0..X3 = GP10..GP13, Active Low, Internal Pull-up)",
-    hw_r2_desc: "เอาต์พุตดิจิทัลมาตรฐาน FX3U-40MT (Pico-FX1N: Y0..Y3 = GP15, GP14, GP7, GP6)",
+    hw_r1_desc: "อินพุตดิจิทัล 24VDC มาตรฐาน FX3U / FX3U Clone (รองรับสวิตช์และเซนเซอร์ NPN/PNP)",
+    hw_r2_desc: "เอาต์พุตดิจิทัลมาตรฐาน FX3U-14MT/24MT/40MT สำหรับขับคอนแทคเตอร์ รีเลย์ และโซลินอยด์",
     hw_r3_desc: "รีเลย์ช่วยภายในทั่วไปสำหรับเงื่อนไขลอจิกและสถานะการทำงาน",
-    hw_r4_desc: "รีเลย์ระบบพิเศษ เช่น Always ON, พัลส์นาฬิกา, ธง Modbus (M8029, M8122, M8123)",
+    hw_r4_desc: "รีเลย์ระบบพิเศษ เช่น Always ON, พัลส์นาฬิกา, ธง Modbus/RS-485 (M8029, M8122, M8123)",
     hw_r5_desc: "ไทเมอร์ฐานเวลา 100ms สำหรับงานหน่วงเวลา สตาร์ทมอเตอร์ และควบคุมจังหวะ",
     hw_r6_desc: "เคาน์เตอร์นับขึ้น 16-bit พร้อมคำสั่งรีเซ็ตด้วย RST",
-    hw_r7_desc: "รีจิสเตอร์ข้อมูลสำหรับคำนวณ เปรียบเทียบ คำสั่ง FNC และแมป Analog I/O กับ Factory I/O",
-    hw_r8_desc: "รีจิสเตอร์ระบบและนาฬิกาเวลาจริง (วินาที, นาที, ชั่วโมง, วัน, เดือน, ปี, วันในสัปดาห์)",
+    hw_r7_desc: "รีจิสเตอร์ข้อมูลสำหรับคำนวณ เปรียบเทียบ คำสั่ง FNC และแมป Analog I/O กับ PKS Factory Simulator",
+    hw_r8_desc: "รีจิสเตอร์ระบบ นาฬิกาเวลาจริง (RTC) และการตั้งค่าพอร์ตสื่อสาร RS-485 (D8120)",
     hw_r_prog_desc: "พื้นที่เก็บ FX Machine Code (สูงสุด 4 KB) และตารางพารามิเตอร์ PLC ที่แก้ไขได้จาก IDE",
-    hw_r9_desc: "พอร์ตสื่อสารบอร์ด FX3U/FX1N (Download/Upload/Monitor) และสะพานเชื่อมต่อ Factory I/O",
+    hw_r9_desc: "พอร์ตโปรแกรม RS-232 / USB-to-RS232 (Download/Upload/Monitor) และสะพานเชื่อมต่อ PKS Factory Simulator",
 
-    iocfg_win_title: "🔧 Pico-PLC-FX1N / FX3U-40MT Hardware Reference — ตารางขาเริ่มต้นและพารามิเตอร์พอร์ตสื่อสาร",
-    iocfg_heading: "🔧 Pico-PLC-FX1N Fixed Pin Mapping & Serial Profile (pico_fx1n_v108_tx0_rx1.uf2)",
+    iocfg_win_title: "🔧 FX3U / FX3U Clone Board Profiles & Serial Parameters — รุ่นบอร์ดที่รองรับและค่าพอร์ตสื่อสาร",
+    iocfg_heading: "🔧 Mitsubishi FX3U / FX3U Clone Supported Profiles (14MT / 24MT / 40MT)",
     iocfg_btn_read: "📥 Read PLC Header (0x8000)",
     iocfg_btn_apply: "🕒 Sync PLC RTC (D8013..D8019)",
     iocfg_btn_reset: "↺ Reset View",
-    iocfg_rs485_title: "🏭 Factory I/O Modbus TCP Bridge:",
-    iocfg_toast_ready: "✔ พร้อมเชื่อมต่อ Mitsubishi FX3U-40MT / Pico-PLC-FX1N (38400 7E1)",
+    iocfg_rs485_title: "🏭 PKS Factory Simulator Bridge:",
+    iocfg_toast_ready: "✔ พร้อมเชื่อมต่อบอร์ด Mitsubishi FX3U / FX3U Clone (RS-232 38400 7E1)",
 
-    wire_1_tag: "01 / PICO-PLC-FX1N INPUTS",
-    wire_1_title: "การต่อสวิตช์ & เซนเซอร์อินพุต (X0..X3)",
-    wire_1_desc: "บอร์ด Pico-PLC-FX1N กำหนดค่าเริ่มต้น X0..X3 = GP10, GP11, GP12, GP13 (Internal Pull-Up, Active Low ทริกเกอร์ด้วย GND) สำหรับเซนเซอร์ 24VDC แนะนำต่อผ่าน Optocoupler (PC817)",
-    wire_2_tag: "02 / PICO-PLC-FX1N OUTPUTS",
-    wire_2_title: "การต่อรีเลย์ & โซลินอยด์เอาต์พุต (Y0..Y3)",
-    wire_2_desc: "บอร์ด Pico-PLC-FX1N กำหนดขาเอาต์พุต Y0..Y3 = GP15, GP14, GP7, GP6 จ่ายลอจิก 3.3V แนะนำให้ต่อเข้าโมดูล Relay Opto-Isolated หรือ ULN2803 เพื่อขับโหลด 24V / 220V",
-    wire_3_tag: "03 / FACTORY I/O MODBUS TCP",
-    wire_3_title: "การเชื่อมต่อ Factory I/O (127.0.0.1:1502)",
-    wire_3_desc: "เปิด Modbus TCP Bridge ใน FXLadder Studio (โหมด Client หรือ Server พอร์ต 1502) แล้วเลือกไดรเวอร์ Modbus TCP/IP ใน Factory I/O แมป X0..X27 (DI), Y0..Y17 (DO), D100.. (AI), D200.. (AO)",
+    wire_1_tag: "01 / FX3U DIGITAL INPUTS (X0..X27)",
+    wire_1_title: "การต่ออินพุต 24VDC แบบ Sink / Source (S/S + X0..X27)",
+    wire_1_desc: "บอร์ด FX3U / FX3U Clone รับสัญญาณอินพุต 24VDC แยกกราวด์ด้วย Optocoupler ในตัว รองรับทั้งสวิตช์กดและเซนเซอร์ NPN / PNP โดยเชื่อมต่อขั้ว S/S กับ 24V+ (Sink/NPN) หรือ 0V (Source/PNP)",
+    wire_2_tag: "02 / FX3U DIGITAL OUTPUTS (Y0..Y17)",
+    wire_2_title: "การต่อเอาต์พุต Relay (MR) และ Transistor (MT 24VDC)",
+    wire_2_desc: "รุ่น Relay (MR) รองรับโหลด 24VDC / 220VAC ผ่านขั้ว COM และรุ่น Transistor (MT) รองรับโหลด 24VDC ความเร็วสูง (PWM / PLSY) สำหรับขับคอนแทคเตอร์ โซลินอยด์วาล์ว และหลอดไฟแสดงสถานะ",
+    wire_3_tag: "03 / RS-485 MODBUS RTU (A+ / B-)",
+    wire_3_title: "การต่อพอร์ต RS-485 บนบอร์ด FX3U Clone (D8120, ADPRW, RS)",
+    wire_3_desc: "บอร์ด FX3U Clone มีพอร์ต RS-485 (A+ / B-) ในตัว ตั้งค่าพารามิเตอร์สื่อสารผ่าน D8120 และสั่งงานด้วยคำสั่ง ADPRW หรือ RS เพื่อเชื่อมต่ออินเวอร์เตอร์ (VFD), มิเตอร์ไฟฟ้า และเซนเซอร์อุตสาหกรรม",
 
-    ex_tag: "BUNDLED FX3U / FX1N EXAMPLES",
+    ex_tag: "BUNDLED FX3U EXAMPLES",
     ex_title: "ตัวอย่างวงจรมาตรฐานพร้อมใช้งาน 12 โปรเจกต์",
-    ex_subtitle: "คลิกเลือกดูโค้ด Instruction List (.il) ตัวอย่างจริงที่มาพร้อมกับโปรแกรมในโฟลเดอร์ example/ สามารถคัดลอกหรือเปิดจำลองการทำงานได้ทันที",
+    ex_subtitle: "คลิกเลือกดูโค้ด Instruction List (.il) ตัวอย่างจริงที่มาพร้อมกับโปรแกรมในโฟลเดอร์ example/ สามารถคัดลอกหรือเปิดจำลองการทำงานร่วมกับ PKS Factory Simulator ได้ทันที",
     ex_tab_0: "01 • Motor Start/Stop",
     ex_tab_1: "02 • Star-Delta Timer",
     ex_tab_2: "09 • FX3U Modbus RS-485",
-    ex_tab_3: "17 • Factory I/O (From A to B)",
+    ex_tab_3: "17 • PKS Factory Simulator (From A to B)",
+    btn_open_pks_sim: "🏭 PKS Factory Simulator ↗",
     btn_copy_il: "📋 คัดลอกโค้ด .il",
 
     rm_tag: "DEVELOPMENT ROADMAP",
@@ -175,30 +176,30 @@ const I18N = {
     rm_p1_badge: "✔ เสร็จสมบูรณ์ (Completed)",
     rm_p1_title: "Core Ladder IDE, .il Engine & FX3U Compiler",
     rm_p1_l1: "ตัววาดวงจร Ladder Diagram พร้อมแปลงโค้ด .il สองทิศทาง & Offline Simulator",
-    rm_p1_l2: "Pure Rust FX3U-40MT / FX1N Compiler & Decompiler (0x805C)",
-    rm_p1_l3: "เชื่อมต่อ FX Serial (38400 7E1) สำหรับ Download, Upload และ Online Monitor",
+    rm_p1_l2: "Pure Rust FX3U / FX3U Clone Compiler & Decompiler (0x805C)",
+    rm_p1_l3: "เชื่อมต่อ FX Serial RS-232 (38400 7E1) สำหรับ Download, Upload และ Online Monitor",
     rm_p2_badge: "🚧 กำลังดำเนินการ (v0.2.0 Pre-Release)",
-    rm_p2_title: "75 FNC, Factory I/O Bridge & 4 Schematic Styles",
+    rm_p2_title: "75 FNC, PKS Factory Simulator Bridge & 4 Schematic Styles",
     rm_p2_l1: "รองรับ 75 คำสั่งประยุกต์ FX3U (FNC) ครบ 9 หมวด พร้อม STRICT_EDITOR Validator",
-    rm_p2_l2: "Dual-Role Modbus TCP Bridge สำหรับ Factory I/O, Parameter Editor & RTC Sync",
+    rm_p2_l2: "Dual-Role Modbus TCP Bridge สำหรับ PKS Factory Simulator, Parameter Editor & RTC Sync",
     rm_p2_l3: "รองรับ Windows 10/11 & Linux (x86_64) พร้อม 4 สไตล์สัญลักษณ์และตัวอย่าง 12 โปรเจกต์",
     rm_p3_badge: "🎯 เป้าหมายถัดไป (Official Release)",
-    rm_p3_title: "Official Public Release & Expanded PLC Targets",
+    rm_p3_title: "Official Public Release & Expanded FX3U Profiles",
     rm_p3_l1: "เปิดตัวเวอร์ชันทางการ (v1.0.0) พร้อมระบบอัปเดตออนไลน์ Safety-Checked เต็มรูปแบบ",
-    rm_p3_l2: "เพิ่มไลบรารีตัวอย่าง Factory I/O และชุดทดสอบ Hardware-in-the-Loop",
-    rm_p3_l3: "ขยายการรองรับโปรไฟล์ FX3U/FX1N รุ่นย่อยและอุปกรณ์สื่อสาร RS-485/Modbus เพิ่มเติม",
+    rm_p3_l2: "เพิ่มไลบรารีตัวอย่าง PKS Factory Simulator และชุดทดสอบ Hardware-in-the-Loop",
+    rm_p3_l3: "ขยายการรองรับโปรไฟล์บอร์ด FX3U Clone รุ่นย่อยและอุปกรณ์สื่อสาร RS-485/Modbus เพิ่มเติม",
 
     sha_title: "🔐 SHA-256 Checksums (ตรวจสอบความถูกต้องของไฟล์)",
     sha_desc: "คุณสามารถตรวจสอบค่า SHA-256 ของไฟล์ที่ดาวน์โหลดจาก GitHub Releases ได้ดังนี้:",
     faq_title: "💡 คำแนะนำการเปิดใช้งานครั้งแรก (First-Run Tips)",
     faq_win_q: "🪟 สำหรับ Windows (SmartScreen):",
     faq_win_a: "หาก Windows แจ้งเตือนไฟล์ใหม่ ให้คลิกปุ่ม More info แล้วกด Run anyway เพื่อเปิดโปรแกรมได้ทันที",
-    faq_lin_q: "🐧 สำหรับ Linux (สิทธิ์การรัน & พอร์ต USB Serial):",
-    faq_lin_a: "เปิดสิทธิ์รันไฟล์และสิทธิ์เข้าถึงพอร์ต /dev/ttyACM0 / /dev/ttyUSB0 ด้วยคำสั่ง:",
+    faq_lin_q: "🐧 สำหรับ Linux (สิทธิ์การรัน & พอร์ต USB-to-RS232):",
+    faq_lin_a: "เปิดสิทธิ์รันไฟล์และสิทธิ์เข้าถึงพอร์ต /dev/ttyUSB0 / /dev/ttyACM0 ด้วยคำสั่ง:",
 
     dl_tag: "DOWNLOAD RELEASES",
-    dl_title: "ดาวน์โหลด FXLadder Studio & เฟิร์มแวร์ Pico-PLC-FX1N",
-    dl_subtitle: "ฟรีและโอเพนซอร์ส (MIT OR Apache-2.0) — ดาวน์โหลดเวอร์ชันล่าสุดได้โดยตรงจาก GitHub Releases",
+    dl_title: "ดาวน์โหลด FXLadder Studio",
+    dl_subtitle: "ฟรีและโอเพนซอร์ส (MIT OR Apache-2.0) — ดาวน์โหลดเวอร์ชันล่าสุดสำหรับ Windows และ Linux ได้โดยตรงจาก GitHub Releases",
     an_views_lbl: "👁️ ยอดเข้าชมเว็บไซต์ (Page Views)",
     an_dl_lbl: "⬇️ ยอดดาวน์โหลดรวม (Total Downloads)",
     an_stars_lbl: "⭐ ดาวบน GitHub (GitHub Stars)",
@@ -206,21 +207,15 @@ const I18N = {
     footer_views_lbl: "ผู้เข้าชม:",
     dl_win_sub: "สำหรับ Windows 10 / 11 (64-bit)",
     dl_win_l1: "ไฟล์โปรแกรมพร้อมรัน (fxladder-studio.exe)",
-    dl_win_l2: "รองรับ FX3U-40MT / Pico-FX1N & Factory I/O Bridge",
+    dl_win_l2: "รองรับบอร์ด FX3U / FX3U Clone & PKS Factory Simulator Bridge",
     dl_win_l3: "รวมตัวอย่างวงจร Ladder (.il) มาตรฐานครบ 12 โปรเจกต์",
     dl_win_btn: "⬇ ดาวน์โหลดสำหรับ Windows",
 
     dl_lin_sub: "สำหรับ Ubuntu 22.04+ / Debian 12+ / Arch / Fedora (x86_64, GLIBC 2.35+)",
     dl_lin_l1: "ไบนารีเนทีฟความเร็วสูง (Rust + egui 0.37)",
-    dl_lin_l2: "รองรับพอร์ต USB-CDC (/dev/ttyACM*, /dev/ttyUSB*) อัตโนมัติ",
+    dl_lin_l2: "รองรับสาย USB-to-RS232 (/dev/ttyUSB*, /dev/ttyACM*) อัตโนมัติ",
     dl_lin_l3: "รวมตัวอย่างวงจร Ladder (.il) มาตรฐานครบ 12 โปรเจกต์",
     dl_lin_btn: "⬇ ดาวน์โหลดสำหรับ Linux",
-
-    dl_fw_sub: "pico_fx1n_v108_tx0_rx1.uf2 สำหรับ Raspberry Pi Pico",
-    dl_fw_l1: "แฟลชง่ายผ่าน USB BOOTSEL (ลากวางไฟล์ .uf2)",
-    dl_fw_l2: "รองรับโปรโตคอล FX Serial (38400 7E1, TX=GP0, RX=GP1)",
-    dl_fw_l3: "X0..X3 = GP10..GP13 (Pull-Up) • Y0..Y3 = GP15, 14, 7, 6",
-    dl_fw_btn: "⚡ ดาวน์โหลดเฟิร์มแวร์ (.uf2)",
 
     don_tag: "SUPPORT & DONATE",
     don_title: "ร่วมสนับสนุนการพัฒนา FXLadder Studio",
@@ -252,9 +247,9 @@ const I18N = {
     rep_tip_1: "ระบบปฏิบัติการที่ใช้งาน (เช่น Windows 10/11 หรือ Ubuntu/Arch Linux)",
     rep_tip_2: "ลำดับขั้นตอนที่ทำให้เกิดปัญหา หรือแนบไฟล์โปรเจกต์วงจร (.il) ที่พบอาการ",
     rep_tip_3: "ภาพถ่ายหน้าจอ (Screenshot) หรือข้อความแจ้งเตือนที่แสดงบนโปรแกรม",
-    rep_tip_4: "ข้อมูลบอร์ด PLC (FX3U-40MT / Pico-PLC-FX1N) หรือการตั้งค่า Factory I/O Modbus TCP",
+    rep_tip_4: "ข้อมูลบอร์ด PLC (FX3U-14MT / 24MT / 40MT) หรือการตั้งค่า PKS Factory Simulator Modbus TCP",
 
-    footer_copy: "พัฒนาโดย pksofttech.org • Mitsubishi FX3U / FX1N Ladder IDE, Simulator & Factory I/O Bridge",
+    footer_copy: "พัฒนาโดย pksofttech.org • Mitsubishi FX3U / FX3U Clone Ladder IDE, Simulator & PKS Factory Simulator Bridge",
     modal_close: "ปิดหน้าต่าง (Close)"
   },
 
@@ -262,30 +257,30 @@ const I18N = {
     nav_features: "Features",
     nav_whatsnew: "What's New",
     nav_getting_started: "Getting Started",
-    nav_hardware: "Hardware & Pinout",
+    nav_hardware: "FX3U Hardware",
     nav_examples: "Examples",
     nav_roadmap: "Roadmap",
     nav_download: "Download",
     nav_report: "Report Issue",
     nav_donate: "☕ Donate / Support",
 
-    hero_badge: "Mitsubishi FX3U / FX1N Ladder IDE & Factory I/O Bridge",
+    hero_badge: "Mitsubishi FX3U / FX3U Clone Ladder IDE & PKS Factory Simulator Bridge",
     status_prerelease_short: "Status: Refining before official release",
     status_prerelease_tag: "PRE-RELEASE",
     status_prerelease_desc: "Under final refinement before official release — Pre-release build for stability & feature verification.",
-    hero_title_1: "Mitsubishi FX3U / FX1N",
-    hero_title_2: "Ladder IDE, Simulator & Factory I/O Bridge",
+    hero_title_1: "Mitsubishi FX3U / FX3U Clone",
+    hero_title_2: "Ladder IDE, Simulator & PKS Factory Simulator Bridge",
     hero_desc:
-      "FXLadder Studio by pksofttech.org — Fast, modern Mitsubishi FX3U-40MT / Pico-PLC-FX1N Ladder Logic & Instruction List (.il) IDE, Pure-Rust Compiler & Decompiler (75 FNC), Real-Time Simulator, FX Serial Online Monitor, and Dual-Role Factory I/O Modbus TCP Bridge.",
+      "FXLadder Studio by pksofttech.org — Fast, modern Mitsubishi FX3U & FX3U Clone (FX3U-14MT/24MT/40MT) Ladder Logic & Instruction List (.il) IDE, Pure-Rust Compiler & Decompiler (75 FNC), Real-Time Simulator, FX Serial Online Monitor (38400 7E1), and Dual-Role PKS Factory Simulator Modbus TCP Bridge.",
     btn_download_now: "⬇ Free Download (GitHub Releases)",
     btn_quickstart: "🚀 Getting Started Guide",
     btn_support_dev: "💖 Support the Developer",
 
     stat_1_val: "75 FNC",
     stat_1_lbl: "FX3U Applied Instructions (9 Categories)",
-    stat_2_val: "FX3U · FX1N",
-    stat_2_lbl: "Pure-Rust Compiler / Decompiler (0x805C)",
-    stat_3_val: "Factory I/O",
+    stat_2_val: "FX3U Clone",
+    stat_2_lbl: "14MT / 24MT / 40MT Support (0x805C)",
+    stat_3_val: "PKS Factory Sim",
     stat_3_lbl: "Built-in Dual-Role Modbus TCP Bridge",
 
     sim_window_title: "FXLadder Studio — Live Interactive Preview (Click buttons below!)",
@@ -293,30 +288,31 @@ const I18N = {
     sim_hint: "💡 Click X0 (START) or X1 (STOP) below to test live power flow in your browser:",
 
     feat_tag: "KEY CAPABILITIES",
-    feat_title: "Complete Mitsubishi FX3U / FX1N Tooling in One Native App",
-    feat_subtitle: "Built for PLC education, FX3U-40MT / Pico-PLC-FX1N hardware control, and 3D industrial plant simulation with Factory I/O.",
+    feat_title: "Complete Mitsubishi FX3U / FX3U Clone Tooling in One Native App",
+    feat_subtitle: "Built for PLC education, FX3U-14MT / 24MT / 40MT industrial boards, and 3D plant simulation with PKS Factory Simulator.",
 
     f1_title: "Ladder Diagram & .il IDE (4 Schematic Styles)",
     f1_desc: "Fast CAD-grade Ladder editor with bidirectional .il conversion, 4 schematic styles (IEC 61131-3, JIC / NEMA, European DIN / JIS, Push Button & Pilot Lamp), multi-line comments, Global Symbol Table, and Light / Dark themes.",
     f2_title: "75 FX3U Applied Instructions (FNC)",
     f2_desc: "Full support for 75 FX3U applied instructions across 9 categories: Data Move & Block, Compare, Arithmetic/Math, Bitwise & Rotate, FIFO/Shift, Program Flow, Motion/PWM (PLSY/PWM/DRVI), RTC (TRD/TWR), and RS-485/Modbus/Inverter (ADPRW/RS/IVWR).",
     f3_title: "Real-Time Simulator & FX Online Monitor",
-    f3_desc: "Test logic offline with live power-flow highlighting (Run/Stop, Single Step) or connect to FX3U-40MT / Pico-PLC-FX1N via USB-CDC (38400 7E1) for Download, Upload, Online Monitor, Parameter Header Editor (0x8000..0x805B), and RTC Sync (D8013..D8019).",
-    f4_title: "Pure Rust FX3U-40MT / FX1N Compiler & Decompiler",
+    f3_desc: "Test logic offline with live power-flow highlighting (Run/Stop, Single Step) or connect to Mitsubishi FX3U / FX3U Clone boards over RS-232 / USB-to-RS232 (38400 7E1) for Download, Upload, and live Online Monitor.",
+    f4_title: "Pure Rust FX3U / FX3U Clone Compiler & Decompiler",
     f4_desc: "Compiles ladder diagrams to FX Machine Code (starting at 0x805C, up to 4,000 bytes) and decompiles PLC memory back into Ladder Diagrams round-trip, supporting X0..X27, Y0..Y17, M0..M511, T0..T255, C0..C199, D0..D7999.",
-    f5_title: "Factory I/O — Dual-Role Modbus TCP Bridge",
-    f5_desc: "Written in pure std::net (zero external dependencies), supporting both Modbus TCP Client and Server modes (default 127.0.0.1:1502) mapped directly to X0..X27 (DI), Y0..Y17 (DO), D100.. (AI), and D200.. (AO).",
-    f6_title: "Safety-Checked Auto-Updater & Pico-PLC-FX1N",
-    f6_desc: "Built-in updater with Safety Lock preventing updates during Online Monitor, Simulation, or unsaved edits. Supports GitHub Releases / latest.json and ships with Pico-PLC-FX1N (.uf2) firmware support.",
+    f5_title: "PKS Factory Simulator — Dual-Role Modbus TCP Bridge",
+    f5_desc: "Written in pure std::net (zero external dependencies), supporting both Modbus TCP Client and Server modes (default 127.0.0.1:1502) mapped directly to PKS Factory Simulator via X0..X27 (DI), Y0..Y17 (DO), D100.. (AI), and D200.. (AO).",
+    f5_link: "Open PKS Factory Simulator ↗",
+    f6_title: "Safety-Checked Auto-Updater & Hardware Utilities",
+    f6_desc: "Built-in updater with Safety Lock preventing updates during Online Monitor, Simulation, or unsaved edits, plus PLC Parameter Header Editor (0x8000..0x805B) and Real-Time Clock Sync (D8013..D8019).",
 
     wn_tag: "WHAT'S NEW IN v0.2.0",
     wn_badge: "v0.2.0 PRE-RELEASE",
     wn_title: "What's New in v0.2.0",
-    wn_subtitle: "A complete Mitsubishi FX3U-40MT / Pico-PLC-FX1N IDE featuring 75 FNC instructions, Factory I/O Modbus TCP Bridge, 4 schematic styles, and 12 bundled .il examples.",
-    wn1_title: "FX3U-40MT Compiler & 75 FNC Instructions",
-    wn1_desc: "Pure-Rust FX3U/FX1N compiler & decompiler supporting 75 applied instructions across 9 categories, backed by the real-time STRICT_EDITOR validator before writing to 0x805C.",
-    wn2_title: "Factory I/O Dual-Role Modbus TCP Bridge",
-    wn2_desc: "Connect directly to Factory I/O 3D plant scenes in Client or Server mode (127.0.0.1:1502), including the ready-to-run 17_factory_io_from_a_to_b.il example and 11 more .il projects.",
+    wn_subtitle: "A complete Mitsubishi FX3U / FX3U Clone IDE featuring 75 FNC instructions, PKS Factory Simulator Modbus TCP Bridge, 4 schematic styles, and 12 bundled .il examples.",
+    wn1_title: "FX3U / FX3U Clone Compiler & 75 FNC Instructions",
+    wn1_desc: "Pure-Rust FX3U compiler & decompiler supporting 75 applied instructions across 9 categories, backed by the real-time STRICT_EDITOR validator before writing to 0x805C.",
+    wn2_title: "PKS Factory Simulator Dual-Role Modbus TCP Bridge",
+    wn2_desc: "Connect directly to PKS Factory Simulator scenes in Client or Server mode (127.0.0.1:1502), including the ready-to-run From A to B example and 11 more .il projects.",
     wn3_title: "4 Schematic Styles & Modern Dark/Light UI",
     wn3_desc: "Switch instantly between IEC 61131-3, JIC/NEMA, European DIN/JIS, and Push Button & Pilot Lamp styles, plus Clipboard Copy/Paste, PLC Parameter Editor, and RTC Sync.",
     ide_win_title: "FXLadder Studio v0.2.0 — Modern Dark Canvas & STRICT_EDITOR Preview",
@@ -326,7 +322,7 @@ const I18N = {
 
     start_tag: "GETTING STARTED",
     start_title: "Get Started with FXLadder Studio in 4 Simple Steps",
-    start_subtitle: "Launch FXLadder Studio to build FX3U / FX1N circuits, simulate offline, drive Factory I/O, or connect to real PLC hardware.",
+    start_subtitle: "Launch FXLadder Studio to build FX3U / FX3U Clone circuits, simulate offline, drive PKS Factory Simulator, or connect to real PLC hardware.",
 
     s1_title: "Download & Launch",
     s1_desc: "Download the latest Windows or Linux archive from GitHub Releases, extract it, and run fxladder-studio — no external runtime dependencies required.",
@@ -336,61 +332,62 @@ const I18N = {
     s2_desc: "Pick Contacts (NO/NC/↑/↓), Coils (OUT/SET/RST), Timers (T0..T255), Counters (C0..C199), or any of 75 FNC instructions and assign FX addresses (X0, Y0, M0, D0) and Symbols.",
     s2_box: "Shortcuts: P = Parallel Branch | S = Series Element | Enter = Edit Selected | Switch across 4 Schematic Styles",
 
-    s3_title: "Simulate & Connect Factory I/O",
-    s3_desc: "Press ▶ Run (F5) to test in the Offline Simulator and toggle X0..X27 live, or enable the Modbus TCP Bridge (127.0.0.1:1502) to control Factory I/O 3D scenes in real time.",
+    s3_title: "Simulate & Connect PKS Factory Simulator",
+    s3_desc: "Press ▶ Run (F5) to test in the Offline Simulator and toggle X0..X27 live, or enable the Modbus TCP Bridge (127.0.0.1:1502) to control PKS Factory Simulator scenes in real time.",
     s3_box: "Sim Shortcuts: F5 = Run / Stop | Shift+F5 = Reset | F6 = Single Step | Modbus TCP Port 1502",
 
-    s4_title: "Download to FX3U-40MT / Pico-PLC-FX1N",
-    s4_desc: "Connect Mitsubishi FX3U-40MT or Pico-PLC-FX1N over USB Serial (38400 7E1). Click Write to PLC to flash FX Machine Code (0x805C) or Read from PLC to decompile back to Ladder.",
+    s4_title: "Download to FX3U / FX3U Clone Board",
+    s4_desc: "Connect Mitsubishi FX3U or FX3U Clone (FX3U-14MT/24MT/40MT) over RS-232 / USB-to-RS232 (38400 7E1). Click Write to PLC to flash FX Machine Code (0x805C) or Read from PLC to decompile back to Ladder.",
     s4_box: "Includes live Online Monitor, PLC Parameter Header Editor (0x8000..0x805B), and Real-Time Clock Sync.",
 
     hw_tag: "HARDWARE & MEMORY MAP",
-    hw_title: "FX3U-40MT Device Map & Pico-PLC-FX1N Pinout",
-    hw_subtitle: "Standard Mitsubishi PLC FX3U-40MT memory architecture, Pico-PLC-FX1N default pin mapping, and Factory I/O Modbus TCP bridge endpoints.",
+    hw_title: "FX3U Device Map & Supported FX3U Clone Boards",
+    hw_subtitle: "Standard Mitsubishi FX3U-14MT / 24MT / 40MT memory architecture, RS-232 / RS-485 serial parameters, and PKS Factory Simulator Modbus TCP bridge endpoints.",
     hw_tab_map: "📊 FX3U Device & Memory Map",
-    hw_tab_config: "🔧 Pico-PLC-FX1N Pinout Reference",
-    hw_tab_wiring: "🔌 Hardware & Factory I/O Wiring",
+    hw_tab_config: "🔧 FX3U Clone Models & Serial Profile",
+    hw_tab_wiring: "🔌 FX3U 24VDC & RS-485 Wiring",
     th_region: "Region",
-    th_iec: "FX3U / FX1N Device",
+    th_iec: "FX3U Device",
     th_alias: "Range / Address",
-    th_pin: "Pico-PLC-FX1N / Bridge Map",
+    th_pin: "Hardware / PKS Factory Sim Map",
     th_desc: "Description",
-    hw_r1_desc: "Standard FX3U-40MT octal digital inputs (Pico-FX1N: X0..X3 = GP10..GP13, Active Low, Internal Pull-up)",
-    hw_r2_desc: "Standard FX3U-40MT octal digital outputs (Pico-FX1N: Y0..Y3 = GP15, GP14, GP7, GP6)",
+    hw_r1_desc: "Standard 24VDC octal digital inputs on FX3U / FX3U Clone (supports switches and NPN/PNP sensors)",
+    hw_r2_desc: "Standard FX3U-14MT/24MT/40MT octal digital outputs driving contactors, relays, and solenoids",
     hw_r3_desc: "General-purpose internal auxiliary bit relays for ladder logic states",
-    hw_r4_desc: "Special system flags: Always ON (M8000), First Scan (M8002), 1s Clock (M8013), Modbus flags (M8029/M8122/M8123)",
+    hw_r4_desc: "Special system flags: Always ON (M8000), First Scan (M8002), 1s Clock (M8013), Modbus/RS-485 flags (M8029/M8122/M8123)",
     hw_r5_desc: "100ms base timers for motor sequencing, delays, and timing control",
     hw_r6_desc: "16-bit up counters with RST reset instruction support",
-    hw_r7_desc: "Data registers for math, comparisons, FNC blocks, and Factory I/O analog mapping",
-    hw_r8_desc: "System registers and Real-Time Clock (Sec, Min, Hour, Day, Month, Year, Weekday)",
+    hw_r7_desc: "Data registers for math, comparisons, FNC blocks, and PKS Factory Simulator analog mapping",
+    hw_r8_desc: "System registers, Real-Time Clock (RTC), and RS-485 communication setup (D8120)",
     hw_r_prog_desc: "FX Machine Code storage (up to 4 KB) and editable PLC parameter header block",
-    hw_r9_desc: "FX3U/FX1N serial programming port (Download/Upload/Monitor) and Factory I/O Modbus TCP bridge",
+    hw_r9_desc: "RS-232 / USB-to-RS232 programming port (Download/Upload/Monitor) and PKS Factory Simulator Modbus TCP bridge",
 
-    iocfg_win_title: "🔧 Pico-PLC-FX1N / FX3U-40MT Hardware Reference — Default Pinout & Serial Profile",
-    iocfg_heading: "🔧 Pico-PLC-FX1N Fixed Pin Mapping & Serial Profile (pico_fx1n_v108_tx0_rx1.uf2)",
+    iocfg_win_title: "🔧 FX3U / FX3U Clone Board Profiles & Serial Parameters — Supported Models & Port Config",
+    iocfg_heading: "🔧 Mitsubishi FX3U / FX3U Clone Supported Profiles (14MT / 24MT / 40MT)",
     iocfg_btn_read: "📥 Read PLC Header (0x8000)",
     iocfg_btn_apply: "🕒 Sync PLC RTC (D8013..D8019)",
     iocfg_btn_reset: "↺ Reset View",
-    iocfg_rs485_title: "🏭 Factory I/O Modbus TCP Bridge:",
-    iocfg_toast_ready: "✔ Ready to connect Mitsubishi FX3U-40MT / Pico-PLC-FX1N (38400 7E1)",
+    iocfg_rs485_title: "🏭 PKS Factory Simulator Bridge:",
+    iocfg_toast_ready: "✔ Ready to connect Mitsubishi FX3U / FX3U Clone (RS-232 38400 7E1)",
 
-    wire_1_tag: "01 / PICO-PLC-FX1N INPUTS",
-    wire_1_title: "Digital Input Wiring (X0..X3)",
-    wire_1_desc: "Pico-PLC-FX1N maps X0..X3 to GP10, GP11, GP12, GP13 (Internal Pull-Up, Active Low GND trigger). For 24VDC industrial sensors, wire through a PC817 optocoupler.",
-    wire_2_tag: "02 / PICO-PLC-FX1N OUTPUTS",
-    wire_2_title: "Relay & Solenoid Outputs (Y0..Y3)",
-    wire_2_desc: "Pico-PLC-FX1N maps Y0..Y3 to GP15, GP14, GP7, GP6 (3.3V logic). Connect to opto-isolated relay boards or a ULN2803 driver for 24V / 220V loads.",
-    wire_3_tag: "03 / FACTORY I/O MODBUS TCP",
-    wire_3_title: "Factory I/O Bridge (127.0.0.1:1502)",
-    wire_3_desc: "Enable the Modbus TCP Bridge in FXLadder Studio (Client or Server on port 1502) and select Modbus TCP/IP in Factory I/O: X0..X27 (DI), Y0..Y17 (DO), D100.. (AI), D200.. (AO).",
+    wire_1_tag: "01 / FX3U DIGITAL INPUTS (X0..X27)",
+    wire_1_title: "24VDC Sink / Source Digital Inputs (S/S + X0..X27)",
+    wire_1_desc: "FX3U / FX3U Clone boards feature built-in opto-isolated 24VDC inputs supporting pushbuttons and NPN/PNP sensors. Tie S/S to 24V+ (Sink/NPN) or 0V (Source/PNP).",
+    wire_2_tag: "02 / FX3U DIGITAL OUTPUTS (Y0..Y17)",
+    wire_2_title: "Relay (MR) & Transistor (MT 24VDC) Outputs",
+    wire_2_desc: "Relay (MR) models switch 24VDC / 220VAC loads via COM terminals, while Transistor (MT) models provide fast 24VDC outputs (PWM / PLSY) for contactors, valves, and lamps.",
+    wire_3_tag: "03 / RS-485 MODBUS RTU (A+ / B-)",
+    wire_3_title: "Built-in RS-485 Port on FX3U Clone (D8120, ADPRW, RS)",
+    wire_3_desc: "FX3U Clone boards include an onboard RS-485 (A+ / B-) port configured via D8120 and controlled with ADPRW or RS instructions for VFD inverters, power meters, and sensors.",
 
-    ex_tag: "BUNDLED FX3U / FX1N EXAMPLES",
-    ex_title: "12 Ready-to-Run FX3U / FX1N Ladder Examples",
-    ex_subtitle: "Click any tab below to inspect real Instruction List (.il) programs bundled in the example/ directory.",
+    ex_tag: "BUNDLED FX3U EXAMPLES",
+    ex_title: "12 Ready-to-Run FX3U Ladder Examples",
+    ex_subtitle: "Click any tab below to inspect real Instruction List (.il) programs bundled in the example/ directory and run them with PKS Factory Simulator.",
     ex_tab_0: "01 • Motor Start/Stop",
     ex_tab_1: "02 • Star-Delta Timer",
     ex_tab_2: "09 • FX3U Modbus RS-485",
-    ex_tab_3: "17 • Factory I/O (From A to B)",
+    ex_tab_3: "17 • PKS Factory Simulator (From A to B)",
+    btn_open_pks_sim: "🏭 PKS Factory Simulator ↗",
     btn_copy_il: "📋 Copy .il Code",
 
     rm_tag: "DEVELOPMENT ROADMAP",
@@ -399,30 +396,30 @@ const I18N = {
     rm_p1_badge: "✔ Completed",
     rm_p1_title: "Core Ladder IDE, .il Engine & FX3U Compiler",
     rm_p1_l1: "Bidirectional Ladder Diagram, .il editor & real-time Offline Simulator",
-    rm_p1_l2: "Pure-Rust FX3U-40MT / FX1N Compiler & Decompiler (0x805C)",
-    rm_p1_l3: "FX Serial (38400 7E1) Download, Upload & live Online Monitor",
+    rm_p1_l2: "Pure-Rust FX3U / FX3U Clone Compiler & Decompiler (0x805C)",
+    rm_p1_l3: "FX Serial RS-232 (38400 7E1) Download, Upload & live Online Monitor",
     rm_p2_badge: "🚧 In Progress (v0.2.0 Pre-Release)",
-    rm_p2_title: "75 FNC, Factory I/O Bridge & 4 Schematic Styles",
+    rm_p2_title: "75 FNC, PKS Factory Simulator Bridge & 4 Schematic Styles",
     rm_p2_l1: "75 FX3U Applied Instructions (FNC) across 9 categories + STRICT_EDITOR Validator",
-    rm_p2_l2: "Dual-Role Factory I/O Modbus TCP Bridge, Parameter Header Editor & RTC Sync",
+    rm_p2_l2: "Dual-Role PKS Factory Simulator Modbus TCP Bridge, Parameter Header Editor & RTC Sync",
     rm_p2_l3: "Cross-platform Windows 10/11 & Linux (x86_64) builds + 4 schematic styles & 12 examples",
     rm_p3_badge: "🎯 Upcoming (Official Release)",
-    rm_p3_title: "Official Public Release & Expanded PLC Targets",
+    rm_p3_title: "Official Public Release & Expanded FX3U Profiles",
     rm_p3_l1: "Official v1.0.0 stable release with full Safety-Checked online auto-updater",
-    rm_p3_l2: "Expanded Factory I/O scene templates & hardware-in-the-loop test suites",
-    rm_p3_l3: "Additional FX3U/FX1N hardware profiles & RS-485/Modbus device presets",
+    rm_p3_l2: "Expanded PKS Factory Simulator scene templates & hardware-in-the-loop test suites",
+    rm_p3_l3: "Additional FX3U Clone hardware profiles & RS-485/Modbus device presets",
 
     sha_title: "🔐 SHA-256 Checksums (Verify Integrity)",
     sha_desc: "Verify your downloaded release packages using these SHA-256 hashes from GitHub Releases:",
     faq_title: "💡 First-Run Quick Tips",
     faq_win_q: "🪟 Windows SmartScreen Notice:",
     faq_win_a: "If Windows SmartScreen prompts on first launch, click More info → Run anyway to start FXLadder Studio.",
-    faq_lin_q: "🐧 Linux Executable & USB Serial Permissions:",
-    faq_lin_a: "Grant executable permission and /dev/ttyACM0 or /dev/ttyUSB0 serial access with:",
+    faq_lin_q: "🐧 Linux Executable & USB-to-RS232 Permissions:",
+    faq_lin_a: "Grant executable permission and /dev/ttyUSB0 or /dev/ttyACM0 serial access with:",
 
     dl_tag: "DOWNLOAD RELEASES",
-    dl_title: "Download FXLadder Studio & Pico-PLC-FX1N Firmware",
-    dl_subtitle: "Free & Open-Source (MIT OR Apache-2.0) — Get the latest pre-built packages directly from GitHub Releases.",
+    dl_title: "Download FXLadder Studio",
+    dl_subtitle: "Free & Open-Source (MIT OR Apache-2.0) — Get the latest pre-built Windows and Linux packages directly from GitHub Releases.",
     an_views_lbl: "👁️ Total Website Visits (Page Views)",
     an_dl_lbl: "⬇️ Total Release Downloads",
     an_stars_lbl: "⭐ GitHub Stars & Forks",
@@ -430,21 +427,15 @@ const I18N = {
     footer_views_lbl: "Visitors:",
     dl_win_sub: "For Windows 10 / 11 (64-bit)",
     dl_win_l1: "Standalone executable (fxladder-studio.exe)",
-    dl_win_l2: "Supports FX3U-40MT / Pico-FX1N & Factory I/O Bridge",
-    dl_win_l3: "Includes 12 bundled FX3U / FX1N .il examples",
+    dl_win_l2: "Supports FX3U / FX3U Clone & PKS Factory Simulator Bridge",
+    dl_win_l3: "Includes 12 bundled FX3U .il examples",
     dl_win_btn: "⬇ Download for Windows",
 
     dl_lin_sub: "For Ubuntu 22.04+ / Debian 12+ / Arch / Fedora (x86_64, GLIBC 2.35+)",
     dl_lin_l1: "Fast native binary (Rust + egui 0.37)",
-    dl_lin_l2: "Automatic USB-CDC (/dev/ttyACM*, /dev/ttyUSB*) detection",
-    dl_lin_l3: "Includes 12 bundled FX3U / FX1N .il examples",
+    dl_lin_l2: "Automatic USB-to-RS232 (/dev/ttyUSB*, /dev/ttyACM*) detection",
+    dl_lin_l3: "Includes 12 bundled FX3U .il examples",
     dl_lin_btn: "⬇ Download for Linux",
-
-    dl_fw_sub: "pico_fx1n_v108_tx0_rx1.uf2 for Raspberry Pi Pico",
-    dl_fw_l1: "Drag-and-drop USB BOOTSEL (.uf2) flashing",
-    dl_fw_l2: "FX Serial protocol (38400 7E1, TX=GP0, RX=GP1)",
-    dl_fw_l3: "X0..X3 = GP10..GP13 (Pull-Up) • Y0..Y3 = GP15, 14, 7, 6",
-    dl_fw_btn: "⚡ Download Firmware (.uf2)",
 
     don_tag: "SUPPORT & DONATE",
     don_title: "Support FXLadder Studio Development",
@@ -476,16 +467,16 @@ const I18N = {
     rep_tip_1: "Operating System version (e.g. Windows 10/11 or Ubuntu/Arch Linux)",
     rep_tip_2: "Steps to reproduce the issue, or attach the .il ladder circuit file",
     rep_tip_3: "Screenshots or any error messages displayed in the IDE",
-    rep_tip_4: "PLC hardware details (FX3U-40MT / Pico-PLC-FX1N) or Factory I/O Modbus TCP settings",
+    rep_tip_4: "PLC board details (FX3U-14MT / 24MT / 40MT) or PKS Factory Simulator Modbus TCP settings",
 
-    footer_copy: "Developed by pksofttech.org • Mitsubishi FX3U / FX1N Ladder IDE, Simulator & Factory I/O Bridge",
+    footer_copy: "Developed by pksofttech.org • Mitsubishi FX3U / FX3U Clone Ladder IDE, Simulator & PKS Factory Simulator Bridge",
     modal_close: "Close Window"
   }
 };
 
 let currentLang = localStorage.getItem("fxladder_lang") || localStorage.getItem("laduino_lang") || "th";
 
-// Interactive Hero Ladder State (FX3U / FX1N)
+// Interactive Hero Ladder State (FX3U)
 const simState = {
   x0: false, // START_PB (NO)
   x1: false, // STOP_PB (NC -> false = closed/conducting, true = pressed/open)
@@ -563,7 +554,7 @@ function renderSimSvg() {
   }
 }
 
-// Bundled FX3U / FX1N Example Programs Preview (synced with example/*.il)
+// Bundled FX3U Example Programs Preview (synced with example/*.il)
 const EXAMPLES_DATA = [
   {
     titleTh: "01_motor_start_stop.il — วงจรควบคุมมอเตอร์ Start / Stop ค้างสถานะ",
@@ -710,14 +701,14 @@ END_VAR
 END`
   },
   {
-    titleTh: "17_factory_io_from_a_to_b.il — เชื่อมต่อ Factory I/O ฉาก From A to B ผ่าน Modbus TCP",
-    titleEn: "17_factory_io_from_a_to_b.il — Factory I/O Starter Scene: From A to B (Modbus TCP)",
-    descTh: "ควบคุมสายพานลำเลียงใน Factory I/O ผ่าน Modbus TCP Bridge (พอร์ต 1502) โดย X0 = Sensor A, X1 = Sensor B และ Y0 = Conveyor",
-    descEn: "Drives the Factory I/O 'From A to B' conveyor scene over the built-in Modbus TCP Bridge (Port 1502): X0=Sensor A, X1=Sensor B, Y0=Conveyor.",
+    titleTh: "17_pks_factory_sim_from_a_to_b.il — เชื่อมต่อ PKS Factory Simulator ฉาก From A to B ผ่าน Modbus TCP",
+    titleEn: "17_pks_factory_sim_from_a_to_b.il — PKS Factory Simulator Starter Scene: From A to B (Modbus TCP)",
+    descTh: "ควบคุมสายพานลำเลียงใน PKS Factory Simulator (https://pksofttech.github.io/pks_factory_simulator/) ผ่าน Modbus TCP Bridge (พอร์ต 1502)",
+    descEn: "Drives the PKS Factory Simulator (https://pksofttech.github.io/pks_factory_simulator/) 'From A to B' conveyor scene over Modbus TCP (Port 1502).",
     code: `(* ==================================================================== *)
 (* Mitsubishi PLC FX3U-40MT Instruction List (IL) Program               *)
-(* Factory I/O Starter Scene: From A to B (Modbus TCP Bridge, Port 1502)*)
-(* Target Hardware: Mitsubishi PLC FX3U-40MT                            *)
+(* PKS Factory Simulator: https://pksofttech.github.io/pks_factory_simulator/ *)
+(* Starter Scene: From A to B (Modbus TCP Bridge, Port 1502)            *)
 (* ==================================================================== *)
 
 PROGRAM MainProgram
@@ -795,11 +786,11 @@ function applySiteConfig() {
   bindHref("hero-dl-btn", SITE_CONFIG.releasesUrl);
   bindHref("dl-win-link", SITE_CONFIG.windowsDownloadUrl);
   bindHref("dl-lin-link", SITE_CONFIG.linuxDownloadUrl);
-  bindHref("dl-fw-link", SITE_CONFIG.firmwareUf2Url);
   bindHref("don-gh-link", SITE_CONFIG.githubSponsorsUrl);
   bindHref("don-star-link", SITE_CONFIG.githubRepoUrl);
   bindHref("don-bmc-link", SITE_CONFIG.buyMeACoffeeUrl);
   bindHref("footer-gh-link", SITE_CONFIG.githubRepoUrl);
+  bindHref("footer-pks-sim-link", SITE_CONFIG.pksFactorySimUrl);
 
   const verBadge = document.getElementById("site-version-badge");
   if (verBadge) verBadge.textContent = SITE_CONFIG.version;
@@ -957,7 +948,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Initialize Pico-PLC-FX1N Hardware Pinout Reference
+  // Initialize FX3U Clone Board Profiles Reference
   initIoConfigShowcase();
 
   // Initialize Visitor & Download Analytics
@@ -1021,15 +1012,15 @@ function renderIdeShowcase() {
       <div class="ide-diag-item ok">
         ${
           isTh
-            ? "✔ [OK] โครงสร้าง Topology ถูกต้องตามมาตรฐาน FX3U / FX1N — 0 Errors"
-            : "✔ [OK] Topology valid for FX3U / FX1N — 0 Errors"
+            ? "✔ [OK] โครงสร้าง Topology ถูกต้องตามมาตรฐาน FX3U / FX3U Clone — 0 Errors"
+            : "✔ [OK] Topology valid for FX3U / FX3U Clone — 0 Errors"
         }
       </div>
       <div class="ide-diag-item info">
         ${
           isTh
-            ? "ℹ [INFO] พร้อมคอมไพล์เป็น FX Machine Code (0x805C) หรือรันบน Simulator / Factory I/O"
-            : "ℹ [INFO] Ready to compile to FX Machine Code (0x805C) or run in Simulator / Factory I/O"
+            ? "ℹ [INFO] พร้อมคอมไพล์เป็น FX Machine Code (0x805C) หรือรันบน PKS Factory Simulator"
+            : "ℹ [INFO] Ready to compile to FX Machine Code (0x805C) or run in PKS Factory Simulator"
         }
       </div>
     `;
@@ -1096,17 +1087,34 @@ function formatBytes(bytes) {
 }
 
 /**
- * Interactive Pico-PLC-FX1N Fixed Pinout & FX3U Utility Reference in #hardware section
+ * Interactive FX3U Clone Board Profiles & Serial Parameters in #hardware section
  */
 function initIoConfigShowcase() {
   const tbody = document.getElementById("iocfg-pin-rows");
   if (!tbody) return;
 
-  const PICO_ROWS = [
-    { inLabel: "Input 0", inDev: "X0", inPin: "GP10 (Active Low, Pull-Up)", outLabel: "Output 0", outDev: "Y0", outPin: "GP15 (Active High)" },
-    { inLabel: "Input 1", inDev: "X1", inPin: "GP11 (Active Low, Pull-Up)", outLabel: "Output 1", outDev: "Y1", outPin: "GP14 (Active High)" },
-    { inLabel: "Input 2", inDev: "X2", inPin: "GP12 (Active Low, Pull-Up)", outLabel: "Output 2", outDev: "Y2", outPin: "GP7 (Active High)" },
-    { inLabel: "Input 3", inDev: "X3", inPin: "GP13 (Active Low, Pull-Up)", outLabel: "Output 3", outDev: "Y3", outPin: "GP6 (Active High)" }
+  const FX3U_MODELS = [
+    {
+      model: "FX3U-14MT / 14MR",
+      inputs: "8 DI (X0..X7)",
+      outputs: "6 DO (Y0..Y5)",
+      serial: "RS-232 38400 7E1 • RS-485 (D8120)",
+      memory: "0x805C (Max 4,000 bytes)"
+    },
+    {
+      model: "FX3U-24MT / 24MR",
+      inputs: "14 DI (X0..X15)",
+      outputs: "10 DO (Y0..Y11)",
+      serial: "RS-232 38400 7E1 • RS-485 (D8120)",
+      memory: "0x805C (Max 4,000 bytes)"
+    },
+    {
+      model: "FX3U-40MT / 40MR",
+      inputs: "24 DI (X0..X27)",
+      outputs: "16 DO (Y0..Y17)",
+      serial: "RS-232 38400 7E1 • RS-485 (D8120)",
+      memory: "0x805C (Max 4,000 bytes)"
+    }
   ];
 
   const toastEl = document.getElementById("iocfg-status-toast");
@@ -1118,16 +1126,15 @@ function initIoConfigShowcase() {
   };
 
   tbody.innerHTML = "";
-  PICO_ROWS.forEach((row) => {
+  FX3U_MODELS.forEach((row) => {
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td>${row.inLabel}</td>
-      <td class="mono-cell">${row.inDev}</td>
-      <td class="mono-cell">${row.inPin}</td>
+      <td class="mono-cell">${row.model}</td>
+      <td class="mono-cell">${row.inputs}</td>
+      <td class="mono-cell">${row.outputs}</td>
       <td class="col-sep">│</td>
-      <td>${row.outLabel}</td>
-      <td class="mono-cell">${row.outDev}</td>
-      <td class="mono-cell">${row.outPin}</td>
+      <td class="mono-cell">${row.serial}</td>
+      <td class="mono-cell">${row.memory}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -1150,8 +1157,8 @@ function initIoConfigShowcase() {
 
   document.getElementById("btn-iocfg-reset")?.addEventListener("click", () => {
     setToast(
-      "✔ พร้อมเชื่อมต่อ Mitsubishi FX3U-40MT / Pico-PLC-FX1N (38400 7E1)",
-      "✔ Ready to connect Mitsubishi FX3U-40MT / Pico-PLC-FX1N (38400 7E1)"
+      "✔ พร้อมเชื่อมต่อบอร์ด Mitsubishi FX3U / FX3U Clone (RS-232 38400 7E1)",
+      "✔ Ready to connect Mitsubishi FX3U / FX3U Clone (RS-232 38400 7E1)"
     );
   });
 }
@@ -1224,7 +1231,6 @@ function initVisitorAnalytics() {
   const totalDlEl = document.getElementById("stat-total-downloads");
   const winDlEl = document.getElementById("stat-dl-win");
   const linDlEl = document.getElementById("stat-dl-lin");
-  const fwDlEl = document.getElementById("stat-dl-fw");
 
   if (SITE_CONFIG.githubApiRepo) {
     // Fetch Repo Stars & Forks
@@ -1247,7 +1253,6 @@ function initVisitorAnalytics() {
       .then((releases) => {
         let winCount = 0;
         let linCount = 0;
-        let fwCount = 0;
         let totalCount = 0;
 
         if (Array.isArray(releases) && releases.length > 0) {
@@ -1283,13 +1288,6 @@ function initVisitorAnalytics() {
               if (metaLin && metaText) metaLin.textContent = metaText;
               const shaLin = document.getElementById("sha-lin-code");
               if (shaLin && digest) shaLin.textContent = digest;
-            } else if (name.endsWith(".uf2")) {
-              const fwLink = document.getElementById("dl-fw-link");
-              if (fwLink) fwLink.setAttribute("href", url);
-              const metaFw = document.getElementById("meta-dl-fw");
-              if (metaFw && metaText) metaFw.textContent = metaText;
-              const shaFw = document.getElementById("sha-fw-code");
-              if (shaFw && digest) shaFw.textContent = digest;
             }
           });
 
@@ -1302,8 +1300,6 @@ function initVisitorAnalytics() {
                 winCount += dl;
               } else if (name.includes("linux") || name.endsWith(".tar.gz")) {
                 linCount += dl;
-              } else if (name.endsWith(".uf2")) {
-                fwCount += dl;
               }
             });
           });
@@ -1312,7 +1308,6 @@ function initVisitorAnalytics() {
         if (totalDlEl) totalDlEl.textContent = totalCount.toLocaleString();
         if (winDlEl) winDlEl.textContent = `${winCount.toLocaleString()} downloads`;
         if (linDlEl) linDlEl.textContent = `${linCount.toLocaleString()} downloads`;
-        if (fwDlEl) fwDlEl.textContent = `${fwCount.toLocaleString()} downloads`;
       })
       .catch(() => {
         if (totalDlEl) totalDlEl.textContent = "0";
@@ -1341,5 +1336,4 @@ function initVisitorAnalytics() {
 
   trackDownloadClick("dl-win-link", "dl-windows", winDlEl);
   trackDownloadClick("dl-lin-link", "dl-linux", linDlEl);
-  trackDownloadClick("dl-fw-link", "dl-uf2", fwDlEl);
 }
