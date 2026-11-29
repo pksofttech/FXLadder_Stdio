@@ -13,7 +13,7 @@ pub const BIN_NAME: &str = "fxladder-studio";
 pub const DEFAULT_REPO_OWNER: &str = "pksofttech";
 
 /// Default GitHub repository name for official releases.
-pub const DEFAULT_REPO_NAME: &str = "uPLC_STUDIO";
+pub const DEFAULT_REPO_NAME: &str = "FXLadder_Stdio";
 
 /// JSON manifest format for a Private Server (`latest.json`).
 ///

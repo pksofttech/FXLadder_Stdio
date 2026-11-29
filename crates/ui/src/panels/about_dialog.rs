@@ -10,9 +10,9 @@ use crate::app::CanvasApp;
 use crate::panels::dialog_style::{self, DialogAccent};
 use crate::theme::ThemePalette;
 
-const WEBSITE_URL: &str = "https://pksofttech.github.io/uPLC_STUDIO/";
-const GITHUB_URL: &str = "https://github.com/pksofttech/uPLC_STUDIO";
-const RELEASES_URL: &str = "https://github.com/pksofttech/uPLC_STUDIO/releases";
+const WEBSITE_URL: &str = "https://pksofttech.github.io/FXLadder_Stdio/";
+const GITHUB_URL: &str = "https://github.com/pksofttech/FXLadder_Stdio";
+const RELEASES_URL: &str = "https://github.com/pksofttech/FXLadder_Stdio/releases";
 
 fn build_profile_label() -> &'static str {
     #[cfg(debug_assertions)]
