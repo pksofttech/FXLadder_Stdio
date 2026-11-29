@@ -4,25 +4,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FXLadder Studio (by pksofttech.org) — IEC 61131-3 Ladder Diagram IDE & RP2040 Micro-VM</title>
-  <meta name="description" content="FXLadder Studio by pksofttech.org — Modern IEC 61131-3 Ladder Diagram IDE, Real-Time PLC Simulator, Instruction List (.il) Generator, and RP2040 32-bit Micro-VM Runtime." />
-  <meta name="keywords" content="FXLadder Studio, PLC Simulator, IEC 61131-3, Ladder Diagram, Instruction List, RP2040 PLC, Raspberry Pi Pico PLC, โปรแกรมจำลอง PLC ฟรี, เขียนวงจร Ladder, Modbus RTU, pksofttech.org" />
-  <link rel="canonical" href="https://pksofttech.github.io/uPLC_STUDIO/" />
+  <title>FXLadder Studio (by pksofttech.org) — Mitsubishi FX3U / FX1N Ladder Diagram IDE, Simulator &amp; Factory I/O Bridge</title>
+  <meta name="description" content="FXLadder Studio by pksofttech.org — Fast, modern Mitsubishi FX3U / FX1N Ladder Logic &amp; Instruction List (.il) IDE, Pure-Rust Compiler &amp; Decompiler, Real-Time Simulator, FX Serial Online Monitor, and Dual-Role Factory I/O Modbus TCP Bridge." />
+  <meta name="keywords" content="FXLadder Studio, Mitsubishi FX3U, FX3U-40MT, Pico-PLC-FX1N, Ladder Diagram IDE, PLC Simulator, Instruction List, Factory I/O, Modbus TCP Bridge, Modbus RTU RS-485, โปรแกรมเขียน PLC ฟรี, pksofttech.org" />
+  <link rel="canonical" href="https://pksofttech.github.io/FXLadder_Stdio/" />
   <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://pksofttech.github.io/uPLC_STUDIO/" />
-  <meta property="og:title" content="FXLadder Studio (by pksofttech.org) — IEC 61131-3 Ladder IDE & RP2040 Micro-VM" />
-  <meta property="og:description" content="โปรแกรมออกแบบและจำลองวงจร PLC Ladder มาตรฐาน IEC 61131-3 พร้อม 32-bit Micro-VM สำหรับบอร์ด Raspberry Pi Pico (RP2040) ดาวน์โหลดและใช้งานฟรี" />
-  <meta property="og:image" content="https://pksofttech.github.io/uPLC_STUDIO/assets/logo_full_card.png" />
+  <meta property="og:url" content="https://pksofttech.github.io/FXLadder_Stdio/" />
+  <meta property="og:title" content="FXLadder Studio (by pksofttech.org) — Mitsubishi FX3U / FX1N Ladder Diagram IDE &amp; Factory I/O Bridge" />
+  <meta property="og:description" content="ซอฟต์แวร์ออกแบบ คอมไพล์ และจำลองวงจร PLC Ladder Diagram สำหรับ Mitsubishi FX3U-40MT / Pico-PLC-FX1N รองรับ 75 คำสั่ง FNC พร้อมเชื่อมต่อ Factory I/O ผ่าน Modbus TCP ดาวน์โหลดและใช้งานฟรี" />
+  <meta property="og:image" content="https://pksofttech.github.io/FXLadder_Stdio/assets/logo_full_card.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="FXLadder Studio — IEC 61131-3 Ladder IDE & RP2040 Micro-VM" />
-  <meta name="twitter:description" content="Free & Open-Source IEC 61131-3 PLC Ladder Diagram IDE, Real-Time Simulator & RP2040 32-bit Micro-VM Runtime." />
-  <meta name="twitter:image" content="https://pksofttech.github.io/uPLC_STUDIO/assets/logo_full_card.png" />
+  <meta name="twitter:title" content="FXLadder Studio — Mitsubishi FX3U / FX1N Ladder IDE, Simulator &amp; Factory I/O Bridge" />
+  <meta name="twitter:description" content="Free &amp; Open-Source Mitsubishi FX3U / FX1N Ladder Diagram IDE, Pure-Rust Compiler/Decompiler, Real-Time Simulator &amp; Factory I/O Modbus TCP Bridge." />
+  <meta name="twitter:image" content="https://pksofttech.github.io/FXLadder_Stdio/assets/logo_full_card.png" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "FXLadder Studio",
-    "operatingSystem": "Windows 10, Windows 11, Linux (x86_64), Raspberry Pi Pico (RP2040)",
+    "operatingSystem": "Windows 10, Windows 11, Linux (x86_64)",
     "applicationCategory": "DeveloperApplication",
     "offers": {
       "@type": "Offer",
@@ -32,22 +32,22 @@
     "author": {
       "@type": "Organization",
       "name": "pksofttech.org",
-      "url": "https://pksofttech.github.io/uPLC_STUDIO/"
+      "url": "https://pksofttech.github.io/FXLadder_Stdio/"
     },
     "softwareVersion": "0.2.0",
-    "downloadUrl": "https://github.com/pksofttech/uPLC_STUDIO/releases/latest",
-    "description": "Free & Open-Source IEC 61131-3 Ladder Diagram IDE, Real-Time PLC Simulator, Instruction List (.il) Generator, and RP2040 32-bit Micro-VM Runtime."
+    "downloadUrl": "https://github.com/pksofttech/FXLadder_Stdio/releases/latest",
+    "description": "Free & Open-Source Mitsubishi FX3U-40MT / Pico-PLC-FX1N Ladder Diagram IDE, Pure-Rust Compiler/Decompiler (75 FNC), Real-Time Simulator, FX Serial Online Monitor, and Dual-Role Factory I/O Modbus TCP Bridge."
   }
   </script>
-  <link rel="icon" type="image/svg+xml" href="assets/fxladder-studio.svg" />
+  <link rel="icon" type="image/png" href="assets/logo_symbol_square.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+Thai:wght@300;400;500;600;700&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 
 <body>
-  <!-- Human-Machine Iridescent Ambient Halo Background -->
+  <!-- Industrial Dark OLED Ambient Glow -->
   <div class="hm-ambient-halo" aria-hidden="true">
     <div class="hm-halo-ring"></div>
     <div class="hm-halo-core"></div>
@@ -58,7 +58,7 @@
   <header class="navbar">
     <div class="container nav-inner">
       <a href="#" class="brand">
-        <img src="assets/fxladder-studio.svg" alt="FXLadder Studio Logo" />
+        <img src="assets/logo_symbol_square.png" alt="FXLadder Studio Logo" style="border-radius: 8px;" />
         <div>
           FXLadder Studio
           <span class="brand-sub">by pksofttech.org • <span id="site-version-badge">v0.2.0</span></span>
@@ -69,7 +69,7 @@
         <li><a href="#features" data-i18n="nav_features">ฟีเจอร์เด่น</a></li>
         <li><a href="#whats-new" data-i18n="nav_whatsnew">ใหม่ใน v0.2.0</a></li>
         <li><a href="#getting-started" data-i18n="nav_getting_started">เริ่มต้นใช้งาน</a></li>
-        <li><a href="#hardware" data-i18n="nav_hardware">ฮาร์ดแวร์ & พิน</a></li>
+        <li><a href="#hardware" data-i18n="nav_hardware">ฮาร์ดแวร์ &amp; พิน</a></li>
         <li><a href="#examples" data-i18n="nav_examples">ตัวอย่างวงจร</a></li>
         <li><a href="#roadmap" data-i18n="nav_roadmap">แผนพัฒนา</a></li>
         <li><a href="#download" data-i18n="nav_download">ดาวน์โหลด</a></li>
@@ -99,7 +99,7 @@
           <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 22px;">
             <div class="pill-badge" style="margin-bottom: 0;">
               <span class="pill-dot"></span>
-              <span data-i18n="hero_badge">IEC 61131-3 Ladder IDE & RP2040 Micro-VM</span>
+              <span data-i18n="hero_badge">Mitsubishi FX3U / FX1N Ladder IDE &amp; Factory I/O Bridge</span>
             </div>
             <div class="status-notice-pill">
               <span class="status-dot-amber"></span>
@@ -108,13 +108,12 @@
           </div>
 
           <h1>
-            <span data-i18n="hero_title_1">เขียนวงจร PLC Ladder</span><br />
-            <span class="gradient-text" data-i18n="hero_title_2">จำลองและแฟลชลงบอร์ดจริงในคลิกเดียว</span>
+            <span data-i18n="hero_title_1">ออกแบบวงจร PLC Ladder</span><br />
+            <span class="gradient-text" data-i18n="hero_title_2">คอมไพล์ FX3U จำลอง และเชื่อมต่อ Factory I/O</span>
           </h1>
 
           <p class="hero-desc" data-i18n="hero_desc">
-            FXLadder Studio โดย pksofttech.org — โปรแกรมออกแบบวงจร Ladder Diagram มาตรฐาน IEC 61131-3 พร้อมระบบจำลองการทำงานแบบเรียลไทม์ (Real-Time Simulator), แปลงโค้ด Instruction List (.il) อัตโนมัติ และรันบนไมโครคอนโทรลเลอร์ Raspberry Pi Pico (RP2040)
-            ด้วย 32-bit Micro-VM ความเร็วสูง
+            FXLadder Studio โดย pksofttech.org — ซอฟต์แวร์ออกแบบ คอมไพล์ และจำลองวงจร PLC Ladder Diagram และ Instruction List (.il) สำหรับ Mitsubishi FX3U-40MT / Pico-PLC-FX1N พัฒนาด้วย Rust ล้วน รองรับ 75 คำสั่ง FNC, FX Serial Online Monitor และสะพานเชื่อมต่อ Factory I/O ผ่าน Modbus TCP ในตัว
           </p>
 
           <div class="hero-cta">
@@ -131,16 +130,16 @@
 
           <div class="hero-stats">
             <div class="stat-item">
-              <strong data-i18n="stat_1_val">100% IEC</strong>
-              <span data-i18n="stat_1_lbl">มาตรฐาน IEC 61131-3 IL & Ladder</span>
+              <strong data-i18n="stat_1_val">75 FNC</strong>
+              <span data-i18n="stat_1_lbl">คำสั่งประยุกต์ FX3U ครบ 9 หมวด</span>
             </div>
             <div class="stat-item">
-              <strong data-i18n="stat_2_val">32-bit VM</strong>
-              <span data-i18n="stat_2_lbl">RP2040 Embassy Async Runtime</span>
+              <strong data-i18n="stat_2_val">FX3U · FX1N</strong>
+              <span data-i18n="stat_2_lbl">คอมไพล์/ดีคอมไพล์ Pure Rust (0x805C)</span>
             </div>
             <div class="stat-item">
-              <strong data-i18n="stat_3_val">Real-Time</strong>
-              <span data-i18n="stat_3_lbl">Online Monitoring & Force I/O</span>
+              <strong data-i18n="stat_3_val">Factory I/O</strong>
+              <span data-i18n="stat_3_lbl">Modbus TCP Client &amp; Server ในตัว</span>
             </div>
           </div>
         </div>
@@ -170,52 +169,52 @@
                 <line x1="500" y1="15" x2="500" y2="160" stroke="#64748b" stroke-width="5" stroke-linecap="round" />
 
                 <!-- Main Top Rung Wire into Start Contact -->
-                <line x1="20" y1="55" x2="95" y2="55" stroke="#10e182" stroke-width="3" />
-                <!-- Start Contact %IX0.0 -->
-                <line id="contact-start-1" x1="95" y1="37" x2="95" y2="73" stroke="#00f0ff" stroke-width="4" />
-                <line id="contact-start-2" x1="125" y1="37" x2="125" y2="73" stroke="#00f0ff" stroke-width="4" />
-                <text x="110" y="25" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="bold">%IX0.0</text>
+                <line x1="20" y1="55" x2="95" y2="55" stroke="#22c55e" stroke-width="3" />
+                <!-- Start Contact X0 -->
+                <line id="contact-start-1" x1="95" y1="37" x2="95" y2="73" stroke="#38bdf8" stroke-width="4" />
+                <line id="contact-start-2" x1="125" y1="37" x2="125" y2="73" stroke="#38bdf8" stroke-width="4" />
+                <text x="110" y="25" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="bold">X0</text>
                 <text x="110" y="88" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="10">START_PB</text>
                 <line id="wire-start" x1="125" y1="55" x2="200" y2="55" stroke="#475569" stroke-width="3" />
 
-                <!-- Parallel Seal-in Branch (%QX0.0) -->
-                <line x1="55" y1="55" x2="55" y2="125" stroke="#10e182" stroke-width="3" />
-                <line x1="55" y1="125" x2="95" y2="125" stroke="#10e182" stroke-width="3" />
-                <line id="contact-seal-1" x1="95" y1="107" x2="95" y2="143" stroke="#00f0ff" stroke-width="4" />
-                <line id="contact-seal-2" x1="125" y1="107" x2="125" y2="143" stroke="#00f0ff" stroke-width="4" />
-                <text x="110" y="101" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="bold">%QX0.0</text>
+                <!-- Parallel Seal-in Branch (Y0) -->
+                <line x1="55" y1="55" x2="55" y2="125" stroke="#22c55e" stroke-width="3" />
+                <line x1="55" y1="125" x2="95" y2="125" stroke="#22c55e" stroke-width="3" />
+                <line id="contact-seal-1" x1="95" y1="107" x2="95" y2="143" stroke="#38bdf8" stroke-width="4" />
+                <line id="contact-seal-2" x1="125" y1="107" x2="125" y2="143" stroke="#38bdf8" stroke-width="4" />
+                <text x="110" y="101" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="bold">Y0</text>
                 <text x="110" y="158" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="10">MOTOR_RUN</text>
                 <line id="wire-seal" x1="125" y1="125" x2="200" y2="125" stroke="#475569" stroke-width="3" />
                 <line id="wire-mid" x1="200" y1="55" x2="200" y2="125" stroke="#475569" stroke-width="3" />
 
-                <!-- Wire to Stop Contact (%IX0.1 NC) -->
+                <!-- Wire to Stop Contact (X1 NC) -->
                 <line x1="200" y1="55" x2="275" y2="55" stroke="#94a3b8" stroke-width="3" />
-                <line id="contact-stop-1" x1="275" y1="37" x2="275" y2="73" stroke="#00f0ff" stroke-width="4" />
-                <line id="contact-stop-2" x1="305" y1="37" x2="305" y2="73" stroke="#00f0ff" stroke-width="4" />
-                <line id="contact-stop-slash" x1="279" y1="69" x2="301" y2="41" stroke="#00f0ff" stroke-width="3" />
-                <text x="290" y="25" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="bold">%IX0.1</text>
+                <line id="contact-stop-1" x1="275" y1="37" x2="275" y2="73" stroke="#38bdf8" stroke-width="4" />
+                <line id="contact-stop-2" x1="305" y1="37" x2="305" y2="73" stroke="#38bdf8" stroke-width="4" />
+                <line id="contact-stop-slash" x1="279" y1="69" x2="301" y2="41" stroke="#38bdf8" stroke-width="3" />
+                <text x="290" y="25" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="bold">X1</text>
                 <text x="290" y="88" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="10">STOP_PB</text>
 
-                <!-- Wire to Output Coil (%QX0.0) -->
+                <!-- Wire to Output Coil (Y0) -->
                 <line id="wire-out" x1="305" y1="55" x2="405" y2="55" stroke="#475569" stroke-width="3" />
                 <path id="coil-left" d="M 416 37 C 404 45, 404 65, 416 73" fill="none" stroke="#475569" stroke-width="4" stroke-linecap="round" />
                 <path id="coil-right" d="M 436 37 C 448 45, 448 65, 436 73" fill="none" stroke="#475569" stroke-width="4" stroke-linecap="round" />
-                <text x="426" y="25" text-anchor="middle" fill="#10e182" font-family="monospace" font-size="11" font-weight="bold">%QX0.0</text>
+                <text x="426" y="25" text-anchor="middle" fill="#4ade80" font-family="monospace" font-size="11" font-weight="bold">Y0</text>
                 <text x="426" y="88" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="10">MOTOR_RUN</text>
                 <line x1="445" y1="55" x2="500" y2="55" stroke="#64748b" stroke-width="3" />
               </svg>
             </div>
 
             <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 8px;" data-i18n="sim_hint">
-              💡 คลิกปุ่ม %IX0.0 (START) หรือ %IX0.1 (STOP) เพื่อทดลองจำลองกระแสไหลบนหน้าเว็บ:
+              💡 คลิกปุ่ม X0 (START) หรือ X1 (STOP) เพื่อทดลองจำลองกระแสไหลบนหน้าเว็บ:
             </p>
 
             <div class="sim-controls">
               <div class="sim-btn-group">
-                <button type="button" id="btn-sim-start" class="io-btn">%IX0.0 START_PB: OFF (0)</button>
-                <button type="button" id="btn-sim-stop" class="io-btn">%IX0.1 STOP_PB (NC): NORMAL (0)</button>
+                <button type="button" id="btn-sim-start" class="io-btn">X0 START_PB: OFF (0)</button>
+                <button type="button" id="btn-sim-stop" class="io-btn">X1 STOP_PB (NC): NORMAL (0)</button>
               </div>
-              <div id="sim-motor-badge" class="motor-indicator">○ %QX0.0 MOTOR_RUN = OFF (0)</div>
+              <div id="sim-motor-badge" class="motor-indicator">○ Y0 MOTOR_RUN = OFF (0)</div>
             </div>
 
             <pre id="sim-il-preview" class="sim-il-box"></pre>
@@ -229,88 +228,88 @@
       <div class="container">
         <div class="section-header">
           <span class="section-tag" data-i18n="feat_tag">KEY CAPABILITIES</span>
-          <h2 data-i18n="feat_title">ครบเครื่องเรื่อง PLC สมัยใหม่ในโปรแกรมเดียว</h2>
+          <h2 data-i18n="feat_title">ครบเครื่องเรื่อง Mitsubishi FX3U / FX1N ในโปรแกรมเดียว</h2>
           <p data-i18n="feat_subtitle">
-            ออกแบบมาเพื่องานการเรียนการสอน งานต้นแบบอัตโนมัติ และงานควบคุมอุตสาหกรรมขนาดเล็กด้วยไมโครคอนโทรลเลอร์
+            ออกแบบมาเพื่องานการเรียนการสอน PLC, การเชื่อมต่อบอร์ด FX3U-40MT / Pico-PLC-FX1N และการจำลองสายการผลิต 3 มิติร่วมกับ Factory I/O
           </p>
         </div>
 
         <div class="grid-3">
           <div class="card">
             <div class="card-icon">⚡</div>
-            <h3 data-i18n="f1_title">IEC 61131-3 Ladder & IL Editor</h3>
+            <h3 data-i18n="f1_title">Ladder Diagram &amp; .il IDE (4 Schematic Styles)</h3>
             <p data-i18n="f1_desc">
-              วาดวงจรด้วยเมาส์และคีย์บอร์ดความเร็วสูง รองรับ Contact (NO/NC/P/N), Coil (Normal/Negated/Set/Reset), Branch ขนาน, Multi-line Network Comment และแปลงไป-กลับไฟล์ .il มาตรฐานได้ทันที
+              วาดวงจร Ladder ความเร็วสูงพร้อมแปลงไป-กลับ Instruction List (.il) รองรับ 4 สไตล์สัญลักษณ์ (IEC 61131-3, JIC / NEMA, European DIN / JIS, Push Button &amp; Pilot Lamp), Multi-line Comments, Global Symbol Table และธีม Light / Dark
             </p>
             <div class="tag-list">
-              <span class="code-pill">LD / LDN / LDP</span>
-              <span class="code-pill">ST / S / R</span>
-              <span class="code-pill">Multi-line Comment</span>
+              <span class="code-pill">4 Schematic Styles</span>
+              <span class="code-pill">Ladder ↔ .il</span>
+              <span class="code-pill">Light / Dark Theme</span>
             </div>
           </div>
 
           <div class="card">
             <div class="card-icon">🎛️</div>
-            <h3 data-i18n="f2_title">Function Blocks ระดับอุตสาหกรรม</h3>
+            <h3 data-i18n="f2_title">75 FX3U Applied Instructions (FNC)</h3>
             <p data-i18n="f2_desc">
-              รองรับคำสั่งขั้นสูงครบครันทั้ง Timer (TON, TOF, TP), Counter (CTU, CTD, CTUD), PID Controller, Linear SCALE, LIMIT, MATH, MOVE, BITWISE, Shift Register, ADC และ UART
+              รองรับคำสั่งประยุกต์ FX3U ครบ 75 คำสั่งใน 9 หมวด ทั้ง Data Move &amp; Block, Compare, Math, Bitwise &amp; Rotate, FIFO/Shift, Program Flow, Motion/PWM (PLSY/PWM/DRVI), RTC (TRD/TWR) และ RS-485/Modbus/Inverter (ADPRW/RS/IVWR)
             </p>
             <div class="tag-list">
-              <span class="code-pill">TON / TOF / TP</span>
-              <span class="code-pill">CTU / CTD / CTUD</span>
-              <span class="code-pill">PID / SCALE / LIMIT</span>
+              <span class="code-pill">MOV / ADD / CMP</span>
+              <span class="code-pill">PLSY / PWM / DRVA</span>
+              <span class="code-pill">ADPRW / RS / TRD</span>
             </div>
           </div>
 
           <div class="card">
             <div class="card-icon">🔍</div>
-            <h3 data-i18n="f3_title">Real-Time Simulator & Online Monitor</h3>
+            <h3 data-i18n="f3_title">Real-Time Simulator &amp; FX Online Monitor</h3>
             <p data-i18n="f3_desc">
-              ทดสอบโปรแกรมได้ทันทีโดยไม่ต้องมีบอร์ดจริง หรือเชื่อมต่อบอร์ด RP2040 ผ่าน USB เพื่อดูเส้นทางการไหลของกระแสไฟ (Live Conduction), ตาราง Watch Table และสั่ง Force I/O แบบสดๆ
+              จำลองวงจรออฟไลน์พร้อมไฮไลต์กระแสไฟไหล (Run/Stop, Single Step) หรือเชื่อมต่อ FX3U-40MT / Pico-PLC-FX1N ผ่าน USB-CDC (38400 7E1) สำหรับ Download, Upload, Online Monitor, Parameter Header (0x8000..0x805B) และ RTC Sync (D8013..D8019)
             </p>
             <div class="tag-list">
-              <span class="code-pill">Live Power Flow</span>
-              <span class="code-pill">Watch Table</span>
-              <span class="code-pill">Force I/O</span>
+              <span class="code-pill">38400 7E1</span>
+              <span class="code-pill">Header 0x8000</span>
+              <span class="code-pill">RTC D8013..D8019</span>
             </div>
           </div>
 
           <div class="card">
-            <div class="card-icon">🧠</div>
-            <h3 data-i18n="f4_title">RP2040 32-bit Micro-VM & RETAIN Flash</h3>
+            <div class="card-icon">🦀</div>
+            <h3 data-i18n="f4_title">Pure Rust FX3U-40MT / FX1N Compiler &amp; Decompiler</h3>
             <p data-i18n="f4_desc">
-              คอมไพล์วงจรเป็น Bytecode ขนาดกะทัดรัดพร้อมตรวจเช็ค CRC16 บันทึกลงหน่วยความจำ Flash บนบอร์ด RP2040 และรองรับตัวแปรจำค่าเมื่อไฟดับ (RETAIN: M64..M95, D96..D127)
+              คอมไพล์วงจรเป็น FX Machine Code (เริ่มที่แอดเดรส 0x805C สูงสุด 4,000 bytes) และดีคอมไพล์กลับจากบอร์ด PLC เป็นผัง Ladder Diagram ได้แบบ Round-trip พร้อมรองรับ Device Map มาตรฐาน X0..X27, Y0..Y17, M0..M511, T0..T255, C0..C199, D0..D7999
             </p>
             <div class="tag-list">
-              <span class="code-pill">CRC16 Verified</span>
-              <span class="code-pill">Flash 0x1FE000</span>
-              <span class="code-pill">RETAIN M64..M95</span>
+              <span class="code-pill">FX Machine Code</span>
+              <span class="code-pill">0x805C (4 KB)</span>
+              <span class="code-pill">Round-trip Decompile</span>
             </div>
           </div>
 
           <div class="card">
-            <div class="card-icon">🌐</div>
-            <h3 data-i18n="f5_title">Modbus RTU Master (RS-485)</h3>
+            <div class="card-icon">🏭</div>
+            <h3 data-i18n="f5_title">Factory I/O — Dual-Role Modbus TCP Bridge</h3>
             <p data-i18n="f5_desc">
-              เชื่อมต่อเซนเซอร์วัดอุณหภูมิ มิเตอร์ไฟฟ้า และอินเวอร์เตอร์ (VFD) ผ่านพอร์ต RS-485 ด้วยบล็อกคำสั่ง MB_MASTER (Function 03, 04, 06) พร้อมระบบจัดการ Timeout อัตโนมัติ
+              เขียนด้วย Pure std::net (Zero external dependencies) รองรับทั้ง Modbus TCP Client และ Modbus TCP Server (ค่าเริ่มต้น 127.0.0.1:1502) เชื่อมต่อ Factory I/O โดยตรงผ่าน X0..X27 (DI), Y0..Y17 (DO), D100.. (AI), D200.. (AO)
             </p>
             <div class="tag-list">
-              <span class="code-pill">MB_MASTER</span>
-              <span class="code-pill">FC 03 / 04 / 06</span>
-              <span class="code-pill">RS-485 DE/RE</span>
+              <span class="code-pill">Client &amp; Server</span>
+              <span class="code-pill">127.0.0.1:1502</span>
+              <span class="code-pill">Pure std::net</span>
             </div>
           </div>
 
           <div class="card">
             <div class="card-icon">🚀</div>
-            <h3 data-i18n="f6_title">1-Click USB BOOTSEL Flasher & Auto-Update</h3>
+            <h3 data-i18n="f6_title">Safety-Checked Auto-Updater &amp; Pico-PLC-FX1N</h3>
             <p data-i18n="f6_desc">
-              มีระบบแฟลชเฟิร์มแวร์ .uf2 ลงบอร์ด Raspberry Pi Pico ในตัวผ่านโหมด USB BOOTSEL และมีระบบตรวจสอบอัปเดตเวอร์ชันโปรแกรมใหม่ผ่านออนไลน์
+              มีระบบอัปเดตอัตโนมัติพร้อม Safety Lock ป้องกันการอัปเดตระหว่าง Online Monitor, Simulation หรือเมื่อไฟล์ยังไม่บันทึก รองรับ GitHub Releases / latest.json และมาพร้อมเฟิร์มแวร์ Pico-PLC-FX1N (.uf2)
             </p>
             <div class="tag-list">
-              <span class="code-pill">USB BOOTSEL .uf2</span>
-              <span class="code-pill">Global Symbol Table</span>
-              <span class="code-pill">Auto-Updater</span>
+              <span class="code-pill">Safety Lock Updater</span>
+              <span class="code-pill">Pico-FX1N .uf2</span>
+              <span class="code-pill">Zero Dependencies</span>
             </div>
           </div>
         </div>
@@ -327,47 +326,47 @@
           </div>
           <h2 data-i18n="wn_title">มีอะไรใหม่ในเวอร์ชัน v0.2.0</h2>
           <p data-i18n="wn_subtitle">
-            ยกระดับความแม่นยำและความสะดวกในการเขียนวงจร PLC ด้วยระบบตรวจสอบโครงสร้างตามมาตรฐาน IEC 61131-3, แคนวาสเวอร์ชันใหม่พร้อม Copy/Paste และธีมมืด Modern Dark UI
+            ก้าวสู่ IDE สำหรับ Mitsubishi FX3U-40MT / Pico-PLC-FX1N เต็มรูปแบบ พร้อม 75 คำสั่ง FNC, Factory I/O Modbus TCP Bridge, 4 สไตล์สัญลักษณ์ และชุดตัวอย่าง 12 ไฟล์ .il
           </p>
         </div>
 
         <div class="grid-3">
           <div class="card whatsnew-card">
-            <div class="card-icon">🛡️</div>
-            <h3 data-i18n="wn1_title">IEC 61131-3 Strict Ladder Validator</h3>
+            <div class="card-icon">⚙️</div>
+            <h3 data-i18n="wn1_title">FX3U-40MT Compiler &amp; 75 FNC Instructions</h3>
             <p data-i18n="wn1_desc">
-              ตรวจสอบโครงสร้าง Topology และความถูกต้องของวงจรแบบเรียลไทม์ภายใต้นโยบาย STRICT_EDITOR แจ้งเตือนตำแหน่ง Coil ผิดพลาด, Branch ขนาน, ชนิดข้อมูล และ Address ไม่ถูกต้องก่อนคอมไพล์ (Error / Warning / Info)
+              คอมไพเลอร์และดีคอมไพเลอร์ FX3U/FX1N ด้วย Pure Rust รองรับ 75 คำสั่งประยุกต์ครบ 9 หมวด พร้อมตรวจสอบโครงสร้าง Rung (STRICT_EDITOR) ก่อนคอมไพล์ลงหน่วยความจำ 0x805C
             </p>
             <div class="tag-list">
+              <span class="code-pill">75 FNC</span>
               <span class="code-pill">STRICT_EDITOR</span>
-              <span class="code-pill">Topology Check</span>
-              <span class="code-pill">Pre-Compile Guard</span>
+              <span class="code-pill">FX3U / FX1N</span>
             </div>
           </div>
 
           <div class="card whatsnew-card">
-            <div class="card-icon">📋</div>
-            <h3 data-i18n="wn2_title">Enhanced Ladder Canvas & Clipboard</h3>
+            <div class="card-icon">🏭</div>
+            <h3 data-i18n="wn2_title">Factory I/O Dual-Role Modbus TCP Bridge</h3>
             <p data-i18n="wn2_desc">
-              อัปเกรดการเรนเดอร์แคนวาสระดับ CAD พร้อมรองรับการคัดลอก/วาง (Copy/Paste) Rung และอุปกรณ์ผ่าน System Clipboard เลือกและต่อสายวงจรได้ลื่นไหลและรวดเร็วขึ้นด้วยคีย์บอร์ด
+              เชื่อมต่อโปรแกรมจำลองโรงงาน Factory I/O ได้ทันทีทั้งโหมด Client และ Server (127.0.0.1:1502) พร้อมตัวอย่างฉาก 17_factory_io_from_a_to_b.il และอีก 11 ตัวอย่างมาตรฐาน
             </p>
             <div class="tag-list">
-              <span class="code-pill">Clipboard Copy/Paste</span>
-              <span class="code-pill">Canvas v2</span>
-              <span class="code-pill">Faster Wiring</span>
+              <span class="code-pill">Modbus TCP</span>
+              <span class="code-pill">12 .il Examples</span>
+              <span class="code-pill">Factory I/O Ready</span>
             </div>
           </div>
 
           <div class="card whatsnew-card">
             <div class="card-icon">🎨</div>
-            <h3 data-i18n="wn3_title">Refined Modern Dark UI Theme</h3>
+            <h3 data-i18n="wn3_title">4 Schematic Styles &amp; Modern Dark/Light UI</h3>
             <p data-i18n="wn3_desc">
-              ปรับโฉมธีมสี Slate-Dark คอนทราสต์คมชัดยิ่งขึ้น (Modern Theme) เพิ่มความชัดเจนของสถานะ Hover/Focus และจัดระเบียบแผง Inspector ด้านขวา ช่วยลดความเมื่อยล้าสายตาขณะดีบักวงจร PLC เป็นเวลานาน
+              สลับการแสดงผลวงจรได้ 4 มาตรฐาน (IEC 61131-3, JIC/NEMA, European DIN/JIS, Push Button &amp; Pilot Lamp) พร้อมระบบ Copy/Paste, PLC Parameter Editor และ RTC Sync
             </p>
             <div class="tag-list">
-              <span class="code-pill">Modern Dark Theme</span>
-              <span class="code-pill">Crisper Contrast</span>
-              <span class="code-pill">Inspector UX</span>
+              <span class="code-pill">4 Schematic Styles</span>
+              <span class="code-pill">Clipboard Copy/Paste</span>
+              <span class="code-pill">RTC &amp; Header Tools</span>
             </div>
           </div>
         </div>
@@ -379,7 +378,7 @@
               <span></span><span></span><span></span>
             </div>
             <div class="ide-win-title" data-i18n="ide_win_title">
-              FXLadder Studio v0.2.0 — Modern Dark Canvas & STRICT_EDITOR Preview
+              FXLadder Studio v0.2.0 — Modern Dark Canvas &amp; STRICT_EDITOR Preview
             </div>
             <div class="ide-mode-group" role="group" aria-label="Validator Demo Mode">
               <button type="button" id="btn-ide-valid" class="ide-mode-btn active" data-i18n="ide_btn_valid">✔ Valid Rung</button>
@@ -396,44 +395,44 @@
                 <line x1="438" y1="14" x2="438" y2="106" stroke="#64748b" stroke-width="4" stroke-linecap="round" />
 
                 <!-- Left Wire into Element 1 -->
-                <line x1="22" y1="60" x2="88" y2="60" stroke="#10e182" stroke-width="2.5" />
+                <line x1="22" y1="60" x2="88" y2="60" stroke="#22c55e" stroke-width="2.5" />
 
                 <!-- Error Highlight Ring (hidden in valid mode) -->
                 <rect id="ide-err-ring" x="74" y="24" width="60" height="72" rx="10" fill="rgba(239,68,68,0.12)" stroke="#ef4444" stroke-width="2" stroke-dasharray="5 3" style="display: none;" />
 
-                <!-- Element 1 (Valid: Contact %IX0.0 | Error: Misplaced Coil %QX0.0) -->
+                <!-- Element 1 (Valid: Contact X0 | Error: Misplaced Coil Y0) -->
                 <g id="ide-el-1">
                   <line x1="90" y1="42" x2="90" y2="78" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round" />
                   <line x1="118" y1="42" x2="118" y2="78" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round" />
                 </g>
-                <text id="ide-el-1-lbl" x="104" y="34" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="700">%IX0.0</text>
+                <text id="ide-el-1-lbl" x="104" y="34" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="700">X0</text>
                 <text x="104" y="96" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">SLOT 01</text>
 
                 <!-- Middle Wire -->
-                <line id="ide-wire-mid" x1="118" y1="60" x2="216" y2="60" stroke="#10e182" stroke-width="2.5" />
+                <line id="ide-wire-mid" x1="118" y1="60" x2="216" y2="60" stroke="#22c55e" stroke-width="2.5" />
 
-                <!-- Element 2 (Contact %IX0.1) -->
+                <!-- Element 2 (Contact X1) -->
                 <g id="ide-el-2">
                   <line x1="216" y1="42" x2="216" y2="78" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round" />
                   <line x1="244" y1="42" x2="244" y2="78" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round" />
                 </g>
-                <text id="ide-el-2-lbl" x="230" y="34" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="700">%IX0.1</text>
+                <text id="ide-el-2-lbl" x="230" y="34" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="700">X1</text>
                 <text x="230" y="96" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">SLOT 02</text>
 
                 <!-- Wire to Output Coil -->
                 <line x1="244" y1="60" x2="346" y2="60" stroke="#475569" stroke-width="2.5" />
 
-                <!-- Output Coil (%QX0.0) -->
-                <path d="M 356 42 C 344 50, 344 70, 356 78" fill="none" stroke="#10e182" stroke-width="3.5" stroke-linecap="round" />
-                <path d="M 376 42 C 388 50, 388 70, 376 78" fill="none" stroke="#10e182" stroke-width="3.5" stroke-linecap="round" />
-                <text x="366" y="34" text-anchor="middle" fill="#10e182" font-family="monospace" font-size="11" font-weight="700">%QX0.0</text>
+                <!-- Output Coil (Y0) -->
+                <path d="M 356 42 C 344 50, 344 70, 356 78" fill="none" stroke="#4ade80" stroke-width="3.5" stroke-linecap="round" />
+                <path d="M 376 42 C 388 50, 388 70, 376 78" fill="none" stroke="#4ade80" stroke-width="3.5" stroke-linecap="round" />
+                <text x="366" y="34" text-anchor="middle" fill="#4ade80" font-family="monospace" font-size="11" font-weight="700">Y0</text>
                 <text x="366" y="96" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">COIL</text>
 
                 <!-- Right Wire to L2 -->
                 <line x1="384" y1="60" x2="438" y2="60" stroke="#64748b" stroke-width="2.5" />
               </svg>
               <div class="ide-canvas-footer">
-                Canvas v2 • Clipboard: Ctrl+C / Ctrl+V • Theme: Modern Dark
+                FX3U / FX1N Canvas • 4 Schematic Styles • Ctrl+C / Ctrl+V • Industrial Dark UI
               </div>
             </div>
 
@@ -453,7 +452,7 @@
           <span class="section-tag" data-i18n="start_tag">GETTING STARTED</span>
           <h2 data-i18n="start_title">เริ่มต้นใช้งาน FXLadder Studio ใน 4 ขั้นตอน</h2>
           <p data-i18n="start_subtitle">
-            เมื่อเปิดโปรแกรมขึ้นมา ระบบจะสร้างหน้า New Ladder ที่ว่างเปล่าให้พร้อมเริ่มเขียนวงจรได้ทันที
+            เปิดโปรแกรมพร้อมเขียนวงจร FX3U / FX1N ทดสอบด้วย Simulator หรือเชื่อมต่อ Factory I/O และบอร์ด PLC จริงได้ทันที
           </p>
         </div>
 
@@ -465,40 +464,40 @@
               ดาวน์โหลดไฟล์สำหรับ Windows หรือ Linux จากหน้า GitHub Releases แตกไฟล์แล้วเปิดโปรแกรม fxladder-studio ได้ทันทีโดยไม่ต้องติดตั้งไลบรารีเสริม
             </p>
             <div class="shortcut-box" data-i18n="s1_box">
-              เปิดโปรแกรมปุ๊บ → เข้าสู่หน้า New Ladder (1 Network ว่าง) พร้อมใช้งานทันที หรือเลือกเมนู Examples เพื่อดูตัวอย่างกว่า 22 โปรเจกต์
+              เปิดโปรแกรมปุ๊บ → เข้าสู่หน้า New Ladder พร้อมใช้งานทันที หรือเลือกเมนู Examples เพื่อเปิดตัวอย่างวงจรมาตรฐานครบ 12 โปรเจกต์
             </div>
           </div>
 
           <div class="step-card">
             <div class="step-num">02</div>
-            <h3 data-i18n="s2_title">วางอุปกรณ์และตั้งค่า IEC Address</h3>
+            <h3 data-i18n="s2_title">วางอุปกรณ์และกำหนด FX3U Address</h3>
             <p data-i18n="s2_desc">
-              คลิกเลือก Contact, Coil หรือ Function Block จากแถบด้านซ้ายแล้ววางลงบนเส้น Rung ดับเบิลคลิกที่ตัวอุปกรณ์เพื่อกำหนด Address (%IX0.0, %QX0.0, T0) และตั้งชื่อ Symbol
+              เลือก Contact (NO/NC/↑/↓), Coil (OUT/SET/RST), Timer (T0..T255), Counter (C0..C199) หรือคำสั่ง FNC ทั้ง 75 คำสั่ง แล้วกำหนด Address (X0, Y0, M0, D0) และชื่อ Symbol
             </p>
             <div class="shortcut-box" data-i18n="s2_box">
-              คีย์ลัด: P = ต่อขนาน (Parallel) | S = ต่ออนุกรม (Series) | Enter = ตั้งค่าอุปกรณ์ | Ctrl+F = ค้นหาและแทนที่
+              คีย์ลัด: P = ต่อขนาน (Parallel) | S = ต่ออนุกรม (Series) | Enter = ตั้งค่าอุปกรณ์ | เลือกสไตล์วงจรได้ 4 รูปแบบ
             </div>
           </div>
 
           <div class="step-card">
             <div class="step-num">03</div>
-            <h3 data-i18n="s3_title">จำลองการทำงาน (Offline Simulator)</h3>
+            <h3 data-i18n="s3_title">จำลองการทำงาน &amp; เชื่อมต่อ Factory I/O</h3>
             <p data-i18n="s3_desc">
-              สลับโหมดเป็น Simulator แล้วกดปุ่ม ▶ Run (F5) คุณสามารถคลิกที่หน้าสัมผัส Input บนผังวงจรเพื่อสลับสถานะ ON/OFF และดูค่าตัวแปรในแท็บ Watch ด้านขวาได้ทันที
+              กด ▶ Run (F5) เพื่อทดสอบใน Offline Simulator คลิกสลับสถานะ X0..X27 ได้ทันที หรือเปิด Modbus TCP Bridge (127.0.0.1:1502) เพื่อควบคุมฉาก 3 มิติใน Factory I/O แบบเรียลไทม์
             </p>
             <div class="shortcut-box" data-i18n="s3_box">
-              คีย์ลัดจำลอง: F5 = Run / Stop | Shift+F5 = Reset | F6 = Single Step (รันทีละ 1 สแกน)
+              คีย์ลัดจำลอง: F5 = Run / Stop | Shift+F5 = Reset | F6 = Single Step | Modbus TCP Port 1502
             </div>
           </div>
 
           <div class="step-card">
             <div class="step-num">04</div>
-            <h3 data-i18n="s4_title">แฟลชเฟิร์มแวร์ & อัปโหลดลงบอร์ด RP2040</h3>
+            <h3 data-i18n="s4_title">ดาวน์โหลดลงบอร์ด FX3U-40MT / Pico-PLC-FX1N</h3>
             <p data-i18n="s4_desc">
-              กดปุ่ม ⚡ Update to PLC เลือกแท็บ Firmware Flasher เพื่อแฟลชไฟล์ .uf2 ลงบอร์ด Pico ครั้งแรก จากนั้นกด ⬆ Upload to PLC เพื่อส่งโปรแกรม Ladder ลงบอร์ดจริง
+              เชื่อมต่อบอร์ด Mitsubishi FX3U-40MT หรือ Pico-PLC-FX1N ผ่านพอร์ต USB Serial (38400 7E1) กด Write to PLC เพื่อส่ง Machine Code (0x805C) หรือ Read from PLC เพื่อดีคอมไพล์กลับเป็น Ladder
             </p>
             <div class="shortcut-box" data-i18n="s4_box">
-              กด F7 (Online Monitor) เพื่อดูสถานะกระแสไหลจริงจากบอร์ด RP2040 พร้อมระบบเช็ค CRC16 ตรงกับหน้าจอ
+              รองรับ Online Monitor สดๆ พร้อมเครื่องมือ PLC Parameter Header Editor (0x8000..0x805B) และ RTC Sync
             </div>
           </div>
         </div>
@@ -509,311 +508,248 @@
     <section id="hardware">
       <div class="container">
         <div class="section-header">
-          <span class="section-tag" data-i18n="hw_tag">HARDWARE & MEMORY MAP</span>
-          <h2 data-i18n="hw_title">ตารางพินและหน่วยความจำมาตรฐาน (RP2040 Micro-VM)</h2>
+          <span class="section-tag" data-i18n="hw_tag">HARDWARE &amp; MEMORY MAP</span>
+          <h2 data-i18n="hw_title">ตาราง Device Map และพินฮาร์ดแวร์ (FX3U-40MT / Pico-PLC-FX1N)</h2>
           <p data-i18n="hw_subtitle">
-            การแมปพอร์ตมาตรฐานสำหรับบอร์ด Raspberry Pi Pico (RP2040) และ Address ตามมาตรฐาน IEC 61131-3
+            แผนผังหน่วยความจำมาตรฐาน Mitsubishi PLC FX3U-40MT การแมปขาของ Pico-PLC-FX1N และพอร์ต Modbus TCP สำหรับ Factory I/O
           </p>
         </div>
 
         <div class="hw-tabs" role="tablist">
-          <button type="button" class="hw-tab active" data-hw-tab="map" data-i18n="hw_tab_map">📊 Memory Map & Pinout</button>
-          <button type="button" class="hw-tab" data-hw-tab="config" data-i18n="hw_tab_config">🔧 Interactive Pin Configurator</button>
-          <button type="button" class="hw-tab" data-hw-tab="wiring" data-i18n="hw_tab_wiring">🔌 Hardware Wiring Diagrams</button>
+          <button type="button" class="hw-tab active" data-hw-tab="map" data-i18n="hw_tab_map">📊 FX3U Device &amp; Memory Map</button>
+          <button type="button" class="hw-tab" data-hw-tab="config" data-i18n="hw_tab_config">🔧 Pico-PLC-FX1N Pinout Reference</button>
+          <button type="button" class="hw-tab" data-hw-tab="wiring" data-i18n="hw_tab_wiring">🔌 Hardware &amp; Factory I/O Wiring</button>
         </div>
 
         <div class="hw-tab-panel active" data-hw-panel="map">
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th data-i18n="th_region">หมวดหมู่ (Region)</th>
-                <th data-i18n="th_iec">IEC 61131-3 Address</th>
-                <th data-i18n="th_alias">PLC Alias</th>
-                <th data-i18n="th_pin">พินฮาร์ดแวร์ RP2040 (ปรับเปลี่ยนผ่าน UI ได้)</th>
-                <th data-i18n="th_desc">รายละเอียดการใช้งาน</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>Digital Inputs</strong></td>
-                <td><code>%IX0.0</code> – <code>%IX0.7</code></td>
-                <td><code>X0</code> – <code>X7</code></td>
-                <td><code>GP10</code> – <code>GP13</code> (X0..X3) / <code>GP2..GP29</code></td>
-                <td data-i18n="hw_r1_desc">อินพุตดิจิทัล 8 ช่อง (ปรับพิน, Pull-Up/Down และ Active-Low/High ผ่านโปรแกรมได้ทันที)</td>
-              </tr>
-              <tr>
-                <td><strong>Digital Outputs</strong></td>
-                <td><code>%QX0.0</code> – <code>%QX0.7</code></td>
-                <td><code>Y0</code> – <code>Y7</code></td>
-                <td><code>GP15, GP14, GP7, GP6, GP2, GP3</code> / <code>GP2..GP29</code></td>
-                <td data-i18n="hw_r2_desc">เอาต์พุตดิจิทัล 8 ช่อง (Y0..Y5 ค่าเริ่มต้น GP15,14,7,6,2,3 ปรับพินผ่าน UI บันทึกลง Flash 0x1FD000 ได้)</td>
-              </tr>
-              <tr>
-                <td><strong>PLC Status LED</strong></td>
-                <td><code>STATUS_LED</code></td>
-                <td><code>RUN / ERR LED</code></td>
-                <td><code>GP25 (Onboard LED)</code> / <code>GP2..GP29</code></td>
-                <td data-i18n="hw_r_led_desc">ไฟสถานะ PLC บนบอร์ด (เลือกโหมด 1Hz Heartbeat หรือติดค้าง และเปลี่ยนพินได้แบบ Runtime)</td>
-              </tr>
-              <tr>
-                <td><strong>Internal Relays</strong></td>
-                <td><code>%MX0.0</code> – <code>%MX7.7</code></td>
-                <td><code>M0</code> – <code>M63</code></td>
-                <td>Internal RAM</td>
-                <td data-i18n="hw_r3_desc">รีเลย์ช่วยภายในทั่วไป (เคลียร์ค่าเมื่อเริ่มรันใหม่)</td>
-              </tr>
-              <tr>
-                <td><strong>Retentive Relays (RETAIN)</strong></td>
-                <td><code>%MX8.0</code> – <code>%MX11.7</code></td>
-                <td><code>M64</code> – <code>M95</code></td>
-                <td>RP2040 Flash (<code>0x1FF000</code>)</td>
-                <td data-i18n="hw_r4_desc">รีเลย์ช่วยชนิดจำค่าเมื่อไฟดับ บันทึกลง RP2040 Flash อัตโนมัติ</td>
-              </tr>
-              <tr>
-                <td><strong>Data Registers</strong></td>
-                <td><code>%MW0</code> – <code>%MW95</code></td>
-                <td><code>D0</code> – <code>D95</code></td>
-                <td>Internal RAM</td>
-                <td data-i18n="hw_r5_desc">รีจิสเตอร์ข้อมูล 16/32-bit สำหรับคำนวณ ค่านับ และงานทั่วไป</td>
-              </tr>
-              <tr>
-                <td><strong>Retentive Registers (RETAIN)</strong></td>
-                <td><code>%MW96</code> – <code>%MW127</code></td>
-                <td><code>D96</code> – <code>D127</code></td>
-                <td>RP2040 Flash (<code>0x1FF000</code>)</td>
-                <td data-i18n="hw_r6_desc">รีจิสเตอร์ข้อมูลชนิดจำค่าเมื่อไฟดับ (Retentive Flash Memory)</td>
-              </tr>
-              <tr>
-                <td><strong>Analog Inputs (ADC)</strong></td>
-                <td><code>%IW0</code> – <code>%IW3</code></td>
-                <td><code>AI0</code> – <code>AI3</code></td>
-                <td><code>GP26</code>, <code>GP27</code>, <code>GP28</code>, <code>Temp</code></td>
-                <td data-i18n="hw_r7_desc">อนาล็อกอินพุต 12-bit (0..4095) และเซนเซอร์วัดอุณหภูมิภายในชิป (%IW3)</td>
-              </tr>
-              <tr>
-                <td><strong>Modbus RTU (RS-485)</strong></td>
-                <td><code>MB_MASTER</code></td>
-                <td><code>UART1 (RS-485)</code></td>
-                <td><code>GP8/GP9</code> หรือ <code>GP4/GP5</code> + <code>DE/RE</code></td>
-                <td data-i18n="hw_r8_desc">พอร์ต RS-485 (เลือกคู่พิน GP8/GP9 หรือ GP4/GP5, ขา DE/RE และ Baud 9600..115200 ผ่าน UI ได้ทันที)</td>
-              </tr>
-              <tr>
-                <td><strong>User Serial (UART0)</strong></td>
-                <td><code>UART_SEND / RECV</code></td>
-                <td><code>UART0</code></td>
-                <td><code>GP0 (TX)</code>, <code>GP1 (RX)</code></td>
-                <td data-i18n="hw_r_uart0_desc">พอร์ต Serial อเนกประสงค์ (115200 8N1) สำหรับบล็อกคำสั่งรับ-ส่งข้อมูล UART_SEND / UART_RECV</td>
-              </tr>
-              <tr>
-                <td><strong>Special System (%SM / %SD)</strong></td>
-                <td><code>%SM0</code>..<code>%SM21</code> / <code>%SD0</code>..<code>%SD7</code></td>
-                <td><code>M8000+</code> / <code>D8000+</code></td>
-                <td>System Runtime</td>
-                <td data-i18n="hw_r9_desc">สัญญาณนาฬิกาพัลส์ 10ms..60s, First Scan (%SM2) และค่า Scan Time / อุณหภูมิ CPU (%SD6)</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="th_region">หมวดหมู่ (Region)</th>
+                  <th data-i18n="th_iec">FX3U / FX1N Device</th>
+                  <th data-i18n="th_alias">ขอบเขต / แอดเดรส</th>
+                  <th data-i18n="th_pin">Pico-PLC-FX1N / Bridge Map</th>
+                  <th data-i18n="th_desc">รายละเอียดการใช้งาน</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Digital Inputs (Octal)</strong></td>
+                  <td><code>X0</code> – <code>X27</code></td>
+                  <td>24 Octal Inputs</td>
+                  <td><code>GP10..GP13</code> (X0..X3) / Factory I/O <code>DI</code></td>
+                  <td data-i18n="hw_r1_desc">อินพุตดิจิทัลมาตรฐาน FX3U-40MT (Pico-FX1N: X0..X3 = GP10..GP13, Active Low, Internal Pull-up)</td>
+                </tr>
+                <tr>
+                  <td><strong>Digital Outputs (Octal)</strong></td>
+                  <td><code>Y0</code> – <code>Y17</code></td>
+                  <td>16 Octal Outputs</td>
+                  <td><code>GP15, GP14, GP7, GP6</code> (Y0..Y3) / Factory I/O <code>DO</code></td>
+                  <td data-i18n="hw_r2_desc">เอาต์พุตดิจิทัลมาตรฐาน FX3U-40MT (Pico-FX1N: Y0..Y3 = GP15, GP14, GP7, GP6)</td>
+                </tr>
+                <tr>
+                  <td><strong>Auxiliary Relays</strong></td>
+                  <td><code>M0</code> – <code>M511</code></td>
+                  <td>512 General Bits</td>
+                  <td>Internal PLC RAM</td>
+                  <td data-i18n="hw_r3_desc">รีเลย์ช่วยภายในทั่วไปสำหรับเงื่อนไขลอจิกและสถานะการทำงาน</td>
+                </tr>
+                <tr>
+                  <td><strong>Special Relays</strong></td>
+                  <td><code>M8000</code> – <code>M8255</code></td>
+                  <td>System Flags</td>
+                  <td><code>M8000</code> RUN / <code>M8002</code> First Scan / <code>M8013</code> 1s</td>
+                  <td data-i18n="hw_r4_desc">รีเลย์ระบบพิเศษ เช่น Always ON, พัลส์นาฬิกา, ธง Modbus (M8029, M8122, M8123)</td>
+                </tr>
+                <tr>
+                  <td><strong>Timers (100ms)</strong></td>
+                  <td><code>T0</code> – <code>T255</code></td>
+                  <td>256 Timers (100ms)</td>
+                  <td><code>OUT T0 K30</code> (3.0s)</td>
+                  <td data-i18n="hw_r5_desc">ไทเมอร์ฐานเวลา 100ms สำหรับงานหน่วงเวลา สตาร์ทมอเตอร์ และควบคุมจังหวะ</td>
+                </tr>
+                <tr>
+                  <td><strong>Counters (16-bit)</strong></td>
+                  <td><code>C0</code> – <code>C199</code></td>
+                  <td>200 Up Counters</td>
+                  <td><code>OUT C0 K10</code></td>
+                  <td data-i18n="hw_r6_desc">เคาน์เตอร์นับขึ้น 16-bit พร้อมคำสั่งรีเซ็ตด้วย RST</td>
+                </tr>
+                <tr>
+                  <td><strong>Data Registers</strong></td>
+                  <td><code>D0</code> – <code>D7999</code></td>
+                  <td>8,000 Words (16/32-bit)</td>
+                  <td>Factory I/O <code>D100..</code> (AI) / <code>D200..</code> (AO)</td>
+                  <td data-i18n="hw_r7_desc">รีจิสเตอร์ข้อมูลสำหรับคำนวณ เปรียบเทียบ คำสั่ง FNC และแมป Analog I/O กับ Factory I/O</td>
+                </tr>
+                <tr>
+                  <td><strong>Special Registers &amp; RTC</strong></td>
+                  <td><code>D8000</code> – <code>D8255</code></td>
+                  <td>System &amp; RTC</td>
+                  <td>RTC Sync <code>D8013</code>..<code>D8019</code></td>
+                  <td data-i18n="hw_r8_desc">รีจิสเตอร์ระบบและนาฬิกาเวลาจริง (วินาที, นาที, ชั่วโมง, วัน, เดือน, ปี, วันในสัปดาห์)</td>
+                </tr>
+                <tr>
+                  <td><strong>Program &amp; Parameter</strong></td>
+                  <td><code>0x805C</code> / <code>0x8000</code></td>
+                  <td>Max 4,000 Bytes</td>
+                  <td>Header <code>0x8000..0x805B</code></td>
+                  <td data-i18n="hw_r_prog_desc">พื้นที่เก็บ FX Machine Code (สูงสุด 4 KB) และตารางพารามิเตอร์ PLC ที่แก้ไขได้จาก IDE</td>
+                </tr>
+                <tr>
+                  <td><strong>FX Serial &amp; Modbus TCP</strong></td>
+                  <td><code>38400 7E1</code> / <code>Port 1502</code></td>
+                  <td>USB-CDC &amp; TCP/IP</td>
+                  <td><code>127.0.0.1:1502</code> (Client / Server)</td>
+                  <td data-i18n="hw_r9_desc">พอร์ตสื่อสารบอร์ด FX3U/FX1N (Download/Upload/Monitor) และสะพานเชื่อมต่อ Factory I/O</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
 
-        <!-- Interactive Configure RP2040 Hardware I/O Pins Showcase -->
+        <!-- Interactive Pico-PLC-FX1N Pinout Reference Panel -->
         <div class="hw-tab-panel" data-hw-panel="config">
-        <div class="io-config-showcase">
-          <div class="io-config-topbar">
-            <div class="window-dots">
-              <span></span><span></span><span></span>
-            </div>
-            <div class="io-config-window-title" data-i18n="iocfg_win_title">
-              🔧 Configure RP2040 Hardware I/O Pins — ตั้งค่าพิน GPIO & RS-485 ผ่านโปรแกรมโดยไม่ต้อง Build Firmware ใหม่!
-            </div>
-            <div class="io-config-flash-badge">Flash Sector 509 (0x1FD000)</div>
-          </div>
-
-          <div class="io-config-body">
-            <div class="io-config-toolbar">
-              <div class="io-config-heading" data-i18n="iocfg_heading">
-                🔧 RP2040 Runtime GPIO & RS-485 Pin Mapping
+          <div class="io-config-showcase">
+            <div class="io-config-topbar">
+              <div class="window-dots">
+                <span></span><span></span><span></span>
               </div>
-              <div class="io-config-actions">
-                <button type="button" id="btn-iocfg-read" class="iocfg-btn" data-i18n="iocfg_btn_read">
-                  📥 Read from PLC (0x0B)
-                </button>
-                <button type="button" id="btn-iocfg-apply" class="iocfg-btn iocfg-btn-green" data-i18n="iocfg_btn_apply">
-                  ⚡ Apply & Save to PLC Flash (0x0C)
-                </button>
-                <button type="button" id="btn-iocfg-reset" class="iocfg-btn" data-i18n="iocfg_btn_reset">
-                  ↺ Reset Default
-                </button>
+              <div class="io-config-window-title" data-i18n="iocfg_win_title">
+                🔧 Pico-PLC-FX1N / FX3U-40MT Hardware Reference — ตารางขาเริ่มต้นและพารามิเตอร์พอร์ตสื่อสาร
               </div>
+              <div class="io-config-flash-badge">FX Serial 38400 7E1 • 0x805C</div>
             </div>
 
-            <div id="iocfg-reserved-summary" class="io-config-subtext">
-              Reserved peripherals: UART0 (GP0=TX, GP1=RX) • Modbus RS-485 UART1 (GP8=TX, GP9=RX, DE/RE=Auto-Direction (None), 9600 bps) • Analog ADC (GP26..GP28)
-            </div>
+            <div class="io-config-body">
+              <div class="io-config-toolbar">
+                <div class="io-config-heading" data-i18n="iocfg_heading">
+                  🔧 Pico-PLC-FX1N Fixed Pin Mapping &amp; Serial Profile (pico_fx1n_v108_tx0_rx1.uf2)
+                </div>
+                <div class="io-config-actions">
+                  <button type="button" id="btn-iocfg-read" class="iocfg-btn" data-i18n="iocfg_btn_read">
+                    📥 Read PLC Header (0x8000)
+                  </button>
+                  <button type="button" id="btn-iocfg-apply" class="iocfg-btn iocfg-btn-green" data-i18n="iocfg_btn_apply">
+                    🕒 Sync PLC RTC (D8013..D8019)
+                  </button>
+                  <button type="button" id="btn-iocfg-reset" class="iocfg-btn" data-i18n="iocfg_btn_reset">
+                    ↺ Reset View
+                  </button>
+                </div>
+              </div>
 
-            <div class="io-config-grid-wrap">
-              <table class="io-config-pin-table">
-                <thead>
-                  <tr>
-                    <th class="col-in">Input</th>
-                    <th class="col-in">IEC Addr</th>
-                    <th class="col-in">RP2040 GPIO Pin</th>
-                    <th class="col-sep">│</th>
-                    <th class="col-out">Output</th>
-                    <th class="col-out">IEC Addr</th>
-                    <th class="col-out">RP2040 GPIO Pin</th>
-                  </tr>
-                </thead>
-                <tbody id="iocfg-pin-rows">
-                  <!-- Populated dynamically by app.js -->
-                </tbody>
-              </table>
-            </div>
+              <div id="iocfg-reserved-summary" class="io-config-subtext">
+                Pico-PLC-FX1N Default: FX Serial USB-CDC / UART0 (GP0=TX, GP1=RX @ 38400 7E1) • Inputs X0..X3 (GP10..GP13, Active Low Pull-Up) • Outputs Y0..Y3 (GP15, GP14, GP7, GP6)
+              </div>
 
-            <!-- RS-485 (Modbus RTU — UART1) Configuration Bar -->
-            <div class="io-config-rs485-bar">
-              <span class="rs485-label" data-i18n="iocfg_rs485_title">📡 RS-485 (Modbus RTU):</span>
-              <label class="iocfg-field">
-                <span data-i18n="iocfg_uart1_lbl">UART1 TX/RX:</span>
-                <select id="iocfg-rs485-pair" class="iocfg-select">
-                  <option value="gp8_9">GP8 (TX) / GP9 (RX) [Default]</option>
-                  <option value="gp4_5">GP4 (TX) / GP5 (RX) [Alt]</option>
-                </select>
-              </label>
-              <label class="iocfg-field">
-                <span data-i18n="iocfg_dere_lbl">DE/RE Pin:</span>
-                <select id="iocfg-rs485-dere" class="iocfg-select">
-                  <option value="255">Auto-Direction (None)</option>
-                  <option value="6">GP6 (Recommended)</option>
-                  <option value="7">GP7 (Recommended)</option>
-                  <option value="16">GP16 (Recommended)</option>
-                  <option value="17">GP17</option>
-                  <option value="18">GP18</option>
-                  <option value="19">GP19</option>
-                  <option value="20">GP20</option>
-                  <option value="21">GP21</option>
-                  <option value="22">GP22</option>
-                </select>
-              </label>
-              <label class="iocfg-field">
-                <span data-i18n="iocfg_baud_lbl">Baud Rate:</span>
-                <select id="iocfg-rs485-baud" class="iocfg-select">
-                  <option value="9600">9600 bps (Default)</option>
-                  <option value="19200">19200 bps</option>
-                  <option value="38400">38400 bps</option>
-                  <option value="57600">57600 bps</option>
-                  <option value="115200">115200 bps</option>
-                </select>
-              </label>
-            </div>
+              <div class="io-config-grid-wrap">
+                <table class="io-config-pin-table">
+                  <thead>
+                    <tr>
+                      <th class="col-in">Input</th>
+                      <th class="col-in">FX Device</th>
+                      <th class="col-in">Pico GPIO Pin</th>
+                      <th class="col-sep">│</th>
+                      <th class="col-out">Output</th>
+                      <th class="col-out">FX Device</th>
+                      <th class="col-out">Pico GPIO Pin</th>
+                    </tr>
+                  </thead>
+                  <tbody id="iocfg-pin-rows">
+                    <!-- Populated dynamically by app.js -->
+                  </tbody>
+                </table>
+              </div>
 
-            <!-- Electrical & Status LED Options Row -->
-            <div class="io-config-options-bar">
-              <label class="iocfg-field">
-                <span data-i18n="iocfg_led_lbl">Status LED Pin:</span>
-                <select id="iocfg-led-pin" class="iocfg-select">
-                  <option value="25">GP25 (Onboard LED)</option>
-                  <option value="255">Disabled (-)</option>
-                  <option value="16">GP16</option>
-                  <option value="22">GP22</option>
-                </select>
-              </label>
-              <label class="iocfg-check">
-                <input type="checkbox" id="iocfg-pullup" checked />
-                <span data-i18n="iocfg_pullup_lbl">Input Pull-Up</span>
-              </label>
-              <label class="iocfg-check">
-                <input type="checkbox" id="iocfg-activelow" checked />
-                <span data-i18n="iocfg_activelow_lbl">Input Active-Low (GND=ON)</span>
-              </label>
-              <label class="iocfg-check">
-                <input type="checkbox" id="iocfg-heartbeat" checked />
-                <span data-i18n="iocfg_hb_lbl">RUN LED 1Hz Heartbeat</span>
-              </label>
-              <span id="iocfg-status-toast" class="iocfg-toast" data-i18n="iocfg_toast_ready">
-                ✔ พร้อมปรับตั้งค่าพินแบบ Runtime ผ่าน USB-CDC (CMD 0x0B / 0x0C)
-              </span>
+              <div class="io-config-options-bar">
+                <span class="rs485-label" data-i18n="iocfg_rs485_title">🏭 Factory I/O Modbus TCP Bridge:</span>
+                <span class="iocfg-field">Default Endpoint: <code style="color:#38bdf8;font-family:var(--font-mono);">127.0.0.1:1502</code></span>
+                <span class="iocfg-field">Mode: <code style="color:#4ade80;font-family:var(--font-mono);">Dual-Role (Client / Server)</code></span>
+                <span id="iocfg-status-toast" class="iocfg-toast" data-i18n="iocfg_toast_ready">
+                  ✔ พร้อมเชื่อมต่อ Mitsubishi FX3U-40MT / Pico-PLC-FX1N (38400 7E1)
+                </span>
+              </div>
             </div>
           </div>
-        </div>
         </div>
 
         <!-- Hardware Wiring Schematics (3 Cards) -->
         <div class="hw-tab-panel" data-hw-panel="wiring">
-        <div class="wiring-grid">
-          <div class="wiring-card">
-            <span class="wiring-tag" data-i18n="wire_1_tag">01 / DIGITAL INPUT WIRING</span>
-            <h3 data-i18n="wire_1_title">การต่อสวิตช์ & เซนเซอร์อินพุต (%IX0.0..%IX0.7)</h3>
-            <p data-i18n="wire_1_desc">
-              ค่าเริ่มต้น X0..X3 = GP10..GP13 (Internal Pull-Up, Active-Low ทริกเกอร์ด้วย GND หรือสลับเป็น Active-High 3.3V ได้ในหน้า Configure I/O Pins) สำหรับงาน 24VDC แนะนำให้ต่อผ่าน Optocoupler (PC817)
-            </p>
-            <div class="wiring-svg-box">
-              <svg viewBox="0 0 320 110" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect x="8" y="20" width="82" height="70" rx="8" fill="#1E293B" stroke="#475569" stroke-width="1.5"/>
-                <text x="49" y="48" text-anchor="middle" fill="#38BDF8" font-family="monospace" font-size="10" font-weight="700">24V / GND</text>
-                <text x="49" y="66" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="9">Pushbutton</text>
-                <line x1="90" y1="55" x2="128" y2="55" stroke="#10E182" stroke-width="2" stroke-dasharray="4 3"/>
-                <rect x="128" y="24" width="76" height="62" rx="8" fill="#0F172A" stroke="#0EA5E9" stroke-width="1.5"/>
-                <text x="166" y="50" text-anchor="middle" fill="#F8FAFC" font-family="monospace" font-size="10" font-weight="700">PC817 Opto</text>
-                <text x="166" y="66" text-anchor="middle" fill="#10E182" font-family="monospace" font-size="9">Pull-Up / Down</text>
-                <line x1="204" y1="55" x2="236" y2="55" stroke="#10E182" stroke-width="2.5"/>
-                <rect x="236" y="20" width="76" height="70" rx="8" fill="#064E3B" stroke="#10B981" stroke-width="1.5"/>
-                <text x="274" y="48" text-anchor="middle" fill="#A7F3D0" font-family="monospace" font-size="10" font-weight="700">RP2040</text>
-                <text x="274" y="66" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9">GP10..GP13</text>
-              </svg>
+          <div class="wiring-grid">
+            <div class="wiring-card">
+              <span class="wiring-tag" data-i18n="wire_1_tag">01 / PICO-PLC-FX1N INPUTS</span>
+              <h3 data-i18n="wire_1_title">การต่อสวิตช์ &amp; เซนเซอร์อินพุต (X0..X3)</h3>
+              <p data-i18n="wire_1_desc">
+                บอร์ด Pico-PLC-FX1N กำหนดค่าเริ่มต้น X0..X3 = GP10, GP11, GP12, GP13 (Internal Pull-Up, Active Low ทริกเกอร์ด้วย GND) สำหรับเซนเซอร์ 24VDC แนะนำต่อผ่าน Optocoupler (PC817)
+              </p>
+              <div class="wiring-svg-box">
+                <svg viewBox="0 0 320 110" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <rect x="8" y="20" width="82" height="70" rx="8" fill="#1E293B" stroke="#475569" stroke-width="1.5"/>
+                  <text x="49" y="48" text-anchor="middle" fill="#38BDF8" font-family="monospace" font-size="10" font-weight="700">24V / GND</text>
+                  <text x="49" y="66" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="9">X0..X3 Switch</text>
+                  <line x1="90" y1="55" x2="128" y2="55" stroke="#22C55E" stroke-width="2" stroke-dasharray="4 3"/>
+                  <rect x="128" y="24" width="76" height="62" rx="8" fill="#0F172A" stroke="#0EA5E9" stroke-width="1.5"/>
+                  <text x="166" y="50" text-anchor="middle" fill="#F8FAFC" font-family="monospace" font-size="10" font-weight="700">PC817 Opto</text>
+                  <text x="166" y="66" text-anchor="middle" fill="#4ADE80" font-family="monospace" font-size="9">Active Low</text>
+                  <line x1="204" y1="55" x2="236" y2="55" stroke="#22C55E" stroke-width="2.5"/>
+                  <rect x="236" y="20" width="76" height="70" rx="8" fill="#064E3B" stroke="#22C55E" stroke-width="1.5"/>
+                  <text x="274" y="48" text-anchor="middle" fill="#A7F3D0" font-family="monospace" font-size="10" font-weight="700">Pico-FX1N</text>
+                  <text x="274" y="66" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9">GP10..GP13</text>
+                </svg>
+              </div>
             </div>
-          </div>
 
-          <div class="wiring-card">
-            <span class="wiring-tag" data-i18n="wire_2_tag">02 / DIGITAL OUTPUT WIRING</span>
-            <h3 data-i18n="wire_2_title">การต่อรีเลย์ & โซลินอยด์เอาต์พุต (%QX0.0..%QX0.7)</h3>
-            <p data-i18n="wire_2_desc">
-              ค่าเริ่มต้น Y0..Y5 = GP15, GP14, GP7, GP6, GP2, GP3 (สามารถเปลี่ยนพินได้อิสระในหน้า Configure I/O Pins) จ่ายลอจิก 3.3V แนะนำให้ต่อเข้าโมดูล Relay Opto-Isolated หรือ ULN2803
-            </p>
-            <div class="wiring-svg-box">
-              <svg viewBox="0 0 320 110" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect x="8" y="20" width="76" height="70" rx="8" fill="#064E3B" stroke="#10B981" stroke-width="1.5"/>
-                <text x="46" y="48" text-anchor="middle" fill="#A7F3D0" font-family="monospace" font-size="10" font-weight="700">RP2040</text>
-                <text x="46" y="66" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="8.5">GP15,14,7,6,2,3</text>
-                <line x1="84" y1="55" x2="122" y2="55" stroke="#38BDF8" stroke-width="2.5"/>
-                <rect x="122" y="24" width="82" height="62" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="1.5"/>
-                <text x="163" y="50" text-anchor="middle" fill="#F8FAFC" font-family="monospace" font-size="10" font-weight="700">ULN2803 /</text>
-                <text x="163" y="66" text-anchor="middle" fill="#38BDF8" font-family="monospace" font-size="9">Relay Driver</text>
-                <line x1="204" y1="55" x2="236" y2="55" stroke="#F59E0B" stroke-width="2.5"/>
-                <rect x="236" y="20" width="76" height="70" rx="8" fill="#1E293B" stroke="#F59E0B" stroke-width="1.5"/>
-                <text x="274" y="48" text-anchor="middle" fill="#FCD34D" font-family="monospace" font-size="10" font-weight="700">24V / 220V</text>
-                <text x="274" y="66" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9">Motor / Valve</text>
-              </svg>
+            <div class="wiring-card">
+              <span class="wiring-tag" data-i18n="wire_2_tag">02 / PICO-PLC-FX1N OUTPUTS</span>
+              <h3 data-i18n="wire_2_title">การต่อรีเลย์ &amp; โซลินอยด์เอาต์พุต (Y0..Y3)</h3>
+              <p data-i18n="wire_2_desc">
+                บอร์ด Pico-PLC-FX1N กำหนดขาเอาต์พุต Y0..Y3 = GP15, GP14, GP7, GP6 จ่ายลอจิก 3.3V แนะนำให้ต่อเข้าโมดูล Relay Opto-Isolated หรือ ULN2803 เพื่อขับโหลด 24V / 220V
+              </p>
+              <div class="wiring-svg-box">
+                <svg viewBox="0 0 320 110" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <rect x="8" y="20" width="76" height="70" rx="8" fill="#064E3B" stroke="#22C55E" stroke-width="1.5"/>
+                  <text x="46" y="48" text-anchor="middle" fill="#A7F3D0" font-family="monospace" font-size="10" font-weight="700">Pico-FX1N</text>
+                  <text x="46" y="66" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="8.5">GP15,14,7,6</text>
+                  <line x1="84" y1="55" x2="122" y2="55" stroke="#38BDF8" stroke-width="2.5"/>
+                  <rect x="122" y="24" width="82" height="62" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="1.5"/>
+                  <text x="163" y="50" text-anchor="middle" fill="#F8FAFC" font-family="monospace" font-size="10" font-weight="700">ULN2803 /</text>
+                  <text x="163" y="66" text-anchor="middle" fill="#38BDF8" font-family="monospace" font-size="9">Relay Driver</text>
+                  <line x1="204" y1="55" x2="236" y2="55" stroke="#F59E0B" stroke-width="2.5"/>
+                  <rect x="236" y="20" width="76" height="70" rx="8" fill="#1E293B" stroke="#F59E0B" stroke-width="1.5"/>
+                  <text x="274" y="48" text-anchor="middle" fill="#FCD34D" font-family="monospace" font-size="10" font-weight="700">24V / 220V</text>
+                  <text x="274" y="66" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9">Motor / Valve</text>
+                </svg>
+              </div>
             </div>
-          </div>
 
-          <div class="wiring-card">
-            <span class="wiring-tag" data-i18n="wire_3_tag">03 / RS-485 MODBUS RTU</span>
-            <h3 data-i18n="wire_3_title">การต่อโมดูล RS-485 (MB_MASTER — UART1)</h3>
-            <p data-i18n="wire_3_desc">
-              เชื่อมต่อโมดูล MAX485 / SP3485 (3.3V) เข้ากับ UART1: เลือกคู่พิน GP8(TX)/GP9(RX) หรือ GP4(TX)/GP5(RX), กำหนดขา DE/RE (Auto หรือ GP6/GP7/GP16) และ Baud Rate 9600..115200 ได้จากหน้า UI
-            </p>
-            <div class="wiring-svg-box">
-              <svg viewBox="0 0 320 110" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect x="8" y="18" width="84" height="74" rx="8" fill="#064E3B" stroke="#10B981" stroke-width="1.5"/>
-                <text x="50" y="42" text-anchor="middle" fill="#A7F3D0" font-family="monospace" font-size="9.5" font-weight="700">RP2040 UART1</text>
-                <text x="50" y="58" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="8">GP8/9 or GP4/5</text>
-                <text x="50" y="74" text-anchor="middle" fill="#38BDF8" font-family="monospace" font-size="8">DE/RE: Auto/GPx</text>
-                <line x1="92" y1="42" x2="128" y2="42" stroke="#10E182" stroke-width="2"/>
-                <line x1="92" y1="68" x2="128" y2="68" stroke="#38BDF8" stroke-width="2"/>
-                <rect x="128" y="22" width="76" height="66" rx="8" fill="#0F172A" stroke="#A855F7" stroke-width="1.5"/>
-                <text x="166" y="50" text-anchor="middle" fill="#E9D5FF" font-family="monospace" font-size="10" font-weight="700">MAX3485</text>
-                <text x="166" y="66" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="9">Transceiver</text>
-                <line x1="204" y1="46" x2="236" y2="46" stroke="#F59E0B" stroke-width="2"/>
-                <line x1="204" y1="64" x2="236" y2="64" stroke="#38BDF8" stroke-width="2"/>
-                <rect x="236" y="20" width="76" height="70" rx="8" fill="#1E293B" stroke="#64748B" stroke-width="1.5"/>
-                <text x="274" y="48" text-anchor="middle" fill="#F8FAFC" font-family="monospace" font-size="10" font-weight="700">RS-485 Bus</text>
-                <text x="274" y="66" text-anchor="middle" fill="#FCD34D" font-family="monospace" font-size="9">A+ / B- Slave</text>
-              </svg>
+            <div class="wiring-card">
+              <span class="wiring-tag" data-i18n="wire_3_tag">03 / FACTORY I/O MODBUS TCP</span>
+              <h3 data-i18n="wire_3_title">การเชื่อมต่อ Factory I/O (127.0.0.1:1502)</h3>
+              <p data-i18n="wire_3_desc">
+                เปิด Modbus TCP Bridge ใน FXLadder Studio (โหมด Client หรือ Server พอร์ต 1502) แล้วเลือกไดรเวอร์ Modbus TCP/IP ใน Factory I/O แมป X0..X27 (DI), Y0..Y17 (DO), D100.. (AI), D200.. (AO)
+              </p>
+              <div class="wiring-svg-box">
+                <svg viewBox="0 0 320 110" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <rect x="8" y="18" width="84" height="74" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="1.5"/>
+                  <text x="50" y="44" text-anchor="middle" fill="#38BDF8" font-family="monospace" font-size="9.5" font-weight="700">FXLadder IDE</text>
+                  <text x="50" y="60" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="8">X0..X27 / Y0..Y17</text>
+                  <text x="50" y="75" text-anchor="middle" fill="#4ADE80" font-family="monospace" font-size="8">D100 AI / D200 AO</text>
+                  <line x1="92" y1="46" x2="128" y2="46" stroke="#22C55E" stroke-width="2"/>
+                  <line x1="92" y1="64" x2="128" y2="64" stroke="#38BDF8" stroke-width="2"/>
+                  <rect x="128" y="22" width="76" height="66" rx="8" fill="#1E293B" stroke="#22C55E" stroke-width="1.5"/>
+                  <text x="166" y="48" text-anchor="middle" fill="#86EFAC" font-family="monospace" font-size="9.5" font-weight="700">Modbus TCP</text>
+                  <text x="166" y="65" text-anchor="middle" fill="#CBD5E1" font-family="monospace" font-size="8.5">127.0.0.1:1502</text>
+                  <line x1="204" y1="46" x2="236" y2="46" stroke="#F59E0B" stroke-width="2"/>
+                  <line x1="204" y1="64" x2="236" y2="64" stroke="#38BDF8" stroke-width="2"/>
+                  <rect x="236" y="20" width="76" height="70" rx="8" fill="#1E293B" stroke="#F59E0B" stroke-width="1.5"/>
+                  <text x="274" y="48" text-anchor="middle" fill="#FCD34D" font-family="monospace" font-size="10" font-weight="700">Factory I/O</text>
+                  <text x="274" y="66" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9">3D Plant Sim</text>
+                </svg>
+              </div>
             </div>
           </div>
-        </div>
         </div>
       </div>
     </section>
@@ -822,10 +758,10 @@
     <section id="examples">
       <div class="container">
         <div class="section-header">
-          <span class="section-tag" data-i18n="ex_tag">BUNDLED IEC 61131-3 EXAMPLES</span>
-          <h2 data-i18n="ex_title">ตัวอย่างวงจรมาตรฐานพร้อมใช้งานกว่า 22 โปรเจกต์</h2>
+          <span class="section-tag" data-i18n="ex_tag">BUNDLED FX3U / FX1N EXAMPLES</span>
+          <h2 data-i18n="ex_title">ตัวอย่างวงจรมาตรฐานพร้อมใช้งาน 12 โปรเจกต์</h2>
           <p data-i18n="ex_subtitle">
-            คลิกเลือกดูโค้ด Instruction List (.il) ตัวอย่างที่มาพร้อมกับโปรแกรม สามารถคัดลอกหรือเปิดจากโฟลเดอร์ example/ ในโปรแกรมเพื่อจำลองการทำงานได้ทันที
+            คลิกเลือกดูโค้ด Instruction List (.il) ตัวอย่างจริงที่มาพร้อมกับโปรแกรมในโฟลเดอร์ example/ สามารถคัดลอกหรือเปิดจำลองการทำงานได้ทันที
           </p>
         </div>
 
@@ -833,8 +769,8 @@
           <div class="example-tabs" role="tablist">
             <button type="button" class="example-tab active" data-example="0" data-i18n="ex_tab_0">01 • Motor Start/Stop</button>
             <button type="button" class="example-tab" data-example="1" data-i18n="ex_tab_1">02 • Star-Delta Timer</button>
-            <button type="button" class="example-tab" data-example="2" data-i18n="ex_tab_2">09 • Modbus RTU Master</button>
-            <button type="button" class="example-tab" data-example="3" data-i18n="ex_tab_3">12 • PID & Analog Scale</button>
+            <button type="button" class="example-tab" data-example="2" data-i18n="ex_tab_2">09 • FX3U Modbus RS-485</button>
+            <button type="button" class="example-tab" data-example="3" data-i18n="ex_tab_3">17 • Factory I/O (From A to B)</button>
           </div>
 
           <div class="example-panel">
@@ -868,11 +804,11 @@
               <span class="roadmap-badge done" data-i18n="rm_p1_badge">✔ เสร็จสมบูรณ์ (Completed)</span>
               <span class="roadmap-ver">Phase 01 • v0.1.x</span>
             </div>
-            <h3 data-i18n="rm_p1_title">Core IEC 61131-3 IDE, Micro-VM & Hardware I/O</h3>
+            <h3 data-i18n="rm_p1_title">Core Ladder IDE, .il Engine &amp; FX3U Compiler</h3>
             <ul>
-              <li data-i18n="rm_p1_l1">ตัววาดวงจร Ladder Diagram พร้อมแปลงโค้ด .il สองทิศทาง & Simulator</li>
-              <li data-i18n="rm_p1_l2">เฟิร์มแวร์ RP2040 Embassy 32-bit Micro-VM พร้อม RETAIN Flash & CRC16</li>
-              <li data-i18n="rm_p1_l3">ตั้งค่าพิน GPIO / RS-485 แบบ Runtime และแฟลช .uf2 ในคลิกเดียว</li>
+              <li data-i18n="rm_p1_l1">ตัววาดวงจร Ladder Diagram พร้อมแปลงโค้ด .il สองทิศทาง &amp; Offline Simulator</li>
+              <li data-i18n="rm_p1_l2">Pure Rust FX3U-40MT / FX1N Compiler &amp; Decompiler (0x805C)</li>
+              <li data-i18n="rm_p1_l3">เชื่อมต่อ FX Serial (38400 7E1) สำหรับ Download, Upload และ Online Monitor</li>
             </ul>
           </div>
 
@@ -881,11 +817,11 @@
               <span class="roadmap-badge active" data-i18n="rm_p2_badge">🚧 กำลังดำเนินการ (v0.2.0 Pre-Release)</span>
               <span class="roadmap-ver">Phase 02 • v0.2.0</span>
             </div>
-            <h3 data-i18n="rm_p2_title">Strict IEC Validator, Canvas v2 & Stability</h3>
+            <h3 data-i18n="rm_p2_title">75 FNC, Factory I/O Bridge &amp; 4 Schematic Styles</h3>
             <ul>
-              <li data-i18n="rm_p2_l1">ระบบตรวจสอบวงจร IEC 61131-3 Strict Ladder Validator & Topology Engine</li>
-              <li data-i18n="rm_p2_l2">อัปเกรดแคนวาส Ladder v2, ระบบ Copy/Paste และธีม Modern Dark UI</li>
-              <li data-i18n="rm_p2_l3">รองรับ Windows 10/11 &amp; Linux (Ubuntu 22.04+ / GLIBC 2.35+) พร้อมตัวอย่างวงจร 22 โปรเจกต์</li>
+              <li data-i18n="rm_p2_l1">รองรับ 75 คำสั่งประยุกต์ FX3U (FNC) ครบ 9 หมวด พร้อม STRICT_EDITOR Validator</li>
+              <li data-i18n="rm_p2_l2">Dual-Role Modbus TCP Bridge สำหรับ Factory I/O, Parameter Editor &amp; RTC Sync</li>
+              <li data-i18n="rm_p2_l3">รองรับ Windows 10/11 &amp; Linux (x86_64) พร้อม 4 สไตล์สัญลักษณ์และตัวอย่าง 12 โปรเจกต์</li>
             </ul>
           </div>
 
@@ -894,11 +830,11 @@
               <span class="roadmap-badge next" data-i18n="rm_p3_badge">🎯 เป้าหมายถัดไป (Official Release)</span>
               <span class="roadmap-ver">Phase 03 • v1.0.0+</span>
             </div>
-            <h3 data-i18n="rm_p3_title">Official Public Release & Next-Gen MCU</h3>
+            <h3 data-i18n="rm_p3_title">Official Public Release &amp; Expanded PLC Targets</h3>
             <ul>
-              <li data-i18n="rm_p3_l1">เปิดตัวเวอร์ชันทางการ (v1.0.0) พร้อมระบบอัปเดตออนไลน์อัตโนมัติเต็มรูปแบบ</li>
-              <li data-i18n="rm_p3_l2">รองรับชิปใหม่ Raspberry Pi Pico 2 (RP2350 Cortex-M33)</li>
-              <li data-i18n="rm_p3_l3">ขยายการรองรับไมโครคอนโทรลเลอร์ตระกูลอื่น เช่น ESP32 (ESP32 / ESP32-S3 / ESP32-C3) และ STM32</li>
+              <li data-i18n="rm_p3_l1">เปิดตัวเวอร์ชันทางการ (v1.0.0) พร้อมระบบอัปเดตออนไลน์ Safety-Checked เต็มรูปแบบ</li>
+              <li data-i18n="rm_p3_l2">เพิ่มไลบรารีตัวอย่าง Factory I/O และชุดทดสอบ Hardware-in-the-Loop</li>
+              <li data-i18n="rm_p3_l3">ขยายการรองรับโปรไฟล์ FX3U/FX1N รุ่นย่อยและอุปกรณ์สื่อสาร RS-485/Modbus เพิ่มเติม</li>
             </ul>
           </div>
         </div>
@@ -910,9 +846,9 @@
       <div class="container">
         <div class="section-header">
           <span class="section-tag" data-i18n="dl_tag">DOWNLOAD RELEASES</span>
-          <h2 data-i18n="dl_title">ดาวน์โหลด FXLadder Studio & เฟิร์มแวร์</h2>
+          <h2 data-i18n="dl_title">ดาวน์โหลด FXLadder Studio &amp; เฟิร์มแวร์ Pico-PLC-FX1N</h2>
           <p data-i18n="dl_subtitle">
-            ฟรีและโอเพนซอร์ส — ดาวน์โหลดเวอร์ชันล่าสุดได้โดยตรงจาก GitHub Releases
+            ฟรีและโอเพนซอร์ส (MIT OR Apache-2.0) — ดาวน์โหลดเวอร์ชันล่าสุดได้โดยตรงจาก GitHub Releases
           </p>
           <div class="prerelease-banner">
             <span class="status-badge-tag" data-i18n="status_prerelease_tag">PRE-RELEASE</span>
@@ -956,12 +892,12 @@
               </div>
               <ul>
                 <li data-i18n="dl_win_l1">ไฟล์โปรแกรมพร้อมรัน (fxladder-studio.exe)</li>
-                <li data-i18n="dl_win_l2">รวมไฟล์เฟิร์มแวร์ RP2040 (.uf2) ในตัว</li>
-                <li data-i18n="dl_win_l3">รวมตัวอย่างวงจร Ladder มาตรฐานครบ 22 โปรเจกต์</li>
+                <li data-i18n="dl_win_l2">รองรับ FX3U-40MT / Pico-FX1N &amp; Factory I/O Bridge</li>
+                <li data-i18n="dl_win_l3">รวมตัวอย่างวงจร Ladder (.il) มาตรฐานครบ 12 โปรเจกต์</li>
               </ul>
             </div>
             <div class="dl-meta-row" id="meta-dl-win"></div>
-            <a id="dl-win-link" href="https://github.com/pksofttech/uPLC_STUDIO/releases/latest/download/fxladder-studio-v0.2.0-x86_64-pc-windows-msvc.zip" download class="btn btn-primary" data-i18n="dl_win_btn">
+            <a id="dl-win-link" href="https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.2.0-x86_64-pc-windows-msvc.zip" download class="btn btn-primary" data-i18n="dl_win_btn">
               ⬇ ดาวน์โหลดสำหรับ Windows
             </a>
           </div>
@@ -980,38 +916,38 @@
                 </div>
               </div>
               <ul>
-                <li data-i18n="dl_lin_l1">ไบนารีเนทีฟความเร็วสูง (wgpu / X11)</li>
-                <li data-i18n="dl_lin_l2">รองรับพอร์ต USB-CDC (/dev/ttyACM*) อัตโนมัติ</li>
-                <li data-i18n="dl_lin_l3">รวมไฟล์เฟิร์มแวร์ .uf2 และตัวอย่างครบ 22 โปรเจกต์</li>
+                <li data-i18n="dl_lin_l1">ไบนารีเนทีฟความเร็วสูง (Rust + egui 0.37)</li>
+                <li data-i18n="dl_lin_l2">รองรับพอร์ต USB-CDC (/dev/ttyACM*, /dev/ttyUSB*) อัตโนมัติ</li>
+                <li data-i18n="dl_lin_l3">รวมตัวอย่างวงจร Ladder (.il) มาตรฐานครบ 12 โปรเจกต์</li>
               </ul>
             </div>
             <div class="dl-meta-row" id="meta-dl-lin"></div>
-            <a id="dl-lin-link" href="https://github.com/pksofttech/uPLC_STUDIO/releases/latest/download/fxladder-studio-v0.2.0-x86_64-unknown-linux-gnu.tar.gz" download class="btn btn-outline" data-i18n="dl_lin_btn">
+            <a id="dl-lin-link" href="https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.2.0-x86_64-unknown-linux-gnu.tar.gz" download class="btn btn-outline" data-i18n="dl_lin_btn">
               ⬇ ดาวน์โหลดสำหรับ Linux
             </a>
           </div>
 
-          <!-- RP2040 Firmware -->
+          <!-- Pico-PLC-FX1N Firmware -->
           <div class="dl-card">
             <div>
               <div class="dl-header">
                 <span class="dl-os-icon">🍓</span>
                 <div style="flex: 1;">
                   <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                    <h3>RP2040 Micro-VM (.uf2)</h3>
-                    <span class="dl-count-pill" id="stat-dl-fw" title="RP2040 Firmware Downloads">⬇ 0</span>
+                    <h3>Pico-PLC-FX1N Firmware (.uf2)</h3>
+                    <span class="dl-count-pill" id="stat-dl-fw" title="Pico-PLC-FX1N Firmware Downloads">⬇ 0</span>
                   </div>
-                  <small style="color: var(--text-secondary);" data-i18n="dl_fw_sub">32-bit Micro-VM Runtime สำหรับ Raspberry Pi Pico</small>
+                  <small style="color: var(--text-secondary);" data-i18n="dl_fw_sub">pico_fx1n_v108_tx0_rx1.uf2 สำหรับ Raspberry Pi Pico</small>
                 </div>
               </div>
               <ul>
                 <li data-i18n="dl_fw_l1">แฟลชง่ายผ่าน USB BOOTSEL (ลากวางไฟล์ .uf2)</li>
-                <li data-i18n="dl_fw_l2">รองรับ Online Monitoring, Force I/O, RETAIN Flash</li>
-                <li data-i18n="dl_fw_l3">รองรับ PID, SCALE, LIMIT, UART, Modbus RTU</li>
+                <li data-i18n="dl_fw_l2">รองรับโปรโตคอล FX Serial (38400 7E1, TX=GP0, RX=GP1)</li>
+                <li data-i18n="dl_fw_l3">X0..X3 = GP10..GP13 (Pull-Up) • Y0..Y3 = GP15, 14, 7, 6</li>
               </ul>
             </div>
             <div class="dl-meta-row" id="meta-dl-fw"></div>
-            <a id="dl-fw-link" href="https://github.com/pksofttech/uPLC_STUDIO/releases/latest/download/uplc-rp2040-embassy.uf2" download class="btn btn-emerald" data-i18n="dl_fw_btn">
+            <a id="dl-fw-link" href="https://github.com/pksofttech/FXLadder_Stdio/raw/main/docs/pico_fx1n_v108_tx0_rx1.uf2" download class="btn btn-emerald" data-i18n="dl_fw_btn">
               ⚡ ดาวน์โหลดเฟิร์มแวร์ (.uf2)
             </a>
           </div>
@@ -1021,28 +957,28 @@
         <div class="dl-extra-grid">
           <div class="dl-info-box">
             <h4 data-i18n="sha_title">🔐 SHA-256 Checksums (ตรวจสอบความถูกต้องของไฟล์)</h4>
-            <p data-i18n="sha_desc">คุณสามารถตรวจสอบค่า SHA-256 ของไฟล์ที่ดาวน์โหลดจากโฟลเดอร์ releases/ ได้ดังนี้:</p>
+            <p data-i18n="sha_desc">คุณสามารถตรวจสอบค่า SHA-256 ของไฟล์ที่ดาวน์โหลดจาก GitHub Releases ได้ดังนี้:</p>
             <div class="checksum-list">
               <div class="checksum-item">
                 <div class="checksum-header-row">
                   <span class="checksum-label">Windows (.zip)</span>
                   <button type="button" class="checksum-copy-btn" data-copy-target="sha-win-code" data-i18n="btn_copy_id">คัดลอก</button>
                 </div>
-                <code id="sha-win-code">eb1c544280a1fc403b883862aee7da8f74f0a32ed3d75754c67d42012a8f8aac</code>
+                <code id="sha-win-code">Auto-synced from latest GitHub Release</code>
               </div>
               <div class="checksum-item">
                 <div class="checksum-header-row">
                   <span class="checksum-label">Linux (.tar.gz)</span>
                   <button type="button" class="checksum-copy-btn" data-copy-target="sha-lin-code" data-i18n="btn_copy_id">คัดลอก</button>
                 </div>
-                <code id="sha-lin-code">7b38363e900e7868e65f9b4a08964c1316baddb0037cea20fcd568466757f6e5</code>
+                <code id="sha-lin-code">Auto-synced from latest GitHub Release</code>
               </div>
               <div class="checksum-item">
                 <div class="checksum-header-row">
-                  <span class="checksum-label">RP2040 (.uf2)</span>
+                  <span class="checksum-label">Pico-PLC-FX1N (.uf2)</span>
                   <button type="button" class="checksum-copy-btn" data-copy-target="sha-fw-code" data-i18n="btn_copy_id">คัดลอก</button>
                 </div>
-                <code id="sha-fw-code">e67736de45e59b9f7734e6a53932d9271ea82990a2ab2fde0169f39052468785</code>
+                <code id="sha-fw-code">pico_fx1n_v108_tx0_rx1.uf2 (docs/)</code>
               </div>
             </div>
           </div>
@@ -1054,9 +990,9 @@
               <p data-i18n="faq_win_a">หาก Windows แจ้งเตือนไฟล์ใหม่ ให้คลิกปุ่ม <code>More info</code> แล้วกด <code>Run anyway</code> เพื่อเปิดโปรแกรมได้ทันที</p>
             </div>
             <div class="faq-item">
-              <strong data-i18n="faq_lin_q">🐧 สำหรับ Linux (สิทธิ์การรัน & พอร์ต USB Serial):</strong>
-              <p data-i18n="faq_lin_a">เปิดสิทธิ์รันไฟล์และสิทธิ์เข้าถึงพอร์ต <code>/dev/ttyACM0</code> ด้วยคำสั่ง:</p>
-              <code class="cmd-block">chmod +x fxladder-studio && sudo usermod -aG dialout $USER</code>
+              <strong data-i18n="faq_lin_q">🐧 สำหรับ Linux (สิทธิ์การรัน &amp; พอร์ต USB Serial):</strong>
+              <p data-i18n="faq_lin_a">เปิดสิทธิ์รันไฟล์และสิทธิ์เข้าถึงพอร์ต <code>/dev/ttyACM0</code> / <code>/dev/ttyUSB0</code> ด้วยคำสั่ง:</p>
+              <code class="cmd-block">chmod +x fxladder-studio &amp;&amp; sudo usermod -aG dialout $USER</code>
             </div>
           </div>
         </div>
@@ -1067,7 +1003,7 @@
     <section id="donate">
       <div class="container">
         <div class="section-header">
-          <span class="section-tag" data-i18n="don_tag">SUPPORT & DONATE</span>
+          <span class="section-tag" data-i18n="don_tag">SUPPORT &amp; DONATE</span>
           <h2 data-i18n="don_title">ร่วมสนับสนุนการพัฒนา FXLadder Studio</h2>
           <p data-i18n="don_subtitle">
             หากโปรแกรม FXLadder Studio ช่วยให้งานของคุณง่ายขึ้น หรือเป็นประโยชน์ต่อการเรียนรู้ คุณสามารถร่วมบริจาคสนับสนุนทีมผู้พัฒนา (pksofttech.org) เพื่อเป็นกำลังใจในการพัฒนาฟีเจอร์ใหม่ๆ ต่อไปได้ครับ
@@ -1075,18 +1011,18 @@
         </div>
 
         <div class="donate-container">
-          <!-- PromptPay QR Card -->
+          <!-- PromptPay QR Card (White surface preserved for scanning) -->
           <div class="qr-box">
             <img id="promptpay-qr-img" src="assets/promptpay-qr.svg" alt="PromptPay QR Code" />
             <div id="promptpay-acct-name" class="qr-acct-name">บรรณพต นุ่มนาค</div>
-            <div style="font-size: 0.78rem; color: #64748b; margin-top: 2px;" data-i18n="qr_scan_label">
+            <div style="font-size: 0.78rem; color: #475569; margin-top: 2px;" data-i18n="qr_scan_label">
               สแกน QR Code ด้วยแอปธนาคาร (PromptPay / พร้อมเพย์)
             </div>
             <div class="qr-id-row">
               <span id="promptpay-id-text">3660600255351</span>
               <button type="button" id="copy-promptpay-btn" class="copy-btn" data-i18n="btn_copy_id">คัดลอก</button>
             </div>
-            <div style="font-size: 0.75rem; color: #0284c7; margin-top: 8px;" data-i18n="qr_zoom_hint">
+            <div style="font-size: 0.75rem; color: #0284c7; margin-top: 8px; font-weight: 600;" data-i18n="qr_zoom_hint">
               🔍 คลิกที่รูป QR เพื่อขยายใหญ่
             </div>
           </div>
@@ -1104,7 +1040,7 @@
 
             <div class="donate-method-card">
               <div class="donate-method-info">
-                <h4 data-i18n="don_gh_title">💜 GitHub Sponsors & กดดาวโปรเจกต์</h4>
+                <h4 data-i18n="don_gh_title">💜 GitHub Sponsors &amp; กดดาวโปรเจกต์</h4>
                 <p data-i18n="don_gh_desc">
                   ร่วมเป็นผู้สนับสนุนรายเดือนหรือรายครั้งผ่าน GitHub Sponsors หรือช่วยกด ⭐ Star ให้โปรเจกต์บน GitHub
                 </p>
@@ -1113,7 +1049,7 @@
                 <a id="don-gh-link" href="https://github.com/sponsors/pksofttech" target="_blank" rel="noopener" class="btn btn-sm btn-primary" data-i18n="don_gh_btn">
                   💜 GitHub Sponsors
                 </a>
-                <a id="don-star-link" href="https://github.com/pksofttech/uPLC_STUDIO" target="_blank" rel="noopener" class="btn btn-sm btn-outline" data-i18n="don_star_btn">
+                <a id="don-star-link" href="https://github.com/pksofttech/FXLadder_Stdio" target="_blank" rel="noopener" class="btn btn-sm btn-outline" data-i18n="don_star_btn">
                   ⭐ Star on GitHub
                 </a>
               </div>
@@ -1139,8 +1075,8 @@
     <section id="report">
       <div class="container">
         <div class="section-header">
-          <span class="section-tag" data-i18n="rep_tag">BUG REPORT & FEEDBACK</span>
-          <h2 data-i18n="rep_title">แจ้งปัญหาการใช้งาน & รายงานข้อผิดพลาดของระบบ</h2>
+          <span class="section-tag" data-i18n="rep_tag">BUG REPORT &amp; FEEDBACK</span>
+          <h2 data-i18n="rep_title">แจ้งปัญหาการใช้งาน &amp; รายงานข้อผิดพลาดของระบบ</h2>
           <p data-i18n="rep_subtitle">
             เนื่องจากปัจจุบันอยู่ในช่วงปรับปรุงก่อนปล่อยอย่างเป็นทางการ (Pre-Release) หากคุณพบข้อผิดพลาด (Bug), ปัญหาการจำลองวงจร หรือมีข้อเสนอแนะ สามารถส่งรายงานถึงทีมพัฒนาได้โดยตรงครับ
           </p>
@@ -1164,7 +1100,7 @@
               <a id="mailto-report-link" href="mailto:pksofttech@gmail.com?subject=%5BFXLadder%20Studio%20Bug%20Report%5D%20%E0%B9%81%E0%B8%88%E0%B9%89%E0%B8%87%E0%B8%9B%E0%B8%B1%E0%B8%8D%E0%B8%AB%E0%B8%B2%E0%B8%81%E0%B8%B2%E0%B8%A3%E0%B9%83%E0%B8%8A%E0%B9%89%E0%B8%87%E0%B8%B2%E0%B8%99&body=OS%20(Windows%20%2F%20Linux)%3A%20%0AFXLadder%20Studio%20Version%3A%20v0.2.0%0A%0A%E0%B8%A3%E0%B8%B2%E0%B8%A2%E0%B8%A5%E0%B8%B0%E0%B9%80%E0%B8%AD%E0%B8%B5%E0%B8%A2%E0%B8%94%E0%B8%9B%E0%B8%B1%E0%B8%8D%E0%B8%AB%E0%B8%B2%20(Issue%20Description)%3A%0A" class="btn btn-primary" data-i18n="rep_btn_email">
                 ✉️ ส่งอีเมลแจ้งปัญหา (pksofttech@gmail.com)
               </a>
-              <a href="https://github.com/pksofttech/uPLC_STUDIO/issues/new" target="_blank" rel="noopener" class="btn btn-outline" data-i18n="rep_btn_gh">
+              <a href="https://github.com/pksofttech/FXLadder_Stdio/issues/new" target="_blank" rel="noopener" class="btn btn-outline" data-i18n="rep_btn_gh">
                 🐞 แจ้งผ่าน GitHub Issues
               </a>
             </div>
@@ -1176,7 +1112,7 @@
               <li data-i18n="rep_tip_1">ระบบปฏิบัติการที่ใช้งาน (เช่น Windows 10/11 หรือ Ubuntu/Arch Linux)</li>
               <li data-i18n="rep_tip_2">ลำดับขั้นตอนที่ทำให้เกิดปัญหา หรือแนบไฟล์โปรเจกต์วงจร (.il) ที่พบอาการ</li>
               <li data-i18n="rep_tip_3">ภาพถ่ายหน้าจอ (Screenshot) หรือข้อความแจ้งเตือนที่แสดงบนโปรแกรม</li>
-              <li data-i18n="rep_tip_4">ข้อมูลบอร์ดไมโครคอนโทรลเลอร์ (กรณีพบปัญหาการเชื่อมต่อพอร์ต USB หรือการแฟลช .uf2)</li>
+              <li data-i18n="rep_tip_4">ข้อมูลบอร์ด PLC (FX3U-40MT / Pico-PLC-FX1N) หรือการตั้งค่า Factory I/O Modbus TCP</li>
             </ul>
           </div>
         </div>
@@ -1188,8 +1124,8 @@
   <footer>
     <div class="container footer-inner">
       <div style="display: flex; align-items: center; gap: 10px;">
-        <img src="assets/fxladder-studio.svg" alt="FXLadder Studio" width="28" height="28" />
-        <span data-i18n="footer_copy">พัฒนาโดย pksofttech.org • ซอฟต์แวร์ออกแบบและจำลองวงจร PLC มาตรฐาน IEC 61131-3</span>
+        <img src="assets/logo_symbol_square.png" alt="FXLadder Studio" width="28" height="28" style="border-radius: 6px;" />
+        <span data-i18n="footer_copy">พัฒนาโดย pksofttech.org • Mitsubishi FX3U / FX1N Ladder IDE, Simulator &amp; Factory I/O Bridge</span>
       </div>
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
         <span class="footer-stat-pill" title="Live Visitor Counter">
@@ -1197,13 +1133,13 @@
           <span data-i18n="footer_views_lbl">ผู้เข้าชม:</span>
           <strong id="footer-visit-count">—</strong>
         </span>
-        <a href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fpksofttech.github.io%2FuPLC_STUDIO%2F" target="_blank" rel="noopener" class="btn btn-sm btn-outline">
+        <a href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fpksofttech.github.io%2FFXLadder_Stdio%2F" target="_blank" rel="noopener" class="btn btn-sm btn-outline">
           📢 Share on Facebook
         </a>
-        <a href="https://social-plugins.line.me/lineit/share?url=https%3A%2F%2Fpksofttech.github.io%2FuPLC_STUDIO%2F" target="_blank" rel="noopener" class="btn btn-sm btn-outline">
+        <a href="https://social-plugins.line.me/lineit/share?url=https%3A%2F%2Fpksofttech.github.io%2FFXLadder_Stdio%2F" target="_blank" rel="noopener" class="btn btn-sm btn-outline">
           💬 Share on LINE
         </a>
-        <a id="footer-gh-link" href="https://github.com/pksofttech/uPLC_STUDIO" target="_blank" rel="noopener" style="color: var(--accent-cyan);">
+        <a id="footer-gh-link" href="https://github.com/pksofttech/FXLadder_Stdio" target="_blank" rel="noopener" style="color: var(--accent-cyan);">
           GitHub Repository ↗
         </a>
       </div>

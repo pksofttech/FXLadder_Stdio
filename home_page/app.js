@@ -6,14 +6,14 @@
  */
 const SITE_CONFIG = {
   version: "v0.2.0",
-  githubRepoUrl: "https://github.com/pksofttech/uPLC_STUDIO",
+  githubRepoUrl: "https://github.com/pksofttech/FXLadder_Stdio",
   releasesUrl: "#download",
   windowsDownloadUrl:
-    "https://github.com/pksofttech/uPLC_STUDIO/releases/latest/download/fxladder-studio-v0.2.0-x86_64-pc-windows-msvc.zip",
+    "https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.2.0-x86_64-pc-windows-msvc.zip",
   linuxDownloadUrl:
-    "https://github.com/pksofttech/uPLC_STUDIO/releases/latest/download/fxladder-studio-v0.2.0-x86_64-unknown-linux-gnu.tar.gz",
+    "https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.2.0-x86_64-unknown-linux-gnu.tar.gz",
   firmwareUf2Url:
-    "https://github.com/pksofttech/uPLC_STUDIO/releases/latest/download/uplc-rp2040-embassy.uf2",
+    "https://github.com/pksofttech/FXLadder_Stdio/raw/main/docs/pico_fx1n_v108_tx0_rx1.uf2",
 
   // ข้อมูลรับบริจาค / Support & Donate
   promptPayQrImage: "assets/promptpay-qr.svg",
@@ -25,8 +25,8 @@ const SITE_CONFIG = {
   reportEmail: "pksofttech@gmail.com",
 
   // ข้อมูลระบบวิเคราะห์สถิติผู้เยี่ยมชม (Visitor & Download Analytics)
-  counterNamespace: "pksofttech-uplc-studio",
-  githubApiRepo: "pksofttech/uPLC_STUDIO",
+  counterNamespace: "pksofttech-fxladder-studio",
+  githubApiRepo: "pksofttech/FXLadder_Stdio",
   googleAnalyticsId: "" // ใส่รหัส GA4 เช่น "G-XXXXXXXXXX" หากต้องการเชื่อมต่อ Google Analytics เพิ่มเติม
 };
 
@@ -45,56 +45,56 @@ const I18N = {
     nav_report: "แจ้งปัญหา",
     nav_donate: "☕ สนับสนุนผู้พัฒนา",
 
-    hero_badge: "IEC 61131-3 Ladder IDE & RP2040 Micro-VM",
+    hero_badge: "Mitsubishi FX3U / FX1N Ladder IDE & Factory I/O Bridge",
     status_prerelease_short: "สถานะ: ปรับปรุงก่อนปล่อยออกอย่างเป็นทางการ",
     status_prerelease_tag: "PRE-RELEASE",
     status_prerelease_desc: "ปรับปรุงก่อนปล่อยออกอย่างเป็นทางการ — รุ่นทดสอบสำหรับตรวจสอบความเสถียรและฟีเจอร์ก่อนเปิดตัวเวอร์ชันสมบูรณ์",
-    hero_title_1: "เขียนวงจร PLC Ladder",
-    hero_title_2: "จำลองและแฟลชลงบอร์ดจริงในคลิกเดียว",
+    hero_title_1: "ออกแบบวงจร PLC Ladder",
+    hero_title_2: "คอมไพล์ FX3U จำลอง และเชื่อมต่อ Factory I/O",
     hero_desc:
-      "FXLadder Studio โดย pksofttech.org — โปรแกรมออกแบบวงจร Ladder Diagram มาตรฐาน IEC 61131-3 พร้อมระบบจำลองการทำงานแบบเรียลไทม์ (Real-Time Simulator), แปลงโค้ด Instruction List (.il) อัตโนมัติ และรันบนไมโครคอนโทรลเลอร์ Raspberry Pi Pico (RP2040) ด้วย 32-bit Micro-VM ความเร็วสูง",
+      "FXLadder Studio โดย pksofttech.org — ซอฟต์แวร์ออกแบบ คอมไพล์ และจำลองวงจร PLC Ladder Diagram และ Instruction List (.il) สำหรับ Mitsubishi FX3U-40MT / Pico-PLC-FX1N พัฒนาด้วย Rust ล้วน รองรับ 75 คำสั่ง FNC, FX Serial Online Monitor และสะพานเชื่อมต่อ Factory I/O ผ่าน Modbus TCP ในตัว",
     btn_download_now: "⬇ ดาวน์โหลดฟรี (GitHub Releases)",
     btn_quickstart: "🚀 คู่มือเริ่มต้นใช้งาน",
     btn_support_dev: "💖 ร่วมบริจาคสนับสนุน",
 
-    stat_1_val: "100% IEC",
-    stat_1_lbl: "มาตรฐาน IEC 61131-3 IL & Ladder",
-    stat_2_val: "32-bit VM",
-    stat_2_lbl: "RP2040 Embassy Async Runtime",
-    stat_3_val: "Real-Time",
-    stat_3_lbl: "Online Monitoring & Force I/O",
+    stat_1_val: "75 FNC",
+    stat_1_lbl: "คำสั่งประยุกต์ FX3U ครบ 9 หมวด",
+    stat_2_val: "FX3U · FX1N",
+    stat_2_lbl: "คอมไพล์/ดีคอมไพล์ Pure Rust (0x805C)",
+    stat_3_val: "Factory I/O",
+    stat_3_lbl: "Modbus TCP Client & Server ในตัว",
 
     sim_window_title: "FXLadder Studio — Live Interactive Preview (ลองคลิกปุ่มด้านล่าง!)",
     sim_comment: "// Network 01: วงจรควบคุมมอเตอร์ Start / Stop พร้อมหน้าสัมผัสค้างสถานะ (Self-Holding)",
-    sim_hint: "💡 คลิกปุ่ม %IX0.0 (START) หรือ %IX0.1 (STOP) เพื่อทดลองจำลองกระแสไหลบนหน้าเว็บ:",
+    sim_hint: "💡 คลิกปุ่ม X0 (START) หรือ X1 (STOP) เพื่อทดลองจำลองกระแสไหลบนหน้าเว็บ:",
 
     feat_tag: "KEY CAPABILITIES",
-    feat_title: "ครบเครื่องเรื่อง PLC สมัยใหม่ในโปรแกรมเดียว",
-    feat_subtitle: "ออกแบบมาเพื่องานการเรียนการสอน งานต้นแบบอัตโนมัติ และงานควบคุมอุตสาหกรรมขนาดเล็กด้วยไมโครคอนโทรลเลอร์",
+    feat_title: "ครบเครื่องเรื่อง Mitsubishi FX3U / FX1N ในโปรแกรมเดียว",
+    feat_subtitle: "ออกแบบมาเพื่องานการเรียนการสอน PLC, การเชื่อมต่อบอร์ด FX3U-40MT / Pico-PLC-FX1N และการจำลองสายการผลิต 3 มิติร่วมกับ Factory I/O",
 
-    f1_title: "IEC 61131-3 Ladder & IL Editor",
-    f1_desc: "วาดวงจรด้วยเมาส์และคีย์บอร์ดความเร็วสูง รองรับ Contact (NO/NC/P/N), Coil (Normal/Negated/Set/Reset), Branch ขนาน, Multi-line Network Comment และแปลงไป-กลับไฟล์ .il มาตรฐานได้ทันที",
-    f2_title: "Function Blocks ระดับอุตสาหกรรม",
-    f2_desc: "รองรับคำสั่งขั้นสูงครบครันทั้ง Timer (TON, TOF, TP), Counter (CTU, CTD, CTUD), PID Controller, Linear SCALE, LIMIT, MATH, MOVE, BITWISE, Shift Register, ADC และ UART",
-    f3_title: "Real-Time Simulator & Online Monitor",
-    f3_desc: "ทดสอบโปรแกรมได้ทันทีโดยไม่ต้องมีบอร์ดจริง หรือเชื่อมต่อบอร์ด RP2040 ผ่าน USB เพื่อดูเส้นทางการไหลของกระแสไฟ (Live Conduction), ตาราง Watch Table และสั่ง Force I/O แบบสดๆ",
-    f4_title: "RP2040 32-bit Micro-VM & RETAIN Flash",
-    f4_desc: "คอมไพล์วงจรเป็น Bytecode ขนาดกะทัดรัดพร้อมตรวจเช็ค CRC16 บันทึกลงหน่วยความจำ Flash บนบอร์ด RP2040 และรองรับตัวแปรจำค่าเมื่อไฟดับ (RETAIN: M64..M95, D96..D127)",
-    f5_title: "Modbus RTU Master (RS-485)",
-    f5_desc: "เชื่อมต่อเซนเซอร์วัดอุณหภูมิ มิเตอร์ไฟฟ้า และอินเวอร์เตอร์ (VFD) ผ่านพอร์ต RS-485 ด้วยบล็อกคำสั่ง MB_MASTER (Function 03, 04, 06) พร้อมระบบจัดการ Timeout อัตโนมัติ",
-    f6_title: "1-Click USB BOOTSEL Flasher & Auto-Update",
-    f6_desc: "มีระบบแฟลชเฟิร์มแวร์ .uf2 ลงบอร์ด Raspberry Pi Pico ในตัวผ่านโหมด USB BOOTSEL และมีระบบตรวจสอบอัปเดตเวอร์ชันโปรแกรมใหม่ผ่านออนไลน์",
+    f1_title: "Ladder Diagram & .il IDE (4 Schematic Styles)",
+    f1_desc: "วาดวงจร Ladder ความเร็วสูงพร้อมแปลงไป-กลับ Instruction List (.il) รองรับ 4 สไตล์สัญลักษณ์ (IEC 61131-3, JIC / NEMA, European DIN / JIS, Push Button & Pilot Lamp), Multi-line Comments, Global Symbol Table และธีม Light / Dark",
+    f2_title: "75 FX3U Applied Instructions (FNC)",
+    f2_desc: "รองรับคำสั่งประยุกต์ FX3U ครบ 75 คำสั่งใน 9 หมวด ทั้ง Data Move & Block, Compare, Math, Bitwise & Rotate, FIFO/Shift, Program Flow, Motion/PWM (PLSY/PWM/DRVI), RTC (TRD/TWR) และ RS-485/Modbus/Inverter (ADPRW/RS/IVWR)",
+    f3_title: "Real-Time Simulator & FX Online Monitor",
+    f3_desc: "จำลองวงจรออฟไลน์พร้อมไฮไลต์กระแสไฟไหล (Run/Stop, Single Step) หรือเชื่อมต่อ FX3U-40MT / Pico-PLC-FX1N ผ่าน USB-CDC (38400 7E1) สำหรับ Download, Upload, Online Monitor, Parameter Header (0x8000..0x805B) และ RTC Sync (D8013..D8019)",
+    f4_title: "Pure Rust FX3U-40MT / FX1N Compiler & Decompiler",
+    f4_desc: "คอมไพล์วงจรเป็น FX Machine Code (เริ่มที่แอดเดรส 0x805C สูงสุด 4,000 bytes) และดีคอมไพล์กลับจากบอร์ด PLC เป็นผัง Ladder Diagram ได้แบบ Round-trip พร้อมรองรับ Device Map มาตรฐาน X0..X27, Y0..Y17, M0..M511, T0..T255, C0..C199, D0..D7999",
+    f5_title: "Factory I/O — Dual-Role Modbus TCP Bridge",
+    f5_desc: "เขียนด้วย Pure std::net (Zero external dependencies) รองรับทั้ง Modbus TCP Client และ Modbus TCP Server (ค่าเริ่มต้น 127.0.0.1:1502) เชื่อมต่อ Factory I/O โดยตรงผ่าน X0..X27 (DI), Y0..Y17 (DO), D100.. (AI), D200.. (AO)",
+    f6_title: "Safety-Checked Auto-Updater & Pico-PLC-FX1N",
+    f6_desc: "มีระบบอัปเดตอัตโนมัติพร้อม Safety Lock ป้องกันการอัปเดตระหว่าง Online Monitor, Simulation หรือเมื่อไฟล์ยังไม่บันทึก รองรับ GitHub Releases / latest.json และมาพร้อมเฟิร์มแวร์ Pico-PLC-FX1N (.uf2)",
 
     wn_tag: "WHAT'S NEW IN v0.2.0",
     wn_badge: "v0.2.0 PRE-RELEASE",
     wn_title: "มีอะไรใหม่ในเวอร์ชัน v0.2.0",
-    wn_subtitle: "ยกระดับความแม่นยำและความสะดวกในการเขียนวงจร PLC ด้วยระบบตรวจสอบโครงสร้างตามมาตรฐาน IEC 61131-3, แคนวาสเวอร์ชันใหม่พร้อม Copy/Paste และธีมมืด Modern Dark UI",
-    wn1_title: "IEC 61131-3 Strict Ladder Validator",
-    wn1_desc: "ตรวจสอบโครงสร้าง Topology และความถูกต้องของวงจรแบบเรียลไทม์ภายใต้นโยบาย STRICT_EDITOR แจ้งเตือนตำแหน่ง Coil ผิดพลาด, Branch ขนาน, ชนิดข้อมูล และ Address ไม่ถูกต้องก่อนคอมไพล์ (Error / Warning / Info)",
-    wn2_title: "Enhanced Ladder Canvas & Clipboard",
-    wn2_desc: "อัปเกรดการเรนเดอร์แคนวาสระดับ CAD พร้อมรองรับการคัดลอก/วาง (Copy/Paste) Rung และอุปกรณ์ผ่าน System Clipboard เลือกและต่อสายวงจรได้ลื่นไหลและรวดเร็วขึ้นด้วยคีย์บอร์ด",
-    wn3_title: "Refined Modern Dark UI Theme",
-    wn3_desc: "ปรับโฉมธีมสี Slate-Dark คอนทราสต์คมชัดยิ่งขึ้น (Modern Theme) เพิ่มความชัดเจนของสถานะ Hover/Focus และจัดระเบียบแผง Inspector ด้านขวา ช่วยลดความเมื่อยล้าสายตาขณะดีบักวงจร PLC เป็นเวลานาน",
+    wn_subtitle: "ก้าวสู่ IDE สำหรับ Mitsubishi FX3U-40MT / Pico-PLC-FX1N เต็มรูปแบบ พร้อม 75 คำสั่ง FNC, Factory I/O Modbus TCP Bridge, 4 สไตล์สัญลักษณ์ และชุดตัวอย่าง 12 ไฟล์ .il",
+    wn1_title: "FX3U-40MT Compiler & 75 FNC Instructions",
+    wn1_desc: "คอมไพเลอร์และดีคอมไพเลอร์ FX3U/FX1N ด้วย Pure Rust รองรับ 75 คำสั่งประยุกต์ครบ 9 หมวด พร้อมตรวจสอบโครงสร้าง Rung (STRICT_EDITOR) ก่อนคอมไพล์ลงหน่วยความจำ 0x805C",
+    wn2_title: "Factory I/O Dual-Role Modbus TCP Bridge",
+    wn2_desc: "เชื่อมต่อโปรแกรมจำลองโรงงาน Factory I/O ได้ทันทีทั้งโหมด Client และ Server (127.0.0.1:1502) พร้อมตัวอย่างฉาก 17_factory_io_from_a_to_b.il และอีก 11 ตัวอย่างมาตรฐาน",
+    wn3_title: "4 Schematic Styles & Modern Dark/Light UI",
+    wn3_desc: "สลับการแสดงผลวงจรได้ 4 มาตรฐาน (IEC 61131-3, JIC/NEMA, European DIN/JIS, Push Button & Pilot Lamp) พร้อมระบบ Copy/Paste, PLC Parameter Editor และ RTC Sync",
     ide_win_title: "FXLadder Studio v0.2.0 — Modern Dark Canvas & STRICT_EDITOR Preview",
     ide_btn_valid: "✔ Valid Rung",
     ide_btn_err: "⚠ Trigger Strict Error",
@@ -102,111 +102,103 @@ const I18N = {
 
     start_tag: "GETTING STARTED",
     start_title: "เริ่มต้นใช้งาน FXLadder Studio ใน 4 ขั้นตอน",
-    start_subtitle: "เมื่อเปิดโปรแกรมขึ้นมา ระบบจะสร้างหน้า New Ladder ที่ว่างเปล่าให้พร้อมเริ่มเขียนวงจรได้ทันที",
+    start_subtitle: "เปิดโปรแกรมพร้อมเขียนวงจร FX3U / FX1N ทดสอบด้วย Simulator หรือเชื่อมต่อ Factory I/O และบอร์ด PLC จริงได้ทันที",
 
     s1_title: "ดาวน์โหลดและเปิดโปรแกรม",
     s1_desc: "ดาวน์โหลดไฟล์สำหรับ Windows หรือ Linux จากหน้า GitHub Releases แตกไฟล์แล้วเปิดโปรแกรม fxladder-studio ได้ทันทีโดยไม่ต้องติดตั้งไลบรารีเสริม",
-    s1_box: "เปิดโปรแกรมปุ๊บ → เข้าสู่หน้า New Ladder (1 Network ว่าง) พร้อมใช้งานทันที หรือเลือกเมนู Examples เพื่อดูตัวอย่างกว่า 22 โปรเจกต์",
+    s1_box: "เปิดโปรแกรมปุ๊บ → เข้าสู่หน้า New Ladder พร้อมใช้งานทันที หรือเลือกเมนู Examples เพื่อเปิดตัวอย่างวงจรมาตรฐานครบ 12 โปรเจกต์",
 
-    s2_title: "วางอุปกรณ์และตั้งค่า IEC Address",
-    s2_desc: "คลิกเลือก Contact, Coil หรือ Function Block จากแถบด้านซ้ายแล้ววางลงบนเส้น Rung ดับเบิลคลิกที่ตัวอุปกรณ์เพื่อกำหนด Address (%IX0.0, %QX0.0, T0) และตั้งชื่อ Symbol",
-    s2_box: "คีย์ลัด: P = ต่อขนาน (Parallel) | S = ต่ออนุกรม (Series) | Enter = ตั้งค่าอุปกรณ์ | Ctrl+F = ค้นหาและแทนที่",
+    s2_title: "วางอุปกรณ์และกำหนด FX3U Address",
+    s2_desc: "เลือก Contact (NO/NC/↑/↓), Coil (OUT/SET/RST), Timer (T0..T255), Counter (C0..C199) หรือคำสั่ง FNC ทั้ง 75 คำสั่ง แล้วกำหนด Address (X0, Y0, M0, D0) และชื่อ Symbol",
+    s2_box: "คีย์ลัด: P = ต่อขนาน (Parallel) | S = ต่ออนุกรม (Series) | Enter = ตั้งค่าอุปกรณ์ | เลือกสไตล์วงจรได้ 4 รูปแบบ",
 
-    s3_title: "จำลองการทำงาน (Offline Simulator)",
-    s3_desc: "สลับโหมดเป็น Simulator แล้วกดปุ่ม ▶ Run (F5) คุณสามารถคลิกที่หน้าสัมผัส Input บนผังวงจรเพื่อสลับสถานะ ON/OFF และดูค่าตัวแปรในแท็บ Watch ด้านขวาได้ทันที",
-    s3_box: "คีย์ลัดจำลอง: F5 = Run / Stop | Shift+F5 = Reset | F6 = Single Step (รันทีละ 1 สแกน)",
+    s3_title: "จำลองการทำงาน & เชื่อมต่อ Factory I/O",
+    s3_desc: "กด ▶ Run (F5) เพื่อทดสอบใน Offline Simulator คลิกสลับสถานะ X0..X27 ได้ทันที หรือเปิด Modbus TCP Bridge (127.0.0.1:1502) เพื่อควบคุมฉาก 3 มิติใน Factory I/O แบบเรียลไทม์",
+    s3_box: "คีย์ลัดจำลอง: F5 = Run / Stop | Shift+F5 = Reset | F6 = Single Step | Modbus TCP Port 1502",
 
-    s4_title: "แฟลชเฟิร์มแวร์ & อัปโหลดลงบอร์ด RP2040",
-    s4_desc: "กดปุ่ม ⚡ Update to PLC เลือกแท็บ Firmware Flasher เพื่อแฟลชไฟล์ .uf2 ลงบอร์ด Pico ครั้งแรก จากนั้นกด ⬆ Upload to PLC เพื่อส่งโปรแกรม Ladder ลงบอร์ดจริง",
-    s4_box: "กด F7 (Online Monitor) เพื่อดูสถานะกระแสไหลจริงจากบอร์ด RP2040 พร้อมระบบเช็ค CRC16 ตรงกับหน้าจอ",
+    s4_title: "ดาวน์โหลดลงบอร์ด FX3U-40MT / Pico-PLC-FX1N",
+    s4_desc: "เชื่อมต่อบอร์ด Mitsubishi FX3U-40MT หรือ Pico-PLC-FX1N ผ่านพอร์ต USB Serial (38400 7E1) กด Write to PLC เพื่อส่ง Machine Code (0x805C) หรือ Read from PLC เพื่อดีคอมไพล์กลับเป็น Ladder",
+    s4_box: "รองรับ Online Monitor สดๆ พร้อมเครื่องมือ PLC Parameter Header Editor (0x8000..0x805B) และ RTC Sync",
 
     hw_tag: "HARDWARE & MEMORY MAP",
-    hw_title: "ตารางพินและหน่วยความจำมาตรฐาน (RP2040 Micro-VM)",
-    hw_subtitle: "การแมปพอร์ตมาตรฐานสำหรับบอร์ด Raspberry Pi Pico (RP2040) พร้อมระบบปรับเปลี่ยนพิน GPIO & RS-485 ผ่านโปรแกรมแบบ Runtime โดยไม่ต้อง Build Firmware ใหม่",
-    hw_tab_map: "📊 ตารางพิน & หน่วยความจำ",
-    hw_tab_config: "🔧 ตั้งค่าพิน I/O แบบจำลอง",
-    hw_tab_wiring: "🔌 ผังการต่อวงจรฮาร์ดแวร์",
+    hw_title: "ตาราง Device Map และพินฮาร์ดแวร์ (FX3U-40MT / Pico-PLC-FX1N)",
+    hw_subtitle: "แผนผังหน่วยความจำมาตรฐาน Mitsubishi PLC FX3U-40MT การแมปขาของ Pico-PLC-FX1N และพอร์ต Modbus TCP สำหรับ Factory I/O",
+    hw_tab_map: "📊 FX3U Device & Memory Map",
+    hw_tab_config: "🔧 Pico-PLC-FX1N Pinout Reference",
+    hw_tab_wiring: "🔌 Hardware & Factory I/O Wiring",
     th_region: "หมวดหมู่ (Region)",
-    th_iec: "IEC 61131-3 Address",
-    th_alias: "PLC Alias",
-    th_pin: "พินฮาร์ดแวร์ RP2040 (ปรับเปลี่ยนผ่าน UI ได้)",
+    th_iec: "FX3U / FX1N Device",
+    th_alias: "ขอบเขต / แอดเดรส",
+    th_pin: "Pico-PLC-FX1N / Bridge Map",
     th_desc: "รายละเอียดการใช้งาน",
-    hw_r1_desc: "อินพุตดิจิทัล 8 ช่อง (ปรับพิน, Pull-Up/Down และ Active-Low/High ผ่านโปรแกรมได้ทันที)",
-    hw_r2_desc: "เอาต์พุตดิจิทัล 8 ช่อง (Y0..Y5 ค่าเริ่มต้น GP15,14,7,6,2,3 ปรับพินผ่าน UI บันทึกลง Flash 0x1FD000 ได้)",
-    hw_r_led_desc: "ไฟสถานะ PLC บนบอร์ด (เลือกโหมด 1Hz Heartbeat หรือติดค้าง และเปลี่ยนพินได้แบบ Runtime)",
-    hw_r3_desc: "รีเลย์ช่วยภายในทั่วไป (เคลียร์ค่าเมื่อเริ่มรันใหม่)",
-    hw_r4_desc: "รีเลย์ช่วยชนิดจำค่าเมื่อไฟดับ บันทึกลง RP2040 Flash อัตโนมัติ",
-    hw_r5_desc: "รีจิสเตอร์ข้อมูล 16/32-bit สำหรับคำนวณ ค่านับ และงานทั่วไป",
-    hw_r6_desc: "รีจิสเตอร์ข้อมูลชนิดจำค่าเมื่อไฟดับ (Retentive Flash Memory)",
-    hw_r7_desc: "อนาล็อกอินพุต 12-bit (0..4095) และเซนเซอร์วัดอุณหภูมิภายในชิป (%IW3)",
-    hw_r8_desc: "พอร์ต RS-485 (เลือกคู่พิน GP8/GP9 หรือ GP4/GP5, ขา DE/RE และ Baud 9600..115200 ผ่าน UI ได้ทันที)",
-    hw_r_uart0_desc: "พอร์ต Serial อเนกประสงค์ (115200 8N1) สำหรับบล็อกคำสั่งรับ-ส่งข้อมูล UART_SEND / UART_RECV",
-    hw_r9_desc: "สัญญาณนาฬิกาพัลส์ 10ms..60s, First Scan (%SM2) และค่า Scan Time / อุณหภูมิ CPU (%SD6)",
+    hw_r1_desc: "อินพุตดิจิทัลมาตรฐาน FX3U-40MT (Pico-FX1N: X0..X3 = GP10..GP13, Active Low, Internal Pull-up)",
+    hw_r2_desc: "เอาต์พุตดิจิทัลมาตรฐาน FX3U-40MT (Pico-FX1N: Y0..Y3 = GP15, GP14, GP7, GP6)",
+    hw_r3_desc: "รีเลย์ช่วยภายในทั่วไปสำหรับเงื่อนไขลอจิกและสถานะการทำงาน",
+    hw_r4_desc: "รีเลย์ระบบพิเศษ เช่น Always ON, พัลส์นาฬิกา, ธง Modbus (M8029, M8122, M8123)",
+    hw_r5_desc: "ไทเมอร์ฐานเวลา 100ms สำหรับงานหน่วงเวลา สตาร์ทมอเตอร์ และควบคุมจังหวะ",
+    hw_r6_desc: "เคาน์เตอร์นับขึ้น 16-bit พร้อมคำสั่งรีเซ็ตด้วย RST",
+    hw_r7_desc: "รีจิสเตอร์ข้อมูลสำหรับคำนวณ เปรียบเทียบ คำสั่ง FNC และแมป Analog I/O กับ Factory I/O",
+    hw_r8_desc: "รีจิสเตอร์ระบบและนาฬิกาเวลาจริง (วินาที, นาที, ชั่วโมง, วัน, เดือน, ปี, วันในสัปดาห์)",
+    hw_r_prog_desc: "พื้นที่เก็บ FX Machine Code (สูงสุด 4 KB) และตารางพารามิเตอร์ PLC ที่แก้ไขได้จาก IDE",
+    hw_r9_desc: "พอร์ตสื่อสารบอร์ด FX3U/FX1N (Download/Upload/Monitor) และสะพานเชื่อมต่อ Factory I/O",
 
-    iocfg_win_title: "🔧 Configure RP2040 Hardware I/O Pins — ตั้งค่าพิน GPIO & RS-485 ผ่านโปรแกรมโดยไม่ต้อง Build Firmware ใหม่!",
-    iocfg_heading: "🔧 RP2040 Runtime GPIO & RS-485 Pin Mapping",
-    iocfg_btn_read: "📥 Read from PLC (0x0B)",
-    iocfg_btn_apply: "⚡ Apply & Save to PLC Flash (0x0C)",
-    iocfg_btn_reset: "↺ Reset Default",
-    iocfg_rs485_title: "📡 RS-485 (Modbus RTU):",
-    iocfg_uart1_lbl: "UART1 TX/RX:",
-    iocfg_dere_lbl: "DE/RE Pin:",
-    iocfg_baud_lbl: "Baud Rate:",
-    iocfg_led_lbl: "Status LED Pin:",
-    iocfg_pullup_lbl: "Input Pull-Up",
-    iocfg_activelow_lbl: "Input Active-Low (GND=ON)",
-    iocfg_hb_lbl: "RUN LED 1Hz Heartbeat",
-    iocfg_toast_ready: "✔ พร้อมปรับตั้งค่าพินแบบ Runtime ผ่าน USB-CDC (CMD 0x0B / 0x0C)",
+    iocfg_win_title: "🔧 Pico-PLC-FX1N / FX3U-40MT Hardware Reference — ตารางขาเริ่มต้นและพารามิเตอร์พอร์ตสื่อสาร",
+    iocfg_heading: "🔧 Pico-PLC-FX1N Fixed Pin Mapping & Serial Profile (pico_fx1n_v108_tx0_rx1.uf2)",
+    iocfg_btn_read: "📥 Read PLC Header (0x8000)",
+    iocfg_btn_apply: "🕒 Sync PLC RTC (D8013..D8019)",
+    iocfg_btn_reset: "↺ Reset View",
+    iocfg_rs485_title: "🏭 Factory I/O Modbus TCP Bridge:",
+    iocfg_toast_ready: "✔ พร้อมเชื่อมต่อ Mitsubishi FX3U-40MT / Pico-PLC-FX1N (38400 7E1)",
 
-    wire_1_tag: "01 / DIGITAL INPUT WIRING",
-    wire_1_title: "การต่อสวิตช์ & เซนเซอร์อินพุต (%IX0.0..%IX0.7)",
-    wire_1_desc: "ค่าเริ่มต้น X0..X3 = GP10..GP13 (Internal Pull-Up, Active-Low ทริกเกอร์ด้วย GND หรือสลับเป็น Active-High 3.3V ได้ในหน้า Configure I/O Pins) สำหรับงาน 24VDC แนะนำให้ต่อผ่าน Optocoupler (PC817)",
-    wire_2_tag: "02 / DIGITAL OUTPUT WIRING",
-    wire_2_title: "การต่อรีเลย์ & โซลินอยด์เอาต์พุต (%QX0.0..%QX0.7)",
-    wire_2_desc: "ค่าเริ่มต้น Y0..Y5 = GP15, GP14, GP7, GP6, GP2, GP3 (สามารถเปลี่ยนพินได้อิสระในหน้า Configure I/O Pins) จ่ายลอจิก 3.3V แนะนำให้ต่อเข้าโมดูล Relay Opto-Isolated หรือ ULN2803",
-    wire_3_tag: "03 / RS-485 MODBUS RTU",
-    wire_3_title: "การต่อโมดูล RS-485 (MB_MASTER — UART1)",
-    wire_3_desc: "เชื่อมต่อโมดูล MAX485 / SP3485 (3.3V) เข้ากับ UART1: เลือกคู่พิน GP8(TX)/GP9(RX) หรือ GP4(TX)/GP5(RX), กำหนดขา DE/RE (Auto หรือ GP6/GP7/GP16) และ Baud Rate 9600..115200 ได้จากหน้า UI",
+    wire_1_tag: "01 / PICO-PLC-FX1N INPUTS",
+    wire_1_title: "การต่อสวิตช์ & เซนเซอร์อินพุต (X0..X3)",
+    wire_1_desc: "บอร์ด Pico-PLC-FX1N กำหนดค่าเริ่มต้น X0..X3 = GP10, GP11, GP12, GP13 (Internal Pull-Up, Active Low ทริกเกอร์ด้วย GND) สำหรับเซนเซอร์ 24VDC แนะนำต่อผ่าน Optocoupler (PC817)",
+    wire_2_tag: "02 / PICO-PLC-FX1N OUTPUTS",
+    wire_2_title: "การต่อรีเลย์ & โซลินอยด์เอาต์พุต (Y0..Y3)",
+    wire_2_desc: "บอร์ด Pico-PLC-FX1N กำหนดขาเอาต์พุต Y0..Y3 = GP15, GP14, GP7, GP6 จ่ายลอจิก 3.3V แนะนำให้ต่อเข้าโมดูล Relay Opto-Isolated หรือ ULN2803 เพื่อขับโหลด 24V / 220V",
+    wire_3_tag: "03 / FACTORY I/O MODBUS TCP",
+    wire_3_title: "การเชื่อมต่อ Factory I/O (127.0.0.1:1502)",
+    wire_3_desc: "เปิด Modbus TCP Bridge ใน FXLadder Studio (โหมด Client หรือ Server พอร์ต 1502) แล้วเลือกไดรเวอร์ Modbus TCP/IP ใน Factory I/O แมป X0..X27 (DI), Y0..Y17 (DO), D100.. (AI), D200.. (AO)",
 
-    ex_tag: "BUNDLED IEC 61131-3 EXAMPLES",
-    ex_title: "ตัวอย่างวงจรมาตรฐานพร้อมใช้งานกว่า 22 โปรเจกต์",
-    ex_subtitle: "คลิกเลือกดูโค้ด Instruction List (.il) ตัวอย่างที่มาพร้อมกับโปรแกรม สามารถคัดลอกหรือเปิดจากโฟลเดอร์ example/ ในโปรแกรมเพื่อจำลองการทำงานได้ทันที",
+    ex_tag: "BUNDLED FX3U / FX1N EXAMPLES",
+    ex_title: "ตัวอย่างวงจรมาตรฐานพร้อมใช้งาน 12 โปรเจกต์",
+    ex_subtitle: "คลิกเลือกดูโค้ด Instruction List (.il) ตัวอย่างจริงที่มาพร้อมกับโปรแกรมในโฟลเดอร์ example/ สามารถคัดลอกหรือเปิดจำลองการทำงานได้ทันที",
     ex_tab_0: "01 • Motor Start/Stop",
     ex_tab_1: "02 • Star-Delta Timer",
-    ex_tab_2: "09 • Modbus RTU Master",
-    ex_tab_3: "12 • PID & Analog Scale",
+    ex_tab_2: "09 • FX3U Modbus RS-485",
+    ex_tab_3: "17 • Factory I/O (From A to B)",
     btn_copy_il: "📋 คัดลอกโค้ด .il",
 
     rm_tag: "DEVELOPMENT ROADMAP",
     rm_title: "แผนการพัฒนาสู่การปล่อยเวอร์ชันทางการ",
     rm_subtitle: "ติดตามความคืบหน้าของการพัฒนา FXLadder Studio ตั้งแต่รุ่นทดสอบ (Pre-Release) ไปจนถึงการเปิดตัวเวอร์ชันสมบูรณ์",
     rm_p1_badge: "✔ เสร็จสมบูรณ์ (Completed)",
-    rm_p1_title: "Core IEC 61131-3 IDE, Micro-VM & Hardware I/O",
-    rm_p1_l1: "ตัววาดวงจร Ladder Diagram พร้อมแปลงโค้ด .il สองทิศทาง & Simulator",
-    rm_p1_l2: "เฟิร์มแวร์ RP2040 Embassy 32-bit Micro-VM พร้อม RETAIN Flash & CRC16",
-    rm_p1_l3: "ตั้งค่าพิน GPIO / RS-485 แบบ Runtime และแฟลช .uf2 ในคลิกเดียว",
+    rm_p1_title: "Core Ladder IDE, .il Engine & FX3U Compiler",
+    rm_p1_l1: "ตัววาดวงจร Ladder Diagram พร้อมแปลงโค้ด .il สองทิศทาง & Offline Simulator",
+    rm_p1_l2: "Pure Rust FX3U-40MT / FX1N Compiler & Decompiler (0x805C)",
+    rm_p1_l3: "เชื่อมต่อ FX Serial (38400 7E1) สำหรับ Download, Upload และ Online Monitor",
     rm_p2_badge: "🚧 กำลังดำเนินการ (v0.2.0 Pre-Release)",
-    rm_p2_title: "Strict IEC Validator, Canvas v2 & Stability",
-    rm_p2_l1: "ระบบตรวจสอบวงจร IEC 61131-3 Strict Ladder Validator & Topology Engine",
-    rm_p2_l2: "อัปเกรดแคนวาส Ladder v2, ระบบ Copy/Paste และธีม Modern Dark UI",
-    rm_p2_l3: "รองรับ Windows 10/11 & Linux (Ubuntu 22.04+ / GLIBC 2.35+) พร้อมตัวอย่างวงจร 22 โปรเจกต์",
+    rm_p2_title: "75 FNC, Factory I/O Bridge & 4 Schematic Styles",
+    rm_p2_l1: "รองรับ 75 คำสั่งประยุกต์ FX3U (FNC) ครบ 9 หมวด พร้อม STRICT_EDITOR Validator",
+    rm_p2_l2: "Dual-Role Modbus TCP Bridge สำหรับ Factory I/O, Parameter Editor & RTC Sync",
+    rm_p2_l3: "รองรับ Windows 10/11 & Linux (x86_64) พร้อม 4 สไตล์สัญลักษณ์และตัวอย่าง 12 โปรเจกต์",
     rm_p3_badge: "🎯 เป้าหมายถัดไป (Official Release)",
-    rm_p3_title: "Official Public Release & Next-Gen MCU",
-    rm_p3_l1: "เปิดตัวเวอร์ชันทางการ (v1.0.0) พร้อมระบบอัปเดตออนไลน์อัตโนมัติเต็มรูปแบบ",
-    rm_p3_l2: "รองรับชิปใหม่ Raspberry Pi Pico 2 (RP2350 Cortex-M33)",
-    rm_p3_l3: "ขยายการรองรับไมโครคอนโทรลเลอร์ตระกูลอื่น เช่น ESP32 (ESP32 / ESP32-S3 / ESP32-C3) และ STM32",
+    rm_p3_title: "Official Public Release & Expanded PLC Targets",
+    rm_p3_l1: "เปิดตัวเวอร์ชันทางการ (v1.0.0) พร้อมระบบอัปเดตออนไลน์ Safety-Checked เต็มรูปแบบ",
+    rm_p3_l2: "เพิ่มไลบรารีตัวอย่าง Factory I/O และชุดทดสอบ Hardware-in-the-Loop",
+    rm_p3_l3: "ขยายการรองรับโปรไฟล์ FX3U/FX1N รุ่นย่อยและอุปกรณ์สื่อสาร RS-485/Modbus เพิ่มเติม",
 
     sha_title: "🔐 SHA-256 Checksums (ตรวจสอบความถูกต้องของไฟล์)",
-    sha_desc: "คุณสามารถตรวจสอบค่า SHA-256 ของไฟล์ที่ดาวน์โหลดจากโฟลเดอร์ releases/ ได้ดังนี้:",
+    sha_desc: "คุณสามารถตรวจสอบค่า SHA-256 ของไฟล์ที่ดาวน์โหลดจาก GitHub Releases ได้ดังนี้:",
     faq_title: "💡 คำแนะนำการเปิดใช้งานครั้งแรก (First-Run Tips)",
     faq_win_q: "🪟 สำหรับ Windows (SmartScreen):",
     faq_win_a: "หาก Windows แจ้งเตือนไฟล์ใหม่ ให้คลิกปุ่ม More info แล้วกด Run anyway เพื่อเปิดโปรแกรมได้ทันที",
     faq_lin_q: "🐧 สำหรับ Linux (สิทธิ์การรัน & พอร์ต USB Serial):",
-    faq_lin_a: "เปิดสิทธิ์รันไฟล์และสิทธิ์เข้าถึงพอร์ต /dev/ttyACM0 ด้วยคำสั่ง:",
+    faq_lin_a: "เปิดสิทธิ์รันไฟล์และสิทธิ์เข้าถึงพอร์ต /dev/ttyACM0 / /dev/ttyUSB0 ด้วยคำสั่ง:",
 
     dl_tag: "DOWNLOAD RELEASES",
-    dl_title: "ดาวน์โหลด FXLadder Studio & เฟิร์มแวร์",
-    dl_subtitle: "ฟรีและโอเพนซอร์ส — ดาวน์โหลดเวอร์ชันล่าสุดได้โดยตรงจาก GitHub Releases",
+    dl_title: "ดาวน์โหลด FXLadder Studio & เฟิร์มแวร์ Pico-PLC-FX1N",
+    dl_subtitle: "ฟรีและโอเพนซอร์ส (MIT OR Apache-2.0) — ดาวน์โหลดเวอร์ชันล่าสุดได้โดยตรงจาก GitHub Releases",
     an_views_lbl: "👁️ ยอดเข้าชมเว็บไซต์ (Page Views)",
     an_dl_lbl: "⬇️ ยอดดาวน์โหลดรวม (Total Downloads)",
     an_stars_lbl: "⭐ ดาวบน GitHub (GitHub Stars)",
@@ -214,20 +206,20 @@ const I18N = {
     footer_views_lbl: "ผู้เข้าชม:",
     dl_win_sub: "สำหรับ Windows 10 / 11 (64-bit)",
     dl_win_l1: "ไฟล์โปรแกรมพร้อมรัน (fxladder-studio.exe)",
-    dl_win_l2: "รวมไฟล์เฟิร์มแวร์ RP2040 (.uf2) ในตัว",
-    dl_win_l3: "รวมตัวอย่างวงจร Ladder มาตรฐานครบ 22 โปรเจกต์",
+    dl_win_l2: "รองรับ FX3U-40MT / Pico-FX1N & Factory I/O Bridge",
+    dl_win_l3: "รวมตัวอย่างวงจร Ladder (.il) มาตรฐานครบ 12 โปรเจกต์",
     dl_win_btn: "⬇ ดาวน์โหลดสำหรับ Windows",
 
     dl_lin_sub: "สำหรับ Ubuntu 22.04+ / Debian 12+ / Arch / Fedora (x86_64, GLIBC 2.35+)",
-    dl_lin_l1: "ไบนารีเนทีฟความเร็วสูง (wgpu / X11)",
-    dl_lin_l2: "รองรับพอร์ต USB-CDC (/dev/ttyACM*) อัตโนมัติ",
-    dl_lin_l3: "รวมไฟล์เฟิร์มแวร์ .uf2 และตัวอย่างครบ 22 โปรเจกต์",
+    dl_lin_l1: "ไบนารีเนทีฟความเร็วสูง (Rust + egui 0.37)",
+    dl_lin_l2: "รองรับพอร์ต USB-CDC (/dev/ttyACM*, /dev/ttyUSB*) อัตโนมัติ",
+    dl_lin_l3: "รวมตัวอย่างวงจร Ladder (.il) มาตรฐานครบ 12 โปรเจกต์",
     dl_lin_btn: "⬇ ดาวน์โหลดสำหรับ Linux",
 
-    dl_fw_sub: "32-bit Micro-VM Runtime สำหรับ Raspberry Pi Pico",
+    dl_fw_sub: "pico_fx1n_v108_tx0_rx1.uf2 สำหรับ Raspberry Pi Pico",
     dl_fw_l1: "แฟลชง่ายผ่าน USB BOOTSEL (ลากวางไฟล์ .uf2)",
-    dl_fw_l2: "รองรับ Online Monitoring, Force I/O, RETAIN Flash",
-    dl_fw_l3: "รองรับ PID, SCALE, LIMIT, UART, Modbus RTU",
+    dl_fw_l2: "รองรับโปรโตคอล FX Serial (38400 7E1, TX=GP0, RX=GP1)",
+    dl_fw_l3: "X0..X3 = GP10..GP13 (Pull-Up) • Y0..Y3 = GP15, 14, 7, 6",
     dl_fw_btn: "⚡ ดาวน์โหลดเฟิร์มแวร์ (.uf2)",
 
     don_tag: "SUPPORT & DONATE",
@@ -260,9 +252,9 @@ const I18N = {
     rep_tip_1: "ระบบปฏิบัติการที่ใช้งาน (เช่น Windows 10/11 หรือ Ubuntu/Arch Linux)",
     rep_tip_2: "ลำดับขั้นตอนที่ทำให้เกิดปัญหา หรือแนบไฟล์โปรเจกต์วงจร (.il) ที่พบอาการ",
     rep_tip_3: "ภาพถ่ายหน้าจอ (Screenshot) หรือข้อความแจ้งเตือนที่แสดงบนโปรแกรม",
-    rep_tip_4: "ข้อมูลบอร์ดไมโครคอนโทรลเลอร์ (กรณีพบปัญหาการเชื่อมต่อพอร์ต USB หรือการแฟลช .uf2)",
+    rep_tip_4: "ข้อมูลบอร์ด PLC (FX3U-40MT / Pico-PLC-FX1N) หรือการตั้งค่า Factory I/O Modbus TCP",
 
-    footer_copy: "พัฒนาโดย pksofttech.org • ซอฟต์แวร์ออกแบบและจำลองวงจร PLC มาตรฐาน IEC 61131-3",
+    footer_copy: "พัฒนาโดย pksofttech.org • Mitsubishi FX3U / FX1N Ladder IDE, Simulator & Factory I/O Bridge",
     modal_close: "ปิดหน้าต่าง (Close)"
   },
 
@@ -277,56 +269,56 @@ const I18N = {
     nav_report: "Report Issue",
     nav_donate: "☕ Donate / Support",
 
-    hero_badge: "IEC 61131-3 Ladder IDE & RP2040 Micro-VM",
+    hero_badge: "Mitsubishi FX3U / FX1N Ladder IDE & Factory I/O Bridge",
     status_prerelease_short: "Status: Refining before official release",
     status_prerelease_tag: "PRE-RELEASE",
     status_prerelease_desc: "Under final refinement before official release — Pre-release build for stability & feature verification.",
-    hero_title_1: "Industrial PLC Ladder IDE",
-    hero_title_2: "Simulate & Flash to Hardware in One Click",
+    hero_title_1: "Mitsubishi FX3U / FX1N",
+    hero_title_2: "Ladder IDE, Simulator & Factory I/O Bridge",
     hero_desc:
-      "FXLadder Studio by pksofttech.org — A fast, modern IEC 61131-3 Ladder Diagram IDE with a built-in Real-Time Simulator, bidirectional Instruction List (.il) code generator, and a 32-bit Micro-VM firmware runtime for Raspberry Pi Pico (RP2040).",
+      "FXLadder Studio by pksofttech.org — Fast, modern Mitsubishi FX3U-40MT / Pico-PLC-FX1N Ladder Logic & Instruction List (.il) IDE, Pure-Rust Compiler & Decompiler (75 FNC), Real-Time Simulator, FX Serial Online Monitor, and Dual-Role Factory I/O Modbus TCP Bridge.",
     btn_download_now: "⬇ Free Download (GitHub Releases)",
     btn_quickstart: "🚀 Getting Started Guide",
     btn_support_dev: "💖 Support the Developer",
 
-    stat_1_val: "100% IEC",
-    stat_1_lbl: "IEC 61131-3 IL & Ladder Standard",
-    stat_2_val: "32-bit VM",
-    stat_2_lbl: "RP2040 Embassy Async Runtime",
-    stat_3_val: "Real-Time",
-    stat_3_lbl: "Online Monitoring & Force I/O",
+    stat_1_val: "75 FNC",
+    stat_1_lbl: "FX3U Applied Instructions (9 Categories)",
+    stat_2_val: "FX3U · FX1N",
+    stat_2_lbl: "Pure-Rust Compiler / Decompiler (0x805C)",
+    stat_3_val: "Factory I/O",
+    stat_3_lbl: "Built-in Dual-Role Modbus TCP Bridge",
 
     sim_window_title: "FXLadder Studio — Live Interactive Preview (Click buttons below!)",
     sim_comment: "// Network 01: Motor Start / Stop Control with Self-Holding Seal-in Contact",
-    sim_hint: "💡 Click %IX0.0 (START) or %IX0.1 (STOP) below to test live power flow in your browser:",
+    sim_hint: "💡 Click X0 (START) or X1 (STOP) below to test live power flow in your browser:",
 
     feat_tag: "KEY CAPABILITIES",
-    feat_title: "Everything You Need for Modern Micro-PLC Automation",
-    feat_subtitle: "Built for engineering education, rapid industrial prototyping, and embedded microcontroller PLC control.",
+    feat_title: "Complete Mitsubishi FX3U / FX1N Tooling in One Native App",
+    feat_subtitle: "Built for PLC education, FX3U-40MT / Pico-PLC-FX1N hardware control, and 3D industrial plant simulation with Factory I/O.",
 
-    f1_title: "IEC 61131-3 Ladder & IL Editor",
-    f1_desc: "Fast CAD-grade ladder editor supporting Contacts (NO/NC/P/N), Coils (Normal/Negated/Set/Reset), Parallel Branches, multi-line Network Comments, and lossless .il round-trip.",
-    f2_title: "Industrial Function Blocks",
-    f2_desc: "Rich built-in function blocks: Timers (TON, TOF, TP), Counters (CTU, CTD, CTUD), PID Controller, Linear SCALE, LIMIT, MATH, MOVE, BITWISE, Shift Registers, ADC, and UART.",
-    f3_title: "Real-Time Simulator & Online Monitor",
-    f3_desc: "Test logic immediately on your PC or connect to an RP2040 board over USB-CDC for live power-flow visualization, Watch Table inspection, and real-time I/O forcing.",
-    f4_title: "RP2040 32-bit Micro-VM & RETAIN Flash",
-    f4_desc: "Compiles ladder networks into compact 32-bit bytecode with CRC16 verification, burning programs and retentive variables (M64..M95, D96..D127) directly to RP2040 Flash.",
-    f5_title: "Modbus RTU Master (RS-485)",
-    f5_desc: "Poll industrial temperature sensors, power meters, and VFD inverters over RS-485 using the MB_MASTER block (Function Codes 03, 04, 06) with automatic timeout handling.",
-    f6_title: "1-Click USB BOOTSEL Flasher & Auto-Update",
-    f6_desc: "Flash pre-bundled .uf2 firmware images straight to a Raspberry Pi Pico in BOOTSEL mode from inside the IDE, plus built-in online software update checks.",
+    f1_title: "Ladder Diagram & .il IDE (4 Schematic Styles)",
+    f1_desc: "Fast CAD-grade Ladder editor with bidirectional .il conversion, 4 schematic styles (IEC 61131-3, JIC / NEMA, European DIN / JIS, Push Button & Pilot Lamp), multi-line comments, Global Symbol Table, and Light / Dark themes.",
+    f2_title: "75 FX3U Applied Instructions (FNC)",
+    f2_desc: "Full support for 75 FX3U applied instructions across 9 categories: Data Move & Block, Compare, Arithmetic/Math, Bitwise & Rotate, FIFO/Shift, Program Flow, Motion/PWM (PLSY/PWM/DRVI), RTC (TRD/TWR), and RS-485/Modbus/Inverter (ADPRW/RS/IVWR).",
+    f3_title: "Real-Time Simulator & FX Online Monitor",
+    f3_desc: "Test logic offline with live power-flow highlighting (Run/Stop, Single Step) or connect to FX3U-40MT / Pico-PLC-FX1N via USB-CDC (38400 7E1) for Download, Upload, Online Monitor, Parameter Header Editor (0x8000..0x805B), and RTC Sync (D8013..D8019).",
+    f4_title: "Pure Rust FX3U-40MT / FX1N Compiler & Decompiler",
+    f4_desc: "Compiles ladder diagrams to FX Machine Code (starting at 0x805C, up to 4,000 bytes) and decompiles PLC memory back into Ladder Diagrams round-trip, supporting X0..X27, Y0..Y17, M0..M511, T0..T255, C0..C199, D0..D7999.",
+    f5_title: "Factory I/O — Dual-Role Modbus TCP Bridge",
+    f5_desc: "Written in pure std::net (zero external dependencies), supporting both Modbus TCP Client and Server modes (default 127.0.0.1:1502) mapped directly to X0..X27 (DI), Y0..Y17 (DO), D100.. (AI), and D200.. (AO).",
+    f6_title: "Safety-Checked Auto-Updater & Pico-PLC-FX1N",
+    f6_desc: "Built-in updater with Safety Lock preventing updates during Online Monitor, Simulation, or unsaved edits. Supports GitHub Releases / latest.json and ships with Pico-PLC-FX1N (.uf2) firmware support.",
 
     wn_tag: "WHAT'S NEW IN v0.2.0",
     wn_badge: "v0.2.0 PRE-RELEASE",
     wn_title: "What's New in v0.2.0",
-    wn_subtitle: "Raising PLC engineering accuracy and editing speed with a strict IEC 61131-3 topology validator, upgraded Ladder Canvas with Clipboard Copy/Paste, and a refined Modern Dark UI.",
-    wn1_title: "IEC 61131-3 Strict Ladder Validator",
-    wn1_desc: "Real-time structural topology & semantic validation under the STRICT_EDITOR policy — catching coil placement errors, parallel branch faults, type mismatches, and invalid addresses before compilation (Error / Warning / Info).",
-    wn2_title: "Enhanced Ladder Canvas & Clipboard",
-    wn2_desc: "Upgraded CAD-grade canvas rendering with system clipboard Copy/Paste for rungs and elements, smoother selection & wiring interaction, and faster keyboard-first ladder editing.",
-    wn3_title: "Refined Modern Dark UI Theme",
-    wn3_desc: "Higher-contrast slate-dark palette (Modern Theme) with crisper hover/active focus states and cleaner right-hand inspector panels to reduce eye strain during long PLC debugging sessions.",
+    wn_subtitle: "A complete Mitsubishi FX3U-40MT / Pico-PLC-FX1N IDE featuring 75 FNC instructions, Factory I/O Modbus TCP Bridge, 4 schematic styles, and 12 bundled .il examples.",
+    wn1_title: "FX3U-40MT Compiler & 75 FNC Instructions",
+    wn1_desc: "Pure-Rust FX3U/FX1N compiler & decompiler supporting 75 applied instructions across 9 categories, backed by the real-time STRICT_EDITOR validator before writing to 0x805C.",
+    wn2_title: "Factory I/O Dual-Role Modbus TCP Bridge",
+    wn2_desc: "Connect directly to Factory I/O 3D plant scenes in Client or Server mode (127.0.0.1:1502), including the ready-to-run 17_factory_io_from_a_to_b.il example and 11 more .il projects.",
+    wn3_title: "4 Schematic Styles & Modern Dark/Light UI",
+    wn3_desc: "Switch instantly between IEC 61131-3, JIC/NEMA, European DIN/JIS, and Push Button & Pilot Lamp styles, plus Clipboard Copy/Paste, PLC Parameter Editor, and RTC Sync.",
     ide_win_title: "FXLadder Studio v0.2.0 — Modern Dark Canvas & STRICT_EDITOR Preview",
     ide_btn_valid: "✔ Valid Rung",
     ide_btn_err: "⚠ Trigger Strict Error",
@@ -334,111 +326,103 @@ const I18N = {
 
     start_tag: "GETTING STARTED",
     start_title: "Get Started with FXLadder Studio in 4 Simple Steps",
-    start_subtitle: "Launching FXLadder Studio opens a clean New Ladder workspace so you can start building immediately.",
+    start_subtitle: "Launch FXLadder Studio to build FX3U / FX1N circuits, simulate offline, drive Factory I/O, or connect to real PLC hardware.",
 
     s1_title: "Download & Launch",
     s1_desc: "Download the latest Windows or Linux archive from GitHub Releases, extract it, and run fxladder-studio — no external runtime dependencies required.",
-    s1_box: "Starts directly with a clean New Ladder (1 empty network), or browse 22 ready-to-run circuits under the Examples menu.",
+    s1_box: "Starts directly with a clean New Ladder workspace, or browse 12 ready-to-run .il examples under the Examples menu.",
 
-    s2_title: "Place Elements & Assign IEC Addresses",
-    s2_desc: "Pick Contacts, Coils, or Function Blocks from the left panel and drop them onto a rung. Double-click any element to configure its IEC address (%IX0.0, %QX0.0, T0) and Symbol.",
-    s2_box: "Shortcuts: P = Parallel Branch | S = Series Element | Enter = Edit Selected | Ctrl+F = Find & Replace",
+    s2_title: "Place Elements & Assign FX3U Addresses",
+    s2_desc: "Pick Contacts (NO/NC/↑/↓), Coils (OUT/SET/RST), Timers (T0..T255), Counters (C0..C199), or any of 75 FNC instructions and assign FX addresses (X0, Y0, M0, D0) and Symbols.",
+    s2_box: "Shortcuts: P = Parallel Branch | S = Series Element | Enter = Edit Selected | Switch across 4 Schematic Styles",
 
-    s3_title: "Test with the Built-in Simulator",
-    s3_desc: "Select Simulator mode and press ▶ Run (F5). Click any input contact directly on the canvas to toggle ON/OFF states and monitor values in the right-hand Watch Table.",
-    s3_box: "Sim Shortcuts: F5 = Run / Stop | Shift+F5 = Reset | F6 = Single Scan Step",
+    s3_title: "Simulate & Connect Factory I/O",
+    s3_desc: "Press ▶ Run (F5) to test in the Offline Simulator and toggle X0..X27 live, or enable the Modbus TCP Bridge (127.0.0.1:1502) to control Factory I/O 3D scenes in real time.",
+    s3_box: "Sim Shortcuts: F5 = Run / Stop | Shift+F5 = Reset | F6 = Single Step | Modbus TCP Port 1502",
 
-    s4_title: "Flash Firmware & Upload to RP2040",
-    s4_desc: "Open ⚡ Update to PLC → Firmware Flasher to flash the .uf2 runtime to your Pico in BOOTSEL mode once, then click ⬆ Upload to PLC to burn and run your ladder program.",
-    s4_box: "Press F7 (Online Monitor) to view live hardware power conduction with automatic CRC16 code verification.",
+    s4_title: "Download to FX3U-40MT / Pico-PLC-FX1N",
+    s4_desc: "Connect Mitsubishi FX3U-40MT or Pico-PLC-FX1N over USB Serial (38400 7E1). Click Write to PLC to flash FX Machine Code (0x805C) or Read from PLC to decompile back to Ladder.",
+    s4_box: "Includes live Online Monitor, PLC Parameter Header Editor (0x8000..0x805B), and Real-Time Clock Sync.",
 
     hw_tag: "HARDWARE & MEMORY MAP",
-    hw_title: "Standard Pinout & Runtime Configurable I/O (RP2040 Micro-VM)",
-    hw_subtitle: "Default hardware pin assignments for Raspberry Pi Pico (RP2040) — all GPIO & RS-485 pins are runtime-configurable from the IDE without rebuilding firmware.",
-    hw_tab_map: "📊 Memory Map & Pinout",
-    hw_tab_config: "🔧 Interactive Pin Configurator",
-    hw_tab_wiring: "🔌 Hardware Wiring Diagrams",
-    th_region: "Memory Region",
-    th_iec: "IEC 61131-3 Address",
-    th_alias: "PLC Alias",
-    th_pin: "RP2040 Hardware Pin (UI Configurable)",
+    hw_title: "FX3U-40MT Device Map & Pico-PLC-FX1N Pinout",
+    hw_subtitle: "Standard Mitsubishi PLC FX3U-40MT memory architecture, Pico-PLC-FX1N default pin mapping, and Factory I/O Modbus TCP bridge endpoints.",
+    hw_tab_map: "📊 FX3U Device & Memory Map",
+    hw_tab_config: "🔧 Pico-PLC-FX1N Pinout Reference",
+    hw_tab_wiring: "🔌 Hardware & Factory I/O Wiring",
+    th_region: "Region",
+    th_iec: "FX3U / FX1N Device",
+    th_alias: "Range / Address",
+    th_pin: "Pico-PLC-FX1N / Bridge Map",
     th_desc: "Description",
-    hw_r1_desc: "8 Digital Inputs (Runtime-configurable GPIO, Pull-Up/Down & Active-Low/High via IDE)",
-    hw_r2_desc: "8 Digital Outputs (Default Y0..Y5 = GP15,14,7,6,2,3; remappable & saved to Flash 0x1FD000)",
-    hw_r_led_desc: "Onboard PLC Status LED (Selectable 1Hz Heartbeat or Solid ON, runtime-remappable pin)",
-    hw_r3_desc: "General-purpose internal bit relays (cleared on PLC reset)",
-    hw_r4_desc: "Retentive bit relays automatically backed up to RP2040 Flash",
-    hw_r5_desc: "General-purpose signed 32-bit word registers for math & data",
-    hw_r6_desc: "Retentive word registers backed up to non-volatile RP2040 Flash",
-    hw_r7_desc: "12-bit Analog Inputs (0..4095) & onboard die temperature sensor (%IW3)",
-    hw_r8_desc: "RS-485 Half-Duplex UART1 (Selectable GP8/GP9 or GP4/GP5, DE/RE pin & 9600..115200 bps in UI)",
-    hw_r_uart0_desc: "User Serial UART0 (GP0=TX, GP1=RX @ 115200 8N1) for UART_SEND / UART_RECV function blocks",
-    hw_r9_desc: "System clock pulses (10ms..60s), First Scan (%SM2), Scan Time & CPU Temp (%SD6)",
+    hw_r1_desc: "Standard FX3U-40MT octal digital inputs (Pico-FX1N: X0..X3 = GP10..GP13, Active Low, Internal Pull-up)",
+    hw_r2_desc: "Standard FX3U-40MT octal digital outputs (Pico-FX1N: Y0..Y3 = GP15, GP14, GP7, GP6)",
+    hw_r3_desc: "General-purpose internal auxiliary bit relays for ladder logic states",
+    hw_r4_desc: "Special system flags: Always ON (M8000), First Scan (M8002), 1s Clock (M8013), Modbus flags (M8029/M8122/M8123)",
+    hw_r5_desc: "100ms base timers for motor sequencing, delays, and timing control",
+    hw_r6_desc: "16-bit up counters with RST reset instruction support",
+    hw_r7_desc: "Data registers for math, comparisons, FNC blocks, and Factory I/O analog mapping",
+    hw_r8_desc: "System registers and Real-Time Clock (Sec, Min, Hour, Day, Month, Year, Weekday)",
+    hw_r_prog_desc: "FX Machine Code storage (up to 4 KB) and editable PLC parameter header block",
+    hw_r9_desc: "FX3U/FX1N serial programming port (Download/Upload/Monitor) and Factory I/O Modbus TCP bridge",
 
-    iocfg_win_title: "🔧 Configure RP2040 Hardware I/O Pins — Remap GPIO & RS-485 at Runtime without Firmware Rebuild!",
-    iocfg_heading: "🔧 RP2040 Runtime GPIO & RS-485 Pin Mapping",
-    iocfg_btn_read: "📥 Read from PLC (0x0B)",
-    iocfg_btn_apply: "⚡ Apply & Save to PLC Flash (0x0C)",
-    iocfg_btn_reset: "↺ Reset Default",
-    iocfg_rs485_title: "📡 RS-485 (Modbus RTU):",
-    iocfg_uart1_lbl: "UART1 TX/RX:",
-    iocfg_dere_lbl: "DE/RE Pin:",
-    iocfg_baud_lbl: "Baud Rate:",
-    iocfg_led_lbl: "Status LED Pin:",
-    iocfg_pullup_lbl: "Input Pull-Up",
-    iocfg_activelow_lbl: "Input Active-Low (GND=ON)",
-    iocfg_hb_lbl: "RUN LED 1Hz Heartbeat",
-    iocfg_toast_ready: "✔ Ready to configure GPIO & RS-485 at runtime via USB-CDC (CMD 0x0B / 0x0C)",
+    iocfg_win_title: "🔧 Pico-PLC-FX1N / FX3U-40MT Hardware Reference — Default Pinout & Serial Profile",
+    iocfg_heading: "🔧 Pico-PLC-FX1N Fixed Pin Mapping & Serial Profile (pico_fx1n_v108_tx0_rx1.uf2)",
+    iocfg_btn_read: "📥 Read PLC Header (0x8000)",
+    iocfg_btn_apply: "🕒 Sync PLC RTC (D8013..D8019)",
+    iocfg_btn_reset: "↺ Reset View",
+    iocfg_rs485_title: "🏭 Factory I/O Modbus TCP Bridge:",
+    iocfg_toast_ready: "✔ Ready to connect Mitsubishi FX3U-40MT / Pico-PLC-FX1N (38400 7E1)",
 
-    wire_1_tag: "01 / DIGITAL INPUT WIRING",
-    wire_1_title: "Digital Input Wiring (%IX0.0..%IX0.7)",
-    wire_1_desc: "Default X0..X3 = GP10..GP13 (Internal Pull-Up, Active-Low GND trigger, or switch to Active-High 3.3V in Configure I/O Pins). For 24VDC sensors, wire through a PC817 optocoupler.",
-    wire_2_tag: "02 / DIGITAL OUTPUT WIRING",
-    wire_2_title: "Relay & Solenoid Outputs (%QX0.0..%QX0.7)",
-    wire_2_desc: "Default Y0..Y5 = GP15, GP14, GP7, GP6, GP2, GP3 (freely remappable in Configure I/O Pins). Outputs 3.3V logic — connect to opto-isolated relays or a ULN2803 driver.",
-    wire_3_tag: "03 / RS-485 MODBUS RTU",
-    wire_3_title: "RS-485 Transceiver Wiring (MB_MASTER — UART1)",
-    wire_3_desc: "Connect a 3.3V MAX3485 / MAX485 transceiver to UART1: choose GP8(TX)/GP9(RX) or GP4(TX)/GP5(RX), DE/RE pin (Auto or GP6/GP7/GP16), and Baud Rate 9600..115200 in the UI.",
+    wire_1_tag: "01 / PICO-PLC-FX1N INPUTS",
+    wire_1_title: "Digital Input Wiring (X0..X3)",
+    wire_1_desc: "Pico-PLC-FX1N maps X0..X3 to GP10, GP11, GP12, GP13 (Internal Pull-Up, Active Low GND trigger). For 24VDC industrial sensors, wire through a PC817 optocoupler.",
+    wire_2_tag: "02 / PICO-PLC-FX1N OUTPUTS",
+    wire_2_title: "Relay & Solenoid Outputs (Y0..Y3)",
+    wire_2_desc: "Pico-PLC-FX1N maps Y0..Y3 to GP15, GP14, GP7, GP6 (3.3V logic). Connect to opto-isolated relay boards or a ULN2803 driver for 24V / 220V loads.",
+    wire_3_tag: "03 / FACTORY I/O MODBUS TCP",
+    wire_3_title: "Factory I/O Bridge (127.0.0.1:1502)",
+    wire_3_desc: "Enable the Modbus TCP Bridge in FXLadder Studio (Client or Server on port 1502) and select Modbus TCP/IP in Factory I/O: X0..X27 (DI), Y0..Y17 (DO), D100.. (AI), D200.. (AO).",
 
-    ex_tag: "BUNDLED IEC 61131-3 EXAMPLES",
-    ex_title: "22 Ready-to-Run Industrial Ladder Examples",
-    ex_subtitle: "Click any tab below to inspect the IEC 61131-3 Instruction List (.il) code bundled in the example/ directory.",
+    ex_tag: "BUNDLED FX3U / FX1N EXAMPLES",
+    ex_title: "12 Ready-to-Run FX3U / FX1N Ladder Examples",
+    ex_subtitle: "Click any tab below to inspect real Instruction List (.il) programs bundled in the example/ directory.",
     ex_tab_0: "01 • Motor Start/Stop",
     ex_tab_1: "02 • Star-Delta Timer",
-    ex_tab_2: "09 • Modbus RTU Master",
-    ex_tab_3: "12 • PID & Analog Scale",
+    ex_tab_2: "09 • FX3U Modbus RS-485",
+    ex_tab_3: "17 • Factory I/O (From A to B)",
     btn_copy_il: "📋 Copy .il Code",
 
     rm_tag: "DEVELOPMENT ROADMAP",
     rm_title: "Roadmap to Official Release",
     rm_subtitle: "Track FXLadder Studio's progress from the current pre-release refinement phase to the official public launch.",
     rm_p1_badge: "✔ Completed",
-    rm_p1_title: "Core IEC 61131-3 IDE, Micro-VM & Hardware I/O",
-    rm_p1_l1: "Bidirectional Ladder Diagram, IEC 61131-3 .il editor & Offline Simulator",
-    rm_p1_l2: "RP2040 Embassy 32-bit Micro-VM with RETAIN Flash & CRC16 verification",
-    rm_p1_l3: "Runtime GPIO / RS-485 pin remapping & 1-Click USB BOOTSEL (.uf2) flasher",
+    rm_p1_title: "Core Ladder IDE, .il Engine & FX3U Compiler",
+    rm_p1_l1: "Bidirectional Ladder Diagram, .il editor & real-time Offline Simulator",
+    rm_p1_l2: "Pure-Rust FX3U-40MT / FX1N Compiler & Decompiler (0x805C)",
+    rm_p1_l3: "FX Serial (38400 7E1) Download, Upload & live Online Monitor",
     rm_p2_badge: "🚧 In Progress (v0.2.0 Pre-Release)",
-    rm_p2_title: "Strict IEC Validator, Canvas v2 & Stability",
-    rm_p2_l1: "IEC 61131-3 Strict Ladder Validator & topology rule engine",
-    rm_p2_l2: "Upgraded Ladder Canvas v2, Clipboard Copy/Paste & Modern Dark UI",
-    rm_p2_l3: "Cross-platform support for Windows 10/11 & Linux (Ubuntu 22.04+ / GLIBC 2.35+) + 22 examples",
+    rm_p2_title: "75 FNC, Factory I/O Bridge & 4 Schematic Styles",
+    rm_p2_l1: "75 FX3U Applied Instructions (FNC) across 9 categories + STRICT_EDITOR Validator",
+    rm_p2_l2: "Dual-Role Factory I/O Modbus TCP Bridge, Parameter Header Editor & RTC Sync",
+    rm_p2_l3: "Cross-platform Windows 10/11 & Linux (x86_64) builds + 4 schematic styles & 12 examples",
     rm_p3_badge: "🎯 Upcoming (Official Release)",
-    rm_p3_title: "Official Public Release & Next-Gen MCU",
-    rm_p3_l1: "Official v1.0.0 stable release with full online auto-updater support",
-    rm_p3_l2: "Expanded support for Raspberry Pi Pico 2 (RP2350 Cortex-M33)",
-    rm_p3_l3: "Multi-architecture MCU runtime support for ESP32 (ESP32 / ESP32-S3 / ESP32-C3) & STM32",
+    rm_p3_title: "Official Public Release & Expanded PLC Targets",
+    rm_p3_l1: "Official v1.0.0 stable release with full Safety-Checked online auto-updater",
+    rm_p3_l2: "Expanded Factory I/O scene templates & hardware-in-the-loop test suites",
+    rm_p3_l3: "Additional FX3U/FX1N hardware profiles & RS-485/Modbus device presets",
 
     sha_title: "🔐 SHA-256 Checksums (Verify Integrity)",
-    sha_desc: "Verify your downloaded release packages using these SHA-256 hashes:",
+    sha_desc: "Verify your downloaded release packages using these SHA-256 hashes from GitHub Releases:",
     faq_title: "💡 First-Run Quick Tips",
     faq_win_q: "🪟 Windows SmartScreen Notice:",
     faq_win_a: "If Windows SmartScreen prompts on first launch, click More info → Run anyway to start FXLadder Studio.",
     faq_lin_q: "🐧 Linux Executable & USB Serial Permissions:",
-    faq_lin_a: "Grant executable permission and /dev/ttyACM0 serial access with:",
+    faq_lin_a: "Grant executable permission and /dev/ttyACM0 or /dev/ttyUSB0 serial access with:",
 
     dl_tag: "DOWNLOAD RELEASES",
-    dl_title: "Download FXLadder Studio & Firmware",
-    dl_subtitle: "Free & Open-Source — Get the latest pre-built packages directly from GitHub Releases.",
+    dl_title: "Download FXLadder Studio & Pico-PLC-FX1N Firmware",
+    dl_subtitle: "Free & Open-Source (MIT OR Apache-2.0) — Get the latest pre-built packages directly from GitHub Releases.",
     an_views_lbl: "👁️ Total Website Visits (Page Views)",
     an_dl_lbl: "⬇️ Total Release Downloads",
     an_stars_lbl: "⭐ GitHub Stars & Forks",
@@ -446,20 +430,20 @@ const I18N = {
     footer_views_lbl: "Visitors:",
     dl_win_sub: "For Windows 10 / 11 (64-bit)",
     dl_win_l1: "Standalone executable (fxladder-studio.exe)",
-    dl_win_l2: "Includes bundled RP2040 .uf2 firmware",
-    dl_win_l3: "Includes 22 IEC 61131-3 example programs",
+    dl_win_l2: "Supports FX3U-40MT / Pico-FX1N & Factory I/O Bridge",
+    dl_win_l3: "Includes 12 bundled FX3U / FX1N .il examples",
     dl_win_btn: "⬇ Download for Windows",
 
     dl_lin_sub: "For Ubuntu 22.04+ / Debian 12+ / Arch / Fedora (x86_64, GLIBC 2.35+)",
-    dl_lin_l1: "Fast native binary (wgpu / X11)",
-    dl_lin_l2: "Automatic USB-CDC (/dev/ttyACM*) detection",
-    dl_lin_l3: "Includes bundled .uf2 firmware & 22 examples",
+    dl_lin_l1: "Fast native binary (Rust + egui 0.37)",
+    dl_lin_l2: "Automatic USB-CDC (/dev/ttyACM*, /dev/ttyUSB*) detection",
+    dl_lin_l3: "Includes 12 bundled FX3U / FX1N .il examples",
     dl_lin_btn: "⬇ Download for Linux",
 
-    dl_fw_sub: "32-bit Micro-VM Runtime for Raspberry Pi Pico",
+    dl_fw_sub: "pico_fx1n_v108_tx0_rx1.uf2 for Raspberry Pi Pico",
     dl_fw_l1: "Drag-and-drop USB BOOTSEL (.uf2) flashing",
-    dl_fw_l2: "Supports Online Monitor, Force I/O & RETAIN Flash",
-    dl_fw_l3: "Supports PID, SCALE, LIMIT, UART & Modbus RTU",
+    dl_fw_l2: "FX Serial protocol (38400 7E1, TX=GP0, RX=GP1)",
+    dl_fw_l3: "X0..X3 = GP10..GP13 (Pull-Up) • Y0..Y3 = GP15, 14, 7, 6",
     dl_fw_btn: "⚡ Download Firmware (.uf2)",
 
     don_tag: "SUPPORT & DONATE",
@@ -492,51 +476,51 @@ const I18N = {
     rep_tip_1: "Operating System version (e.g. Windows 10/11 or Ubuntu/Arch Linux)",
     rep_tip_2: "Steps to reproduce the issue, or attach the .il ladder circuit file",
     rep_tip_3: "Screenshots or any error messages displayed in the IDE",
-    rep_tip_4: "MCU board details (if reporting USB-CDC or .uf2 flashing issues)",
+    rep_tip_4: "PLC hardware details (FX3U-40MT / Pico-PLC-FX1N) or Factory I/O Modbus TCP settings",
 
-    footer_copy: "Developed by pksofttech.org • IEC 61131-3 PLC Ladder Diagram IDE & Micro-VM Runtime",
+    footer_copy: "Developed by pksofttech.org • Mitsubishi FX3U / FX1N Ladder IDE, Simulator & Factory I/O Bridge",
     modal_close: "Close Window"
   }
 };
 
-let currentLang = localStorage.getItem("laduino_lang") || "th";
+let currentLang = localStorage.getItem("fxladder_lang") || localStorage.getItem("laduino_lang") || "th";
 
-// Interactive Hero Ladder State
+// Interactive Hero Ladder State (FX3U / FX1N)
 const simState = {
-  ix0_0: false, // START_PB (NO)
-  ix0_1: false, // STOP_PB (NC -> false = closed/conducting, true = pressed/open)
-  qx0_0: false  // MOTOR_RUN (Coil + Seal-in contact)
+  x0: false, // START_PB (NO)
+  x1: false, // STOP_PB (NC -> false = closed/conducting, true = pressed/open)
+  y0: false  // MOTOR_RUN (Coil + Seal-in contact)
 };
 
 function evaluateSim() {
-  const startBranch = simState.ix0_0 || simState.qx0_0;
-  const stopClosed = !simState.ix0_1;
-  simState.qx0_0 = startBranch && stopClosed;
+  const startBranch = simState.x0 || simState.y0;
+  const stopClosed = !simState.x1;
+  simState.y0 = startBranch && stopClosed;
   renderSimSvg();
 }
 
 function renderSimSvg() {
-  const hotColor = "#10e182";
+  const hotColor = "#22c55e";
   const offColor = "#475569";
-  const cyanColor = "#00f0ff";
+  const cyanColor = "#38bdf8";
 
-  const wStart = simState.ix0_0 ? hotColor : cyanColor;
-  const wSeal = simState.qx0_0 ? hotColor : cyanColor;
-  const branchOut = simState.ix0_0 || simState.qx0_0;
+  const wStart = simState.x0 ? hotColor : cyanColor;
+  const wSeal = simState.y0 ? hotColor : cyanColor;
+  const branchOut = simState.x0 || simState.y0;
   const wMid = branchOut ? hotColor : offColor;
-  const wStop = !simState.ix0_1 ? (branchOut ? hotColor : cyanColor) : "#ef4444";
-  const wCoil = simState.qx0_0 ? hotColor : offColor;
+  const wStop = !simState.x1 ? (branchOut ? hotColor : cyanColor) : "#ef4444";
+  const wCoil = simState.y0 ? hotColor : offColor;
 
   const setStroke = (id, col) => {
     const el = document.getElementById(id);
     if (el) el.setAttribute("stroke", col);
   };
 
-  setStroke("wire-start", simState.ix0_0 ? hotColor : offColor);
+  setStroke("wire-start", simState.x0 ? hotColor : offColor);
   setStroke("contact-start-1", wStart);
   setStroke("contact-start-2", wStart);
 
-  setStroke("wire-seal", simState.qx0_0 ? hotColor : offColor);
+  setStroke("wire-seal", simState.y0 ? hotColor : offColor);
   setStroke("contact-seal-1", wSeal);
   setStroke("contact-seal-2", wSeal);
 
@@ -554,113 +538,207 @@ function renderSimSvg() {
   const motorBadge = document.getElementById("sim-motor-badge");
 
   if (btnStart) {
-    btnStart.classList.toggle("active-on", simState.ix0_0);
-    btnStart.textContent = `%IX0.0 START_PB: ${simState.ix0_0 ? "ON (1)" : "OFF (0)"}`;
+    btnStart.classList.toggle("active-on", simState.x0);
+    btnStart.textContent = `X0 START_PB: ${simState.x0 ? "ON (1)" : "OFF (0)"}`;
   }
   if (btnStop) {
-    btnStop.classList.toggle("active-stop", simState.ix0_1);
-    btnStop.textContent = `%IX0.1 STOP_PB (NC): ${simState.ix0_1 ? "PRESSED (1)" : "NORMAL (0)"}`;
+    btnStop.classList.toggle("active-stop", simState.x1);
+    btnStop.textContent = `X1 STOP_PB (NC): ${simState.x1 ? "PRESSED (1)" : "NORMAL (0)"}`;
   }
   if (motorBadge) {
-    motorBadge.classList.toggle("energized", simState.qx0_0);
-    motorBadge.textContent = simState.qx0_0
-      ? "● %QX0.0 MOTOR_RUN = ON (1)"
-      : "○ %QX0.0 MOTOR_RUN = OFF (0)";
+    motorBadge.classList.toggle("energized", simState.y0);
+    motorBadge.textContent = simState.y0
+      ? "● Y0 MOTOR_RUN = ON (1)"
+      : "○ Y0 MOTOR_RUN = OFF (0)";
   }
 
   const ilCode = document.getElementById("sim-il-preview");
   if (ilCode) {
     ilCode.textContent =
-      `(* Network 01: Motor Start/Stop [Energized=${simState.qx0_0 ? 1 : 0}] *)\n` +
-      `    LD   %IX0.0    (* START_PB = ${simState.ix0_0 ? 1 : 0} *)\n` +
-      `    OR   %QX0.0    (* MOTOR_RUN Seal-in = ${simState.qx0_0 ? 1 : 0} *)\n` +
-      `    ANDN %IX0.1    (* STOP_PB NC = ${!simState.ix0_1 ? 1 : 0} *)\n` +
-      `    ST   %QX0.0    (* Output Coil => ${simState.qx0_0 ? 1 : 0} *)`;
+      `(* Network 01: Motor Start/Stop [Energized=${simState.y0 ? 1 : 0}] *)\n` +
+      `    LD   X0        (* START_PB = ${simState.x0 ? 1 : 0} *)\n` +
+      `    OR   Y0        (* MOTOR_RUN Seal-in = ${simState.y0 ? 1 : 0} *)\n` +
+      `    ANI  X1        (* STOP_PB NC = ${!simState.x1 ? 1 : 0} *)\n` +
+      `    OUT  Y0        (* Output Coil => ${simState.y0 ? 1 : 0} *)`;
   }
 }
 
-// Bundled IEC 61131-3 Example Programs Preview
+// Bundled FX3U / FX1N Example Programs Preview (synced with example/*.il)
 const EXAMPLES_DATA = [
   {
     titleTh: "01_motor_start_stop.il — วงจรควบคุมมอเตอร์ Start / Stop ค้างสถานะ",
     titleEn: "01_motor_start_stop.il — Motor Start / Stop with Self-Holding Seal-in",
-    descTh: "พื้นฐานการเขียนวงจร Self-Holding (Latching) ร่วมกับปุ่มหยุดฉุกเฉิน NC และไฟแสดงสถานะการทำงาน",
-    descEn: "Standard industrial 3-wire motor control with parallel seal-in contact and NC overload/stop interlock.",
-    code: `(* ======================================================== *)
-(* Example 01: Motor Start / Stop with Self-Holding         *)
-(* ======================================================== *)
-(* Network 01: Main Contactor Latch                         *)
-    LD   %IX0.0        (* START_PB (NO) *)
-    OR   %QX0.0        (* MOTOR_RUN Seal-in *)
-    ANDN %IX0.1        (* STOP_PB (NC) *)
-    ANDN %IX0.2        (* OVERLOAD_TRIP (NC) *)
-    ST   %QX0.0        (* MOTOR_RUN Output *)
+    descTh: "พื้นฐานการเขียนวงจร Self-Holding (Latching) ด้วย X0/X1/X2 และเอาต์พุต Y0/Y1/Y2 สำหรับ Mitsubishi FX3U-40MT",
+    descEn: "Standard industrial 3-wire motor control with parallel seal-in contact (Y0) and NC stop/overload interlocks.",
+    code: `(* ==================================================================== *)
+(* Mitsubishi PLC FX3U-40MT Instruction List (IL) Program               *)
+(* Target Hardware: Mitsubishi PLC FX3U-40MT                            *)
+(* ==================================================================== *)
 
-(* Network 02: Run & Fault Pilot Lamps                      *)
-    LD   %QX0.0
-    ST   %QX0.1        (* GREEN_RUN_LAMP *)
-    LD   %IX0.2
-    ST   %QX0.2        (* RED_FAULT_LAMP *)`
+PROGRAM MainProgram
+VAR
+    (* --- Digital Inputs (X0..X27) --- *)
+    START_PB AT X0 : BOOL; (* Start Pushbutton (NO) *)
+    STOP_PB AT X1 : BOOL; (* Stop Pushbutton (NC) *)
+    OVERLOAD AT X2 : BOOL; (* Thermal Overload Relay (NC) *)
+
+    (* --- Digital Outputs (Y0..Y17) --- *)
+    MOTOR_RUN AT Y0 : BOOL; (* Main Motor Contactor *)
+    LAMP_RUN AT Y1 : BOOL; (* Green Run Indicator Lamp *)
+    LAMP_FAULT AT Y2 : BOOL; (* Red Overload Fault Alarm Lamp *)
+END_VAR
+
+(* Network 01: Motor Start/Stop with Self-Holding (X0=Start, X1=Stop, X2=Overload) *)
+    LD   X0
+    OR   Y0
+    ANI  X1
+    ANI  X2
+    OUT  Y0
+
+(* Network 02: Green Run Indicator Lamp (Y1 ON when Motor Y0 is Running) *)
+    LD   Y0
+    OUT  Y1
+
+(* Network 03: Red Overload Fault Alarm Lamp (Y2 ON when Overload X2 Trips) *)
+    LD   X2
+    OUT  Y2
+
+END`
   },
   {
     titleTh: "02_star_delta_timer.il — วงจรกลับเฟสสตาร์ทมอเตอร์ Star-Delta อัตโนมัติ",
     titleEn: "02_star_delta_timer.il — Automatic Star-Delta Motor Starter with TON Timer",
-    descTh: "ใช้บล็อกตั้งเวลา TON (T0) สลับคอนแทคเตอร์จาก Star (%QX0.1) ไปเป็น Delta (%QX0.2) พร้อม Interlock ป้องกันการชนกัน",
-    descEn: "Uses an on-delay timer TON (T0 = 5.0s) to transition from Star (%QX0.1) to Delta (%QX0.2) with electrical interlock.",
-    code: `(* ======================================================== *)
-(* Example 02: Automatic Star-Delta Starter                 *)
-(* ======================================================== *)
-(* Network 01: Main Contactor KM1 + Transition Timer T0     *)
-    LD   %IX0.0        (* START_PB *)
-    OR   %QX0.0        (* KM1_MAIN *)
-    ANDN %IX0.1        (* STOP_PB *)
-    ST   %QX0.0        (* KM1_MAIN *)
-    TON  T0, 50        (* 5.0s Star-to-Delta Delay *)
+    descTh: "ใช้ไทเมอร์ T0 (K30 = 3000ms) สลับคอนแทคเตอร์จาก Star (Y1) ไปเป็น Delta (Y2) พร้อม Interlock ป้องกันการชนกัน",
+    descEn: "Uses 100ms timer T0 (K30 = 3.0s) to transition from Star (Y1) to Delta (Y2) with electrical interlock.",
+    code: `(* ==================================================================== *)
+(* Mitsubishi PLC FX3U-40MT Instruction List (IL) Program               *)
+(* Target Hardware: Mitsubishi PLC FX3U-40MT                            *)
+(* ==================================================================== *)
 
-(* Network 02: Star Contactor KM2 (Active before T0 done)   *)
-    LD   %QX0.0
-    ANDN T0
-    ANDN %QX0.2        (* Interlock KM3_DELTA *)
-    ST   %QX0.1        (* KM2_STAR *)
+PROGRAM MainProgram
+VAR
+    (* --- Digital Inputs (X0..X27) --- *)
+    START_PB AT X0 : BOOL; (* Start Pushbutton (NO) *)
+    STOP_PB AT X1 : BOOL; (* Stop Pushbutton (NC) *)
 
-(* Network 03: Delta Contactor KM3 (Active after T0 done)   *)
-    LD   %QX0.0
+    (* --- Digital Outputs (Y0..Y17) --- *)
+    KM_MAIN AT Y0 : BOOL; (* Main Contactor (KM1) *)
+    KM_STAR AT Y1 : BOOL; (* Star Contactor (KM2) *)
+    KM_DELTA AT Y2 : BOOL; (* Delta Contactor (KM3) *)
+
+    (* --- Timers (T0..T255) --- *)
+    T0 : TON; (* Preset: 3000ms | Star-to-Delta Changeover Timer *)
+END_VAR
+
+(* Network 01: Main Contactor (Y0) Start/Stop Latching *)
+    LD   X0
+    OR   Y0
+    ANI  X1
+    OUT  Y0
+
+(* Network 02: Star-to-Delta Changeover Timer (T0 = K30 / 3000 ms) *)
+    LD   Y0
+    OUT  T0 K30
+
+(* Network 03: Star Contactor (Y1) - Active before T0 finishes, interlocked with Y2 *)
+    LD   Y0
+    ANI  T0
+    ANI  Y2
+    OUT  Y1
+
+(* Network 04: Delta Contactor (Y2) - Active after T0 finishes, interlocked with Y1 *)
+    LD   Y0
     AND  T0
-    ANDN %QX0.1        (* Interlock KM2_STAR *)
-    ST   %QX0.2        (* KM3_DELTA *)`
+    ANI  Y1
+    OUT  Y2
+
+END`
   },
   {
-    titleTh: "09_modbus_rtu_master.il — อ่านค่าเซนเซอร์และสั่งงานอินเวอร์เตอร์ผ่าน RS-485",
-    titleEn: "09_modbus_rtu_master.il — RS-485 Modbus RTU Master Polling & VFD Control",
-    descTh: "ใช้สัญญาณพัลส์ 100ms (%SM4) สั่งบล็อก MB_MASTER อ่านค่า Holding Register (FC03) จาก Slave ID 1 มาเก็บใน %MW10",
-    descEn: "Uses 100ms system clock (%SM4) to trigger MB_MASTER (FC03 Read Holding Registers) from Slave ID 1 into %MW10.",
-    code: `(* ======================================================== *)
-(* Example 09: Modbus RTU Master (RS-485 UART1)             *)
-(* ======================================================== *)
-(* Network 01: Poll Temperature Sensor (Slave=1, FC=03)     *)
-    LD   %SM4          (* 100ms System Clock Pulse *)
-    MB_MASTER MB0, 1, 3, 0, 2, %MW10
+    titleTh: "09_fx3u_modbus_rs485.il — สื่อสาร Modbus RTU & RS-485 ด้วยคำสั่ง ADPRW และ RS",
+    titleEn: "09_fx3u_modbus_rs485.il — FX3U RS-485 Modbus RTU Master (ADPRW & RS)",
+    descTh: "ตัวอย่างใช้คำสั่ง ADPRW (FC06/FC03) และคำสั่ง RS (FNC 80) ร่วมกับรีเลย์พิเศษ M8000, M8013, M8029, M8122, M8123",
+    descEn: "Demonstrates FX3U ADPRW (Modbus FC06/FC03) and RS (FNC 80) serial instructions with M8000/M8013/M8029/M8122/M8123 flags.",
+    code: `(* ==================================================================== *)
+(* Mitsubishi PLC FX3U-40MT Instruction List (IL) Program               *)
+(* Target Hardware: Mitsubishi PLC FX3U-40MT                            *)
+(* ==================================================================== *)
 
-(* Network 02: High Temperature Alarm (> 85.0 C -> 850)     *)
-    LD   %SM0          (* Always ON *)
-    GT   %MW10, 850
-    ST   %QX0.3        (* HIGH_TEMP_ALARM_RELAY *)`
+PROGRAM MainProgram
+VAR
+    MB_WRITE_PB AT X0 : BOOL; (* Modbus FC06 Write Trigger *)
+    MB_READ_PB AT X1 : BOOL; (* Modbus FC03 Read Trigger *)
+    RS_SEND_PB AT X2 : BOOL; (* RS-485 Transmit Trigger (SET M8122) *)
+    RS_RST_PB AT X3 : BOOL; (* RS-485 Recv Complete Reset (RST M8123) *)
+    MB_DONE_LAMP AT Y0 : BOOL; (* Modbus Done Indicator (M8029) *)
+    RS_RECV_LAMP AT Y1 : BOOL; (* RS-485 Recv Complete (M8123) *)
+END_VAR
+
+(* Network 01: Load sample setpoint K1234 into D20 for Modbus Write *)
+    LD   M8000
+    MOV  K1234 D20
+
+(* Network 02: Modbus RTU Master FC06 - Write D20 to Slave 1 Register 0 *)
+    LD   X0
+    ADPRW K1 H06 K0 K1 D20
+
+(* Network 03: Modbus RTU Master FC03 - Read 2 Registers from Slave 1 into D10..D11 *)
+    LD   X1
+    OR   M8013
+    ADPRW K1 H03 K0 K2 D10
+
+(* Network 04: Modbus Instruction Execution Complete Indicator (M8029 -> Y0) *)
+    LD   M8029
+    OUT  Y0
+
+(* Network 05: RS-485 Trigger Transmit (X2 -> SET M8122) *)
+    LD   X2
+    SET  M8122
+
+(* Network 06: RS-485 Clear Receive Complete Flag (X3 -> RST M8123) *)
+    LD   X3
+    RST  M8123
+
+(* Network 07: RS-485 Serial Send/Receive (FNC 80) - Tx D100 / Rx D200 *)
+    LD   M8000
+    RS   D100 K4 D200 K4
+
+(* Network 08: RS-485 Reception Complete Indicator (M8123 -> Y1) *)
+    LD   M8123
+    OUT  Y1
+
+END`
   },
   {
-    titleTh: "12_pid_scale_process.il — สเกลค่าอนาล็อก ADC 12-bit และควบคุมด้วย PID",
-    titleEn: "12_pid_scale_process.il — 12-bit ADC Linear Scaling & Closed-Loop PID Control",
-    descTh: "แปลงค่าอนาล็อก %IW0 (0..4095) เป็นหน่วยวิศวกรรม (0..1000) ด้วยบล็อก SCALE แล้วส่งเข้าบล็อก PID เพื่อคุมเอาต์พุต",
-    descEn: "Scales 12-bit ADC input %IW0 (0..4095) to engineering units (0..1000) and computes closed-loop PID control output.",
-    code: `(* ======================================================== *)
-(* Example 12: Analog Scaling & PID Process Control         *)
-(* ======================================================== *)
-(* Network 01: Scale ADC0 (%IW0: 0..4095 -> %MW0: 0..1000)  *)
-    LD   %SM0
-    SCALE %IW0, 0, 4095, 0, 1000, %MW0
+    titleTh: "17_factory_io_from_a_to_b.il — เชื่อมต่อ Factory I/O ฉาก From A to B ผ่าน Modbus TCP",
+    titleEn: "17_factory_io_from_a_to_b.il — Factory I/O Starter Scene: From A to B (Modbus TCP)",
+    descTh: "ควบคุมสายพานลำเลียงใน Factory I/O ผ่าน Modbus TCP Bridge (พอร์ต 1502) โดย X0 = Sensor A, X1 = Sensor B และ Y0 = Conveyor",
+    descEn: "Drives the Factory I/O 'From A to B' conveyor scene over the built-in Modbus TCP Bridge (Port 1502): X0=Sensor A, X1=Sensor B, Y0=Conveyor.",
+    code: `(* ==================================================================== *)
+(* Mitsubishi PLC FX3U-40MT Instruction List (IL) Program               *)
+(* Factory I/O Starter Scene: From A to B (Modbus TCP Bridge, Port 1502)*)
+(* Target Hardware: Mitsubishi PLC FX3U-40MT                            *)
+(* ==================================================================== *)
 
-(* Network 02: Closed-Loop PID (SP=%MW2, PV=%MW0 -> %MW4)   *)
-    LD   %IX0.0        (* AUTO_MODE_ENABLE *)
-    PID  PID0, %MW2, %MW0, 120, 15, 5, %MW4`
+PROGRAM MainProgram
+VAR
+    (* --- Digital Inputs (X0..X27) --- *)
+    SENSOR_A AT X0 : BOOL; (* Pin: X0 | Start Point A Sensor (DI 0) *)
+    SENSOR_B AT X1 : BOOL; (* Pin: X1 | End Point B Sensor (DI 1) *)
+
+    (* --- Digital Outputs (Y0..Y17) --- *)
+    CONVEYOR AT Y0 : BOOL; (* Pin: Y0 | Entry Conveyor Motor (COIL 0) *)
+END_VAR
+
+(* Network 01: Start Conveyor when Box triggers Sensor A (X0 -> SET Y0) *)
+    LD   X0
+    SET  Y0
+
+(* Network 02: Stop Conveyor when Box reaches Sensor B (X1 -> RST Y0) *)
+    LD   X1
+    RST  Y0
+
+END`
   }
 ];
 
@@ -684,7 +762,7 @@ function renderExample(idx) {
 
 function setLanguage(lang) {
   currentLang = lang === "en" ? "en" : "th";
-  localStorage.setItem("laduino_lang", currentLang);
+  localStorage.setItem("fxladder_lang", currentLang);
   document.documentElement.lang = currentLang;
 
   const dict = I18N[currentLang];
@@ -744,12 +822,12 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("lang-en")?.addEventListener("click", () => setLanguage("en"));
 
   document.getElementById("btn-sim-start")?.addEventListener("click", () => {
-    simState.ix0_0 = !simState.ix0_0;
+    simState.x0 = !simState.x0;
     evaluateSim();
   });
 
   document.getElementById("btn-sim-stop")?.addEventListener("click", () => {
-    simState.ix0_1 = !simState.ix0_1;
+    simState.x1 = !simState.x1;
     evaluateSim();
   });
 
@@ -879,7 +957,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Initialize Interactive Configure RP2040 Hardware I/O Pins Showcase
+  // Initialize Pico-PLC-FX1N Hardware Pinout Reference
   initIoConfigShowcase();
 
   // Initialize Visitor & Download Analytics
@@ -924,16 +1002,16 @@ function renderIdeShowcase() {
   }
 
   if (wireMid) {
-    wireMid.setAttribute("stroke", isErr ? "#ef4444" : "#10e182");
+    wireMid.setAttribute("stroke", isErr ? "#ef4444" : "#22c55e");
   }
 
   if (lbl1) {
-    lbl1.textContent = isErr ? "%QX0.0" : "%IX0.0";
+    lbl1.textContent = isErr ? "Y0" : "X0";
     lbl1.setAttribute("fill", isErr ? "#ef4444" : "#38bdf8");
   }
 
   if (lbl2) {
-    lbl2.textContent = "%IX0.1";
+    lbl2.textContent = "X1";
     lbl2.setAttribute("fill", isErr ? "#f59e0b" : "#38bdf8");
   }
 
@@ -943,15 +1021,15 @@ function renderIdeShowcase() {
       <div class="ide-diag-item ok">
         ${
           isTh
-            ? "✔ [OK] โครงสร้าง Topology ถูกต้องตาม IEC 61131-3 — 0 Errors"
-            : "✔ [OK] Topology valid (IEC 61131-3) — 0 Errors"
+            ? "✔ [OK] โครงสร้าง Topology ถูกต้องตามมาตรฐาน FX3U / FX1N — 0 Errors"
+            : "✔ [OK] Topology valid for FX3U / FX1N — 0 Errors"
         }
       </div>
       <div class="ide-diag-item info">
         ${
           isTh
-            ? "ℹ [INFO] พร้อมคอมไพล์เป็น 32-bit Bytecode (CRC16 Verified)"
-            : "ℹ [INFO] Ready to compile to 32-bit Bytecode (CRC16 Verified)"
+            ? "ℹ [INFO] พร้อมคอมไพล์เป็น FX Machine Code (0x805C) หรือรันบน Simulator / Factory I/O"
+            : "ℹ [INFO] Ready to compile to FX Machine Code (0x805C) or run in Simulator / Factory I/O"
         }
       </div>
     `;
@@ -960,8 +1038,8 @@ function renderIdeShowcase() {
       <div class="ide-diag-item err">
         ${
           isTh
-            ? "✖ [ERR-01] STRICT_EDITOR: ห้ามวาง Output Coil (%QX0.0) หน้าหน้าสัมผัส Contact (%IX0.1)"
-            : "✖ [ERR-01] STRICT_EDITOR: Output Coil (%QX0.0) cannot precede Contact (%IX0.1)"
+            ? "✖ [ERR-01] STRICT_EDITOR: ห้ามวาง Output Coil (Y0) หน้าหน้าสัมผัส Contact (X1)"
+            : "✖ [ERR-01] STRICT_EDITOR: Output Coil (Y0) cannot precede Contact (X1)"
         }
       </div>
       <div class="ide-diag-item info">
@@ -1018,199 +1096,68 @@ function formatBytes(bytes) {
 }
 
 /**
- * Interactive "Configure RP2040 Hardware I/O Pins" Showcase in #hardware section
+ * Interactive Pico-PLC-FX1N Fixed Pinout & FX3U Utility Reference in #hardware section
  */
 function initIoConfigShowcase() {
   const tbody = document.getElementById("iocfg-pin-rows");
   if (!tbody) return;
 
-  const DEFAULT_IN = [10, 11, 12, 13, 255, 255, 255, 255];
-  const DEFAULT_OUT = [15, 14, 7, 6, 2, 3, 255, 255];
-  const ALL_PINS = [255, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 29];
+  const PICO_ROWS = [
+    { inLabel: "Input 0", inDev: "X0", inPin: "GP10 (Active Low, Pull-Up)", outLabel: "Output 0", outDev: "Y0", outPin: "GP15 (Active High)" },
+    { inLabel: "Input 1", inDev: "X1", inPin: "GP11 (Active Low, Pull-Up)", outLabel: "Output 1", outDev: "Y1", outPin: "GP14 (Active High)" },
+    { inLabel: "Input 2", inDev: "X2", inPin: "GP12 (Active Low, Pull-Up)", outLabel: "Output 2", outDev: "Y2", outPin: "GP7 (Active High)" },
+    { inLabel: "Input 3", inDev: "X3", inPin: "GP13 (Active Low, Pull-Up)", outLabel: "Output 3", outDev: "Y3", outPin: "GP6 (Active High)" }
+  ];
 
-  const state = {
-    inPins: [...DEFAULT_IN],
-    outPins: [...DEFAULT_OUT],
-    rs485AltGp4Gp5: false,
-    rs485DeRe: 255,
-    rs485Baud: 9600,
-    ledPin: 25
-  };
-
-  const pairEl = document.getElementById("iocfg-rs485-pair");
-  const dereEl = document.getElementById("iocfg-rs485-dere");
-  const baudEl = document.getElementById("iocfg-rs485-baud");
-  const ledEl = document.getElementById("iocfg-led-pin");
-  const summaryEl = document.getElementById("iocfg-reserved-summary");
   const toastEl = document.getElementById("iocfg-status-toast");
 
   const setToast = (msgTh, msgEn, isSuccess = true) => {
     if (!toastEl) return;
     toastEl.textContent = currentLang === "en" ? msgEn : msgTh;
-    toastEl.style.color = isSuccess ? "#10e182" : "#38bdf8";
+    toastEl.style.color = isSuccess ? "#4ade80" : "#38bdf8";
   };
 
-  const renderTable = () => {
-    const txPin = state.rs485AltGp4Gp5 ? 4 : 8;
-    const rxPin = state.rs485AltGp4Gp5 ? 5 : 9;
-    const assignable = ALL_PINS.filter((p) => p === 255 || (p !== txPin && p !== rxPin));
+  tbody.innerHTML = "";
+  PICO_ROWS.forEach((row) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${row.inLabel}</td>
+      <td class="mono-cell">${row.inDev}</td>
+      <td class="mono-cell">${row.inPin}</td>
+      <td class="col-sep">│</td>
+      <td>${row.outLabel}</td>
+      <td class="mono-cell">${row.outDev}</td>
+      <td class="mono-cell">${row.outPin}</td>
+    `;
+    tbody.appendChild(tr);
+  });
 
-    // Sanitize any conflicting X/Y pins if UART1 pair or DE/RE changed
-    for (let i = 0; i < 8; i++) {
-      if (state.inPins[i] === txPin || state.inPins[i] === rxPin || (state.rs485DeRe !== 255 && state.inPins[i] === state.rs485DeRe)) {
-        state.inPins[i] = 255;
-      }
-      if (state.outPins[i] === txPin || state.outPins[i] === rxPin || (state.rs485DeRe !== 255 && state.outPins[i] === state.rs485DeRe)) {
-        state.outPins[i] = 255;
-      }
-    }
+  document.getElementById("btn-iocfg-read")?.addEventListener("click", () => {
+    setToast(
+      "📥 [FX Serial 38400 7E1] อ่าน PLC Parameter Header (0x8000..0x805B) และ Program (0x805C) พร้อมแก้ไขใน IDE!",
+      "📥 [FX Serial 38400 7E1] Read PLC Parameter Header (0x8000..0x805B) & Program (0x805C)!",
+      false
+    );
+  });
 
-    if (summaryEl) {
-      const dereStr = state.rs485DeRe === 255 ? "Auto-Direction (None)" : `GP${state.rs485DeRe}`;
-      summaryEl.textContent =
-        `Reserved peripherals: UART0 (GP0=TX, GP1=RX) • Modbus RS-485 UART1 (GP${txPin}=TX, GP${rxPin}=RX, DE/RE=${dereStr}, ${state.rs485Baud} bps) • Analog ADC (GP26..GP28)`;
-    }
+  document.getElementById("btn-iocfg-apply")?.addEventListener("click", () => {
+    const now = new Date().toLocaleTimeString();
+    setToast(
+      `🕒 ซิงก์นาฬิกา PLC Real-Time Clock (D8013..D8019) ตามเวลาคอมพิวเตอร์ (${now}) เรียบร้อย!`,
+      `🕒 Synced PLC Real-Time Clock (D8013..D8019) to host PC time (${now})!`
+    );
+  });
 
-    tbody.innerHTML = "";
-    for (let i = 0; i < 8; i++) {
-      const tr = document.createElement("tr");
-      const buildOptions = (selectedPin) =>
-        assignable
-          .map((p) => {
-            const label = p === 255 ? "Disabled (-)" : `GP${p}`;
-            const sel = p === selectedPin ? " selected" : "";
-            return `<option value="${p}"${sel}>${label}</option>`;
-          })
-          .join("");
-
-      tr.innerHTML = `
-        <td class="mono-cell">X${i}</td>
-        <td class="mono-cell">%IX0.${i}</td>
-        <td><select class="iocfg-select iocfg-in-select" data-idx="${i}">${buildOptions(state.inPins[i])}</select></td>
-        <td class="col-sep">│</td>
-        <td class="mono-cell">Y${i}</td>
-        <td class="mono-cell">%QX0.${i}</td>
-        <td><select class="iocfg-select iocfg-out-select" data-idx="${i}">${buildOptions(state.outPins[i])}</select></td>
-      `;
-      tbody.appendChild(tr);
-    }
-
-    tbody.querySelectorAll(".iocfg-in-select").forEach((sel) => {
-      sel.addEventListener("change", (e) => {
-        const idx = Number(e.target.getAttribute("data-idx"));
-        state.inPins[idx] = Number(e.target.value);
-        setToast(
-          `✔ ตั้งค่า X${idx} (%IX0.${idx}) = ${state.inPins[idx] === 255 ? "Disabled (-)" : "GP" + state.inPins[idx]}`,
-          `✔ Mapped X${idx} (%IX0.${idx}) = ${state.inPins[idx] === 255 ? "Disabled (-)" : "GP" + state.inPins[idx]}`
-        );
-      });
-    });
-
-    tbody.querySelectorAll(".iocfg-out-select").forEach((sel) => {
-      sel.addEventListener("change", (e) => {
-        const idx = Number(e.target.getAttribute("data-idx"));
-        state.outPins[idx] = Number(e.target.value);
-        setToast(
-          `✔ ตั้งค่า Y${idx} (%QX0.${idx}) = ${state.outPins[idx] === 255 ? "Disabled (-)" : "GP" + state.outPins[idx]}`,
-          `✔ Mapped Y${idx} (%QX0.${idx}) = ${state.outPins[idx] === 255 ? "Disabled (-)" : "GP" + state.outPins[idx]}`
-        );
-      });
-    });
-  };
-
-  if (pairEl) {
-    pairEl.addEventListener("change", () => {
-      state.rs485AltGp4Gp5 = pairEl.value === "gp4_5";
-      renderTable();
-      setToast(
-        `📡 สลับพิน RS-485 UART1 เป็น ${state.rs485AltGp4Gp5 ? "GP4(TX)/GP5(RX)" : "GP8(TX)/GP9(RX)"} เรียบร้อย`,
-        `📡 Switched RS-485 UART1 to ${state.rs485AltGp4Gp5 ? "GP4(TX)/GP5(RX)" : "GP8(TX)/GP9(RX)"}`
-      );
-    });
-  }
-
-  if (dereEl) {
-    dereEl.addEventListener("change", () => {
-      state.rs485DeRe = Number(dereEl.value);
-      renderTable();
-      const lbl = state.rs485DeRe === 255 ? "Auto-Direction (None)" : `GP${state.rs485DeRe}`;
-      setToast(`📡 ตั้งค่าขา RS-485 DE/RE = ${lbl}`, `📡 Set RS-485 DE/RE Pin = ${lbl}`);
-    });
-  }
-
-  if (baudEl) {
-    baudEl.addEventListener("change", () => {
-      state.rs485Baud = Number(baudEl.value);
-      renderTable();
-      setToast(
-        `📡 ตั้งค่าความเร็ว RS-485 Modbus RTU = ${state.rs485Baud} bps`,
-        `📡 Set RS-485 Modbus RTU Baud Rate = ${state.rs485Baud} bps`
-      );
-    });
-  }
-
-  if (ledEl) {
-    ledEl.addEventListener("change", () => {
-      state.ledPin = Number(ledEl.value);
-      const lbl = state.ledPin === 255 ? "Disabled (-)" : `GP${state.ledPin}`;
-      setToast(`💡 ตั้งค่า Status LED Pin = ${lbl}`, `💡 Set Status LED Pin = ${lbl}`);
-    });
-  }
-
-  const btnRead = document.getElementById("btn-iocfg-read");
-  if (btnRead) {
-    btnRead.addEventListener("click", () => {
-      setToast(
-        "📥 [CMD 0x0B -> 0x8B] อ่านค่า GPIO & RS-485 Pin Mapping (20 Bytes, CRC16 Verified) จากบอร์ด RP2040 สำเร็จ!",
-        "📥 [CMD 0x0B -> 0x8B] Loaded 20-byte HardwareIoConfig from RP2040 PLC over USB-CDC!",
-        false
-      );
-    });
-  }
-
-  const btnApply = document.getElementById("btn-iocfg-apply");
-  if (btnApply) {
-    btnApply.addEventListener("click", () => {
-      const txPin = state.rs485AltGp4Gp5 ? 4 : 8;
-      const rxPin = state.rs485AltGp4Gp5 ? 5 : 9;
-      setToast(
-        `⚡ [CMD 0x0C -> 0x8C] บันทึกพิน GPIO & RS-485 (GP${txPin}/GP${rxPin} @ ${state.rs485Baud} bps) ลง Flash 0x1FD000 ทันทีโดยไม่ต้อง Build Firmware ใหม่!`,
-        `⚡ [CMD 0x0C -> 0x8C] Applied & saved GPIO + RS-485 (GP${txPin}/GP${rxPin} @ ${state.rs485Baud} bps) to RP2040 Flash 0x1FD000!`
-      );
-    });
-  }
-
-  const btnReset = document.getElementById("btn-iocfg-reset");
-  if (btnReset) {
-    btnReset.addEventListener("click", () => {
-      state.inPins = [...DEFAULT_IN];
-      state.outPins = [...DEFAULT_OUT];
-      state.rs485AltGp4Gp5 = false;
-      state.rs485DeRe = 255;
-      state.rs485Baud = 9600;
-      state.ledPin = 25;
-      if (pairEl) pairEl.value = "gp8_9";
-      if (dereEl) dereEl.value = "255";
-      if (baudEl) baudEl.value = "9600";
-      if (ledEl) ledEl.value = "25";
-      renderTable();
-      setToast(
-        "↺ คืนค่าพินเริ่มต้นโรงงาน (X0..X3=GP10..13, Y0..Y5=GP15,14,7,6,2,3, RS-485=GP8/GP9 @ 9600)",
-        "↺ Restored factory default RP2040 GPIO & RS-485 pin mapping"
-      );
-    });
-  }
-
-  renderTable();
+  document.getElementById("btn-iocfg-reset")?.addEventListener("click", () => {
+    setToast(
+      "✔ พร้อมเชื่อมต่อ Mitsubishi FX3U-40MT / Pico-PLC-FX1N (38400 7E1)",
+      "✔ Ready to connect Mitsubishi FX3U-40MT / Pico-PLC-FX1N (38400 7E1)"
+    );
+  });
 }
 
 /**
  * ระบบนับสถิติผู้เยี่ยมชมเว็บไซต์และยอดดาวน์โหลด (Visitor & Download Analytics)
- * - นับจำนวนผู้เข้าชมหน้าเว็บผ่าน Abacus Counter API (แยก Session เพื่อไม่ให้นับซ้ำเวลากด Refresh รัวๆ)
- * - ดึงยอดดาวน์โหลดจริงของแต่ละแพลตฟอร์มจาก GitHub Releases API + นับจำนวนคลิกปุ่มดาวน์โหลด
- * - ดึงจำนวน GitHub Stars & Watchers
- * - ตรวจจับ OS / Browser ของผู้เข้าชมเพื่อวิเคราะห์กลุ่มผู้ใช้งาน
- * - รองรับ Google Analytics 4 (GA4) อัตโนมัติหากระบุ googleAnalyticsId ใน SITE_CONFIG
  */
 function initVisitorAnalytics() {
   // 1. Optional Google Analytics 4 (gtag.js)
@@ -1247,13 +1194,13 @@ function initVisitorAnalytics() {
     envEl.textContent = `${os} • ${browser}`;
   }
 
-  const ns = SITE_CONFIG.counterNamespace || "pksofttech-uplc-studio";
+  const ns = SITE_CONFIG.counterNamespace || "pksofttech-fxladder-studio";
   const abacusBase = `https://abacus.jasoncameron.dev`;
 
   // 3. Page Views Counter (hit once per browser session, otherwise get)
   const viewsEl = document.getElementById("stat-page-views");
   const footerViewsEl = document.getElementById("footer-visit-count");
-  const sessionKey = "uplc_visited_session";
+  const sessionKey = "fxladder_visited_session";
   const alreadyVisited = sessionStorage.getItem(sessionKey);
   const viewEndpoint = alreadyVisited
     ? `${abacusBase}/get/${ns}/visits`
