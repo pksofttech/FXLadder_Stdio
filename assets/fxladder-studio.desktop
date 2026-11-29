@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=FXLadder Studio
+Comment=Fast Ladder Logic IDE & Simulator for FX-Series PLC
+Exec=/home/pksofttech/MEGAsync/uPLC_STUDIO/target/release/fxladder-studio
+Icon=fxladder-studio
+Terminal=false
+Type=Application
+Categories=Development;IDE;Engineering;
+Keywords=PLC;FX3U;FX1N;Ladder;Automation;IEC61131;Simulator;Modbus;
+StartupNotify=true
+StartupWMClass=fxladder-studio

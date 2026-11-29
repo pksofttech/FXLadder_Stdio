@@ -1,0 +1,2237 @@
+//! Pure Rust Mitsubishi FX1N/FX3U (Pico-PLC-FX1N V1.08) protocol codec,
+//! transport abstraction, and client implementation.
+//!
+//! Reference: `docs/PICO_FX1N_PROTOCOL_RUST.md`.
+//! This module has no OS or serial-port dependencies so it can be tested
+//! deterministically with mock transports.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+pub const FX_ENQ: u8 = 0x05;
+pub const FX_ACK: u8 = 0x06;
+pub const FX_NAK: u8 = 0x15;
+pub const FX_STX: u8 = 0x02;
+pub const FX_ETX: u8 = 0x03;
+
+/// Parameter header start address on Pico-PLC-FX1N V1.08 (`0x8000..0x805B`, 92 bytes).
+pub const FX_PARAM_START_ADDR: u16 = 0x8000;
+/// Length of the PLC Parameter Header (`0x8000..0x805B`, 92 bytes).
+pub const FX_PARAM_HEADER_LEN: usize = 0x5C;
+/// Minimum program payload written at `0x805C` so `92 + >=32 = >=124 > 116` always triggers
+/// LittleFS `/ladder.txt` commit on `'B'` in Pico-PLC-FX1N firmware.
+pub const FX_MIN_FLASH_WRITE_LEN: usize = 32;
+/// Observed program memory start address on Pico-PLC-FX1N V1.08.
+pub const FX_PROGRAM_START_ADDR: u16 = 0x805C;
+/// Maximum program memory size verified on Pico-PLC-FX1N V1.08 (125 x 32 bytes).
+pub const FX_MAX_PROGRAM_BYTES: usize = 4000;
+/// Maximum verified chunk size per framed read/write request.
+pub const FX_MAX_CHUNK_BYTES: usize = 32;
+/// FX3U Real-Time Clock register block start address (`D8013` = `0x0E00 + 13 * 2`).
+pub const FX_RTC_START_ADDR: u16 = 0x0E1A;
+/// FX3U Real-Time Clock register block length (7 x 16-bit LE registers: `D8013..D8019`).
+pub const FX_RTC_BYTE_LEN: usize = 14;
+
+const DEFAULT_MAX_EMPTY_READS: usize = 15;
+
+/// Standard Mitsubishi FX1N/FX3U program memory capacity codes stored at header offset `0x00`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FxMemoryCapacity {
+    Steps2000 = 0x02,
+    Steps4000 = 0x04,
+    Steps8000 = 0x08,
+    Steps16000 = 0x10,
+}
+
+impl FxMemoryCapacity {
+    pub const ALL: [Self; 4] = [
+        Self::Steps2000,
+        Self::Steps4000,
+        Self::Steps8000,
+        Self::Steps16000,
+    ];
+
+    pub fn from_byte(b: u8) -> Option<Self> {
+        match b {
+            0x02 => Some(Self::Steps2000),
+            0x04 => Some(Self::Steps4000),
+            0x08 => Some(Self::Steps8000),
+            0x10 => Some(Self::Steps16000),
+            _ => None,
+        }
+    }
+
+    pub fn steps(self) -> u32 {
+        match self {
+            Self::Steps2000 => 2000,
+            Self::Steps4000 => 4000,
+            Self::Steps8000 => 8000,
+            Self::Steps16000 => 16000,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Steps2000 => "2000 steps (0x02)",
+            Self::Steps4000 => "4000 steps (0x04)",
+            Self::Steps8000 => "8000 steps (0x08)",
+            Self::Steps16000 => "16000 steps (0x10)",
+        }
+    }
+
+    pub fn exceeds_pico_default(self) -> bool {
+        self != Self::Steps2000
+    }
+}
+
+/// Mitsubishi FX1N / FX3U-40MT 92-byte PLC Parameter Header (`0x8000..0x805B`).
+///
+/// Stores the raw 92-byte buffer verbatim so unknown/reserved bytes are preserved
+/// intact while structured getters/setters edit only their exact offsets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FxParameterHeader {
+    pub raw: Vec<u8>,
+}
+
+impl Default for FxParameterHeader {
+    fn default() -> Self {
+        Self::default_fx3u()
+    }
+}
+
+impl FxParameterHeader {
+    /// Standard GX Works2 FX1N/FX3U 92-byte parameter header (2000 steps, default latch ranges).
+    pub fn default_fx3u() -> Self {
+        let mut raw = vec![0x00u8; FX_PARAM_HEADER_LEN];
+        // 0x00..0x02: 2000 steps
+        raw[0x00] = 0x02;
+        raw[0x01] = 0x00;
+        // 0x08..0x10: 8 ASCII spaces
+        raw[0x08..0x10].fill(0x20);
+        // 0x20: title tag, 0x21..0x30: "FXLADDER_FX3U\0..."
+        raw[0x20] = 0x69;
+        let default_title = b"FXLADDER_FX3U";
+        raw[0x21..0x21 + default_title.len()].copy_from_slice(default_title);
+        // 0x30..0x34: Latch M 500..1023 (base 0x0800 -> 0x09F4..0x0BFF)
+        raw[0x30..0x34].copy_from_slice(&[0xF4, 0x09, 0xFF, 0x0B]);
+        // 0x34..0x38: Latch S 500..999 (base 0x0000 -> 0x01F4..0x03E7)
+        raw[0x34..0x38].copy_from_slice(&[0xF4, 0x01, 0xE7, 0x03]);
+        // 0x38..0x3C: Latch C 16-bit 100..199 (base 0x0E00 -> 0x0E64..0x0EC7)
+        raw[0x38..0x3C].copy_from_slice(&[0x64, 0x0E, 0xC7, 0x0E]);
+        // 0x3C..0x40: Latch C 32-bit 220..255 (base 0x0E00 -> 0x0EDC..0x0EFF)
+        raw[0x3C..0x40].copy_from_slice(&[0xDC, 0x0E, 0xFF, 0x0E]);
+        // 0x40..0x44: Latch D 200..511 (n * 2 -> 0x0190..0x03FE)
+        raw[0x40..0x44].copy_from_slice(&[0x90, 0x01, 0xFE, 0x03]);
+        // 0x50: GX Works2 standard flag byte
+        raw[0x50] = 0x83;
+        Self { raw }
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() != FX_PARAM_HEADER_LEN {
+            return Err(format!(
+                "FX parameter header must be exactly {} bytes (got {})",
+                FX_PARAM_HEADER_LEN,
+                bytes.len()
+            ));
+        }
+        Ok(Self {
+            raw: bytes.to_vec(),
+        })
+    }
+
+    pub fn to_bytes(&self) -> [u8; FX_PARAM_HEADER_LEN] {
+        let mut out = [0u8; FX_PARAM_HEADER_LEN];
+        let n = self.raw.len().min(FX_PARAM_HEADER_LEN);
+        out[..n].copy_from_slice(&self.raw[..n]);
+        out
+    }
+
+    pub fn to_hex_string(&self) -> String {
+        let mut s = String::with_capacity(self.raw.len() * 3);
+        for (i, &b) in self.raw.iter().enumerate() {
+            if i > 0 {
+                if i % 16 == 0 {
+                    s.push('\n');
+                } else {
+                    s.push(' ');
+                }
+            }
+            s.push_str(&format!("{:02X}", b));
+        }
+        s
+    }
+
+    pub fn from_hex_string(s: &str) -> Result<Self, String> {
+        let cleaned: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+        if cleaned.len() != FX_PARAM_HEADER_LEN * 2 {
+            return Err(format!(
+                "Expected {} hex characters ({} bytes), got {} characters",
+                FX_PARAM_HEADER_LEN * 2,
+                FX_PARAM_HEADER_LEN,
+                cleaned.len()
+            ));
+        }
+        let bytes = decode_hex(cleaned.as_bytes()).map_err(|e| e.to_string())?;
+        Self::from_bytes(&bytes)
+    }
+
+    /// Validate header integrity and firmware boot safety.
+    /// Returns `Ok(warnings)` if safe to write, or `Err(reason)` if blocked.
+    pub fn validate(&self) -> Result<Vec<String>, String> {
+        if self.raw.len() != FX_PARAM_HEADER_LEN {
+            return Err(format!(
+                "Invalid parameter header length: {} bytes (expected {})",
+                self.raw.len(),
+                FX_PARAM_HEADER_LEN
+            ));
+        }
+        let cap_byte = self.raw[0];
+        if cap_byte == 0x00 || cap_byte > 0x10 {
+            return Err(format!(
+                "Invalid memory capacity byte 0x{:02X} at 0x8000 (must be 0x01..=0x10 to avoid firmware boot fault)",
+                cap_byte
+            ));
+        }
+        let (m_s, m_e) = self.latch_m();
+        if m_s > m_e {
+            return Err(format!("Inverted Latch M range: M{}..M{}", m_s, m_e));
+        }
+        let (s_s, s_e) = self.latch_s();
+        if s_s > s_e {
+            return Err(format!("Inverted Latch S range: S{}..S{}", s_s, s_e));
+        }
+        let (c16_s, c16_e) = self.latch_c16();
+        if c16_s > c16_e {
+            return Err(format!(
+                "Inverted Latch C (16-bit) range: C{}..C{}",
+                c16_s, c16_e
+            ));
+        }
+        let (c32_s, c32_e) = self.latch_c32();
+        if c32_s > c32_e {
+            return Err(format!(
+                "Inverted Latch C (32-bit) range: C{}..C{}",
+                c32_s, c32_e
+            ));
+        }
+        let (d_s, d_e) = self.latch_d();
+        if d_s > d_e {
+            return Err(format!("Inverted Latch D range: D{}..D{}", d_s, d_e));
+        }
+
+        let mut warnings = Vec::new();
+        if cap_byte > 0x02 {
+            warnings.push(
+                "Memory capacity > 2000 steps exceeds standard Pico-FX1N default (2000 steps)."
+                    .to_string(),
+            );
+        }
+        Ok(warnings)
+    }
+
+    fn read_u16_le(&self, offset: usize) -> u16 {
+        if offset + 1 < self.raw.len() {
+            u16::from_le_bytes([self.raw[offset], self.raw[offset + 1]])
+        } else {
+            0
+        }
+    }
+
+    fn write_u16_le(&mut self, offset: usize, val: u16) {
+        if self.raw.len() < FX_PARAM_HEADER_LEN {
+            self.raw.resize(FX_PARAM_HEADER_LEN, 0);
+        }
+        let bytes = val.to_le_bytes();
+        self.raw[offset] = bytes[0];
+        self.raw[offset + 1] = bytes[1];
+    }
+
+    pub fn memory_capacity_byte(&self) -> u8 {
+        self.raw.first().copied().unwrap_or(0)
+    }
+
+    pub fn memory_capacity(&self) -> Option<FxMemoryCapacity> {
+        FxMemoryCapacity::from_byte(self.memory_capacity_byte())
+    }
+
+    pub fn set_memory_capacity(&mut self, cap: FxMemoryCapacity) {
+        if self.raw.len() < FX_PARAM_HEADER_LEN {
+            self.raw.resize(FX_PARAM_HEADER_LEN, 0);
+        }
+        self.raw[0x00] = cap as u8;
+        self.raw[0x01] = 0x00;
+    }
+
+    pub fn project_title(&self) -> String {
+        if self.raw.len() < 0x30 {
+            return String::new();
+        }
+        let slice = &self.raw[0x21..0x30];
+        let end = slice
+            .iter()
+            .position(|&b| b == 0x00)
+            .unwrap_or(slice.len());
+        slice[..end]
+            .iter()
+            .filter(|&&b| b.is_ascii_graphic() || b == b' ')
+            .map(|&b| b as char)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    pub fn set_project_title(&mut self, title: &str) {
+        if self.raw.len() < FX_PARAM_HEADER_LEN {
+            self.raw.resize(FX_PARAM_HEADER_LEN, 0);
+        }
+        self.raw[0x20] = 0x69;
+        self.raw[0x21..0x30].fill(0x00);
+        let ascii: Vec<u8> = title
+            .bytes()
+            .filter(|b| b.is_ascii_graphic() || *b == b' ')
+            .take(15)
+            .collect();
+        self.raw[0x21..0x21 + ascii.len()].copy_from_slice(&ascii);
+    }
+
+    pub fn latch_m(&self) -> (u16, u16) {
+        let s = self.read_u16_le(0x30).saturating_sub(0x0800);
+        let e = self.read_u16_le(0x32).saturating_sub(0x0800);
+        (s, e)
+    }
+
+    pub fn set_latch_m(&mut self, start: u16, end: u16) {
+        self.write_u16_le(0x30, 0x0800u16.saturating_add(start));
+        self.write_u16_le(0x32, 0x0800u16.saturating_add(end));
+    }
+
+    pub fn latch_s(&self) -> (u16, u16) {
+        (self.read_u16_le(0x34), self.read_u16_le(0x36))
+    }
+
+    pub fn set_latch_s(&mut self, start: u16, end: u16) {
+        self.write_u16_le(0x34, start);
+        self.write_u16_le(0x36, end);
+    }
+
+    pub fn latch_c16(&self) -> (u16, u16) {
+        let s = self.read_u16_le(0x38).saturating_sub(0x0E00);
+        let e = self.read_u16_le(0x3A).saturating_sub(0x0E00);
+        (s, e)
+    }
+
+    pub fn set_latch_c16(&mut self, start: u16, end: u16) {
+        self.write_u16_le(0x38, 0x0E00u16.saturating_add(start));
+        self.write_u16_le(0x3A, 0x0E00u16.saturating_add(end));
+    }
+
+    pub fn latch_c32(&self) -> (u16, u16) {
+        let s = self.read_u16_le(0x3C).saturating_sub(0x0E00);
+        let e = self.read_u16_le(0x3E).saturating_sub(0x0E00);
+        (s, e)
+    }
+
+    pub fn set_latch_c32(&mut self, start: u16, end: u16) {
+        self.write_u16_le(0x3C, 0x0E00u16.saturating_add(start));
+        self.write_u16_le(0x3E, 0x0E00u16.saturating_add(end));
+    }
+
+    pub fn latch_d(&self) -> (u16, u16) {
+        (self.read_u16_le(0x40) / 2, self.read_u16_le(0x42) / 2)
+    }
+
+    pub fn set_latch_d(&mut self, start: u16, end: u16) {
+        self.write_u16_le(0x40, start.saturating_mul(2));
+        self.write_u16_le(0x42, end.saturating_mul(2));
+    }
+}
+
+/// Mitsubishi FX3U-40MT Real-Time Clock registers (`D8013..D8019`, 14 bytes at `0x0E1A`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FxRtcDateTime {
+    /// `D8013`: Seconds (`0..=59`).
+    pub second: u16,
+    /// `D8014`: Minutes (`0..=59`).
+    pub minute: u16,
+    /// `D8015`: Hours (`0..=23`).
+    pub hour: u16,
+    /// `D8016`: Day of month (`1..=31`).
+    pub day: u16,
+    /// `D8017`: Month (`1..=12`).
+    pub month: u16,
+    /// `D8018`: Year (`0..=99` representing `2000..=2099`).
+    pub year: u16,
+    /// `D8019`: Day of week (`0 = Sun .. 6 = Sat`).
+    pub weekday: u16,
+}
+
+impl Default for FxRtcDateTime {
+    fn default() -> Self {
+        Self {
+            second: 0,
+            minute: 0,
+            hour: 0,
+            day: 1,
+            month: 1,
+            year: 26, // 2026-01-01 (Thu)
+            weekday: 4,
+        }
+    }
+}
+
+impl FxRtcDateTime {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, FxError> {
+        if bytes.len() != FX_RTC_BYTE_LEN {
+            return Err(FxError::UnexpectedLength {
+                expected: FX_RTC_BYTE_LEN,
+                actual: bytes.len(),
+            });
+        }
+        let u16_at = |idx: usize| u16::from_le_bytes([bytes[idx], bytes[idx + 1]]);
+        Ok(Self {
+            second: u16_at(0),
+            minute: u16_at(2),
+            hour: u16_at(4),
+            day: u16_at(6),
+            month: u16_at(8),
+            year: u16_at(10),
+            weekday: u16_at(12),
+        })
+    }
+
+    pub fn to_bytes(&self) -> [u8; FX_RTC_BYTE_LEN] {
+        let mut out = [0u8; FX_RTC_BYTE_LEN];
+        let vals = [
+            self.second,
+            self.minute,
+            self.hour,
+            self.day,
+            self.month,
+            self.year,
+            self.weekday,
+        ];
+        for (i, v) in vals.iter().enumerate() {
+            let le = v.to_le_bytes();
+            out[i * 2] = le[0];
+            out[i * 2 + 1] = le[1];
+        }
+        out
+    }
+
+    pub fn days_in_month(full_year: u16, month: u16) -> u16 {
+        let is_leap = (full_year % 4 == 0 && full_year % 100 != 0) || (full_year % 400 == 0);
+        match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 => {
+                if is_leap {
+                    29
+                } else {
+                    28
+                }
+            }
+            _ => 31,
+        }
+    }
+
+    /// Sakamoto's algorithm returning `0 = Sun .. 6 = Sat`.
+    pub fn compute_weekday(full_year: u16, month: u16, day: u16) -> u16 {
+        const T: [u32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+        let mut y = u32::from(full_year);
+        let m = u32::from(month.clamp(1, 12));
+        let d = u32::from(day.clamp(1, 31));
+        if m < 3 {
+            y = y.saturating_sub(1);
+        }
+        ((y + y / 4 - y / 100 + y / 400 + T[(m - 1) as usize] + d) % 7) as u16
+    }
+
+    pub fn weekday_name(weekday: u16) -> &'static str {
+        match weekday {
+            0 => "Sun",
+            1 => "Mon",
+            2 => "Tue",
+            3 => "Wed",
+            4 => "Thu",
+            5 => "Fri",
+            6 => "Sat",
+            _ => "???",
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.year > 99 {
+            return Err(format!("Year D8018 ({}) must be in 0..=99 (2000..=2099)", self.year));
+        }
+        if !(1..=12).contains(&self.month) {
+            return Err(format!("Month D8017 ({}) must be in 1..=12", self.month));
+        }
+        let max_day = Self::days_in_month(2000 + self.year, self.month);
+        if self.day < 1 || self.day > max_day {
+            return Err(format!(
+                "Day D8016 ({}) out of range 1..={} for {:04}-{:02}",
+                self.day,
+                max_day,
+                2000 + self.year,
+                self.month
+            ));
+        }
+        if self.hour > 23 {
+            return Err(format!("Hour D8015 ({}) must be in 0..=23", self.hour));
+        }
+        if self.minute > 59 {
+            return Err(format!("Minute D8014 ({}) must be in 0..=59", self.minute));
+        }
+        if self.second > 59 {
+            return Err(format!("Second D8013 ({}) must be in 0..=59", self.second));
+        }
+        if self.weekday > 6 {
+            return Err(format!(
+                "Day of Week D8019 ({}) must be in 0..=6 (Sun..Sat)",
+                self.weekday
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn format_display(&self) -> String {
+        format!(
+            "{:04}-{:02}-{:02} ({}) {:02}:{:02}:{:02}",
+            2000u16.saturating_add(self.year),
+            self.month,
+            self.day,
+            Self::weekday_name(self.weekday),
+            self.hour,
+            self.minute,
+            self.second
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FxError {
+    Timeout,
+    Disconnected,
+    Nak,
+    MalformedFrame(String),
+    ChecksumMismatch {
+        expected: u8,
+        actual: u8,
+    },
+    UnexpectedLength {
+        expected: usize,
+        actual: usize,
+    },
+    AddressOutOfRange,
+    InvalidProgram(String),
+    WriteVerifyMismatch {
+        offset: usize,
+        expected: u8,
+        actual: u8,
+    },
+    Io(String),
+}
+
+impl fmt::Display for FxError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FxError::Timeout => write!(f, "FX protocol timeout waiting for response"),
+            FxError::Disconnected => write!(f, "FX transport disconnected"),
+            FxError::Nak => write!(f, "FX device returned NAK (0x15)"),
+            FxError::MalformedFrame(msg) => write!(f, "FX malformed frame: {}", msg),
+            FxError::ChecksumMismatch { expected, actual } => write!(
+                f,
+                "FX checksum mismatch: expected 0x{:02X}, got 0x{:02X}",
+                expected, actual
+            ),
+            FxError::UnexpectedLength { expected, actual } => write!(
+                f,
+                "FX unexpected payload length: expected {} bytes, got {}",
+                expected, actual
+            ),
+            FxError::AddressOutOfRange => write!(f, "FX address or length out of range"),
+            FxError::InvalidProgram(msg) => write!(f, "Invalid FX program: {}", msg),
+            FxError::WriteVerifyMismatch {
+                offset,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "FX write verification mismatch at offset {}: expected 0x{:02X}, read back 0x{:02X}",
+                offset, expected, actual
+            ),
+            FxError::Io(msg) => write!(f, "FX transport I/O error: {}", msg),
+        }
+    }
+}
+
+impl std::error::Error for FxError {}
+
+/// Firmware status reported by `E0001C001`.
+///
+/// - `0x09`: RUN (hardware-verified on Pico-PLC-FX1N V1.08 after `E8250E` + `E7240E`).
+/// - `0x00`: STOP (hardware-verified on Pico-PLC-FX1N V1.08 after `E7250E`).
+/// - `0x0A`: STOP (documented by standard FX community traces).
+/// - All other values are represented as `Unknown(u8)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FxStatus {
+    Run,
+    Stop,
+    Unknown(u8),
+}
+
+impl FxStatus {
+    pub fn from_byte(b: u8) -> Self {
+        match b {
+            0x09 => FxStatus::Run,
+            0x00 | 0x0A => FxStatus::Stop,
+            other => FxStatus::Unknown(other),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        matches!(self, FxStatus::Run)
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            FxStatus::Run => "RUN".to_string(),
+            FxStatus::Stop => "STOP".to_string(),
+            FxStatus::Unknown(b) => format!("UNKNOWN (0x{:02X})", b),
+        }
+    }
+}
+
+/// Snapshot of existing PLC program bytes taken prior to a checked write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FxProgramBackup {
+    pub model_id: Option<String>,
+    pub start_addr: u16,
+    pub bytes: Vec<u8>,
+    pub checksum: u16,
+}
+
+/// Result returned by [`FxClient::write_program_checked`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FxWriteReport {
+    pub bytes_written: usize,
+    pub backup: Option<FxProgramBackup>,
+    pub warnings: Vec<String>,
+}
+
+/// Compute simple 16-bit wrapping sum checksum for backup integrity metadata.
+pub fn compute_backup_checksum(bytes: &[u8]) -> u16 {
+    bytes
+        .iter()
+        .fold(0u16, |acc, &b| acc.wrapping_add(u16::from(b)))
+}
+
+/// Compute FX frame checksum: `(sum(body bytes) + ETX) & 0xFF`.
+///
+/// Includes `ETX` (`0x03`), excludes `STX` (`0x02`).
+pub fn compute_checksum(body: &[u8]) -> u8 {
+    let sum: u32 = body.iter().map(|&b| u32::from(b)).sum::<u32>() + u32::from(FX_ETX);
+    (sum & 0xFF) as u8
+}
+
+/// Encode bytes as uppercase ASCII hexadecimal string.
+pub fn encode_hex_upper(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0F) as usize] as char);
+    }
+    out
+}
+
+fn hex_nibble(b: u8) -> Result<u8, FxError> {
+    match b {
+        b'0'..=b'9' => Ok(b - b'0'),
+        b'A'..=b'F' => Ok(b - b'A' + 10),
+        b'a'..=b'f' => Ok(b - b'a' + 10),
+        _ => Err(FxError::MalformedFrame(format!(
+            "invalid ASCII hex byte 0x{:02X}",
+            b
+        ))),
+    }
+}
+
+/// Decode pairs of ASCII hex characters into raw bytes.
+pub fn decode_hex(ascii: &[u8]) -> Result<Vec<u8>, FxError> {
+    if ascii.len() % 2 != 0 {
+        return Err(FxError::MalformedFrame(format!(
+            "odd ASCII hex length: {}",
+            ascii.len()
+        )));
+    }
+    let mut out = Vec::with_capacity(ascii.len() / 2);
+    for pair in ascii.chunks_exact(2) {
+        let hi = hex_nibble(pair[0])?;
+        let lo = hex_nibble(pair[1])?;
+        out.push((hi << 4) | lo);
+    }
+    Ok(out)
+}
+
+/// Encode an FX ASCII frame: `STX + body + ETX + 2 uppercase ASCII hex checksum bytes`.
+pub fn encode_frame(body: &[u8]) -> Vec<u8> {
+    let checksum = compute_checksum(body);
+    let checksum_hex = encode_hex_upper(&[checksum]);
+    let mut frame = Vec::with_capacity(body.len() + 4);
+    frame.push(FX_STX);
+    frame.extend_from_slice(body);
+    frame.push(FX_ETX);
+    frame.extend_from_slice(checksum_hex.as_bytes());
+    frame
+}
+
+/// Decode and validate an FX ASCII frame, returning the inner ASCII body bytes.
+pub fn decode_frame(frame: &[u8]) -> Result<Vec<u8>, FxError> {
+    if frame.len() < 4 {
+        return Err(FxError::MalformedFrame(format!(
+            "frame too short ({} bytes)",
+            frame.len()
+        )));
+    }
+    if frame[0] != FX_STX {
+        return Err(FxError::MalformedFrame(format!(
+            "missing STX (0x02), got 0x{:02X}",
+            frame[0]
+        )));
+    }
+    let etx_idx = frame.len() - 3;
+    if frame[etx_idx] != FX_ETX {
+        return Err(FxError::MalformedFrame(format!(
+            "missing ETX (0x03) before checksum, got 0x{:02X}",
+            frame[etx_idx]
+        )));
+    }
+    let body = &frame[1..etx_idx];
+    let hi = hex_nibble(frame[frame.len() - 2])?;
+    let lo = hex_nibble(frame[frame.len() - 1])?;
+    let actual = (hi << 4) | lo;
+    let expected = compute_checksum(body);
+    if actual != expected {
+        return Err(FxError::ChecksumMismatch { expected, actual });
+    }
+    Ok(body.to_vec())
+}
+
+/// Abstract byte-stream transport for [`FxClient`].
+pub trait FxTransport {
+    fn write_all(&mut self, data: &[u8]) -> Result<(), FxError>;
+
+    /// Read available bytes into `buf`. Return `Ok(0)` on per-read timeout (no data yet),
+    /// `Err(FxError::Disconnected)` or `Err(FxError::Io(_))` on link failure.
+    fn read_some(&mut self, buf: &mut [u8]) -> Result<usize, FxError>;
+
+    fn drain(&mut self) {}
+}
+
+/// Synchronous, serialized FX1N/FX3U protocol client over any [`FxTransport`].
+pub struct FxClient<T: FxTransport> {
+    transport: T,
+    max_empty_reads: usize,
+}
+
+impl<T: FxTransport> FxClient<T> {
+    pub fn new(transport: T) -> Self {
+        Self {
+            transport,
+            max_empty_reads: DEFAULT_MAX_EMPTY_READS,
+        }
+    }
+
+    pub fn with_max_empty_reads(transport: T, max_empty_reads: usize) -> Self {
+        Self {
+            transport,
+            max_empty_reads: max_empty_reads.max(1),
+        }
+    }
+
+    pub fn transport(&self) -> &T {
+        &self.transport
+    }
+
+    pub fn transport_mut(&mut self) -> &mut T {
+        &mut self.transport
+    }
+
+    pub fn into_inner(self) -> T {
+        self.transport
+    }
+
+    fn read_ack(&mut self) -> Result<(), FxError> {
+        let mut buf = [0u8; 1];
+        let mut empty_reads = 0usize;
+        loop {
+            match self.transport.read_some(&mut buf)? {
+                0 => {
+                    empty_reads += 1;
+                    if empty_reads >= self.max_empty_reads {
+                        return Err(FxError::Timeout);
+                    }
+                }
+                _ => match buf[0] {
+                    FX_ACK => return Ok(()),
+                    FX_NAK => return Err(FxError::Nak),
+                    other => {
+                        return Err(FxError::MalformedFrame(format!(
+                            "expected ACK (0x06), got 0x{:02X}",
+                            other
+                        )));
+                    }
+                },
+            }
+        }
+    }
+
+    fn read_framed_reply(&mut self, max_body_len: usize) -> Result<Vec<u8>, FxError> {
+        let max_frame_len = max_body_len
+            .checked_add(4)
+            .ok_or(FxError::AddressOutOfRange)?;
+        let mut frame = Vec::with_capacity(max_frame_len.min(256));
+        let mut empty_reads = 0usize;
+        let mut etx_pos: Option<usize> = None;
+
+        loop {
+            if let Some(pos) = etx_pos {
+                let target_len = pos + 3;
+                if frame.len() == target_len {
+                    return decode_frame(&frame);
+                }
+                if frame.len() > target_len {
+                    return Err(FxError::MalformedFrame(format!(
+                        "trailing bytes after checksum ({} > {})",
+                        frame.len(),
+                        target_len
+                    )));
+                }
+            } else if frame.len() >= max_frame_len {
+                return Err(FxError::MalformedFrame(format!(
+                    "frame exceeded maximum length of {} bytes without ETX",
+                    max_frame_len
+                )));
+            }
+
+            let remaining = if let Some(pos) = etx_pos {
+                (pos + 3) - frame.len()
+            } else {
+                max_frame_len - frame.len()
+            };
+
+            let mut chunk = [0u8; 64];
+            let to_read = remaining.min(chunk.len());
+            let n = self.transport.read_some(&mut chunk[..to_read])?;
+            if n == 0 {
+                empty_reads += 1;
+                if empty_reads >= self.max_empty_reads {
+                    return Err(FxError::Timeout);
+                }
+                continue;
+            }
+            empty_reads = 0;
+
+            let prev_len = frame.len();
+            frame.extend_from_slice(&chunk[..n]);
+
+            if prev_len == 0 && !frame.is_empty() {
+                if frame[0] == FX_NAK {
+                    return Err(FxError::Nak);
+                }
+                if frame[0] != FX_STX {
+                    return Err(FxError::MalformedFrame(format!(
+                        "expected STX (0x02) at start of reply, got 0x{:02X}",
+                        frame[0]
+                    )));
+                }
+            }
+
+            if etx_pos.is_none() {
+                if let Some(rel) = frame[1..].iter().position(|&b| b == FX_ETX) {
+                    etx_pos = Some(1 + rel);
+                }
+            }
+        }
+    }
+
+    /// Perform ENQ -> ACK handshake.
+    pub fn handshake(&mut self) -> Result<(), FxError> {
+        self.transport.write_all(&[FX_ENQ])?;
+        self.read_ack()
+    }
+
+    /// Execute a framed read command (`ENQ/ACK` -> framed request -> framed ASCII hex reply).
+    pub fn send_framed_read(
+        &mut self,
+        body: &[u8],
+        expected_data_bytes: usize,
+    ) -> Result<Vec<u8>, FxError> {
+        self.handshake()?;
+        let request = encode_frame(body);
+        self.transport.write_all(&request)?;
+        // Allow slightly more than expected_data_bytes * 2 so oversized replies produce
+        // `UnexpectedLength` rather than `MalformedFrame`.
+        let max_body_len = (expected_data_bytes * 2).max(FX_MAX_CHUNK_BYTES * 2) + 32;
+        let reply_body = self.read_framed_reply(max_body_len)?;
+        let decoded = decode_hex(&reply_body)?;
+        if decoded.len() != expected_data_bytes {
+            return Err(FxError::UnexpectedLength {
+                expected: expected_data_bytes,
+                actual: decoded.len(),
+            });
+        }
+        Ok(decoded)
+    }
+
+    /// Execute a framed write/control command (`ENQ/ACK` -> framed request -> `ACK`).
+    pub fn send_framed_control(&mut self, body: &[u8]) -> Result<(), FxError> {
+        self.handshake()?;
+        let request = encode_frame(body);
+        self.transport.write_all(&request)?;
+        self.read_ack()
+    }
+
+    /// Read 2-byte FX model identifier (`00E0202`, observed `62 66` on Pico FX1N).
+    pub fn read_model_id(&mut self) -> Result<Vec<u8>, FxError> {
+        self.send_framed_read(b"00E0202", 2)
+    }
+
+    /// Read `1..=32` raw protocol bytes starting at protocol byte address `addr`.
+    pub fn read_bytes(&mut self, addr: u16, len: u8) -> Result<Vec<u8>, FxError> {
+        if len == 0 || usize::from(len) > FX_MAX_CHUNK_BYTES {
+            return Err(FxError::AddressOutOfRange);
+        }
+        let body = format!("0{:04X}{:02X}", addr, len);
+        self.send_framed_read(body.as_bytes(), usize::from(len))
+    }
+
+    /// Read 16-bit data register `D0` (`0100002`, little-endian).
+    pub fn read_d0(&mut self) -> Result<u16, FxError> {
+        let bytes = self.send_framed_read(b"0100002", 2)?;
+        Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+    }
+
+    /// Poll data registers `D0..D31` via FX2N extended read commands:
+    /// - `E00400020`: `D0..D15` (protocol addr `0x4000`, 32 bytes = 16 × 16-bit LE words)
+    /// - `E00402020`: `D16..D31` (protocol addr `0x4020`, 32 bytes = 16 × 16-bit LE words)
+    /// Hardware-verified on Pico-PLC-FX1N V1.08.
+    pub fn poll_data_registers(&mut self) -> Result<[i16; 32], FxError> {
+        let lo = self.send_framed_read(b"E00400020", 32)?;
+        let hi = self.send_framed_read(b"E00402020", 32)?;
+        let mut out = [0i16; 32];
+        for (i, chunk) in lo.chunks_exact(2).enumerate() {
+            out[i] = i16::from_le_bytes([chunk[0], chunk[1]]);
+        }
+        for (i, chunk) in hi.chunks_exact(2).enumerate() {
+            out[16 + i] = i16::from_le_bytes([chunk[0], chunk[1]]);
+        }
+        Ok(out)
+    }
+
+    /// Poll special communication registers `D8120..D8130` via FX2N extended read command:
+    /// - `E000EF016`: `D8120..D8130` (protocol addr `0x0EF0`, 22 bytes = 11 × 16-bit LE words)
+    /// Hardware-verified on Pico-PLC-FX1N V1.08.
+    pub fn poll_special_comm_registers(&mut self) -> Result<[u16; 11], FxError> {
+        let bytes = self.send_framed_read(b"E000EF016", 22)?;
+        let mut out = [0u16; 11];
+        for (i, chunk) in bytes.chunks_exact(2).enumerate() {
+            out[i] = u16::from_le_bytes([chunk[0], chunk[1]]);
+        }
+        Ok(out)
+    }
+
+    /// Poll X input bytes (`0024003`, protocol byte address `0x0240`, 3 bytes little-endian).
+    ///
+    /// Bits `0..7` = `X0..X7`, bits `8..15` = `X10..X17`, bits `16..23` = `X20..X27` (24 octal inputs).
+    /// Hardware-verified on Pico-PLC-FX1N V1.08.
+    pub fn poll_inputs(&mut self) -> Result<u32, FxError> {
+        let bytes = self.send_framed_read(b"0024003", 3)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]))
+    }
+
+    /// Poll Y output bytes (`0018002`, protocol byte address `0x0180`, little-endian 16-bit word, Y0..Y17).
+    /// Hardware-verified on Pico-PLC-FX1N V1.08.
+    pub fn poll_outputs(&mut self) -> Result<u16, FxError> {
+        let bytes = self.send_framed_read(b"0018002", 2)?;
+        Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+    }
+
+    /// Poll internal relay M0..M63 bytes (`0010008`, protocol byte address `0x0100`, 8 bytes).
+    /// Bit `k` of byte `i` corresponds to `M(i*8 + k)`.
+    pub fn poll_markers(&mut self) -> Result<[u8; 8], FxError> {
+        let bytes = self.send_framed_read(b"0010008", 8)?;
+        let mut out = [0u8; 8];
+        out.copy_from_slice(&bytes);
+        Ok(out)
+    }
+
+    /// Poll timer T0..T15 contact (done) bits (`0020002`, protocol byte address `0x0200`, 2 bytes LE).
+    /// Hardware-verified on Pico-PLC-FX1N V1.08.
+    pub fn poll_timer_contacts(&mut self) -> Result<u16, FxError> {
+        let bytes = self.send_framed_read(b"0020002", 2)?;
+        Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+    }
+
+    /// Poll timer T0..T15 current values (`0100020`, protocol byte address `0x1000`, 32 bytes = 16 × little-endian `u16` K-ticks).
+    /// Hardware-verified on Pico-PLC-FX1N V1.08.
+    pub fn poll_timer_values(&mut self) -> Result<[u16; 16], FxError> {
+        let bytes = self.send_framed_read(b"0100020", 32)?;
+        let mut out = [0u16; 16];
+        for (i, chunk) in bytes.chunks_exact(2).enumerate() {
+            out[i] = u16::from_le_bytes([chunk[0], chunk[1]]);
+        }
+        Ok(out)
+    }
+
+    /// Poll counter C0..C15 contact (done) bits (`001E002`, protocol byte address `0x01E0`, 2 bytes LE).
+    pub fn poll_counter_contacts(&mut self) -> Result<u16, FxError> {
+        let bytes = self.send_framed_read(b"001E002", 2)?;
+        Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+    }
+
+    /// Poll counter C0..C15 current values (`00A0020`, protocol byte address `0x0A00`, 32 bytes = 16 × u16 LE).
+    pub fn poll_counter_values(&mut self) -> Result<[u16; 16], FxError> {
+        let bytes = self.send_framed_read(b"00A0020", 32)?;
+        let mut out = [0u16; 16];
+        for (i, chunk) in bytes.chunks_exact(2).enumerate() {
+            out[i] = u16::from_le_bytes([chunk[0], chunk[1]]);
+        }
+        Ok(out)
+    }
+
+    /// Poll candidate Y output byte (`000A001`).
+    ///
+    /// **UNVERIFIED:** On tested Pico-PLC-FX1N V1.08 firmware, `000A001` returned `0x00`
+    /// even when `M8013 -> Y0` physically toggled GPIO15. Prefer [`Self::poll_outputs`]
+    /// (`0018002`).
+    pub fn poll_outputs_unverified(&mut self) -> Result<u8, FxError> {
+        let bytes = self.send_framed_read(b"000A001", 1)?;
+        Ok(bytes[0])
+    }
+
+    /// Poll candidate special relay byte M8008–M8015 (`001C101`).
+    /// Bit 4 = M8012 (100 ms clock), Bit 5 = M8013 (1 s clock).
+    pub fn poll_special_m8008_m8015(&mut self) -> Result<u8, FxError> {
+        let bytes = self.send_framed_read(b"001C101", 1)?;
+        Ok(bytes[0])
+    }
+
+    /// Read firmware RUN/STOP status byte (`E0001C001`).
+    pub fn read_status(&mut self) -> Result<FxStatus, FxError> {
+        let bytes = self.send_framed_read(b"E0001C001", 1)?;
+        Ok(FxStatus::from_byte(bytes[0]))
+    }
+
+    /// Read `len` bytes starting at `start_addr` using chunked `E01` frames (max 32 bytes/chunk).
+    fn read_program_region(&mut self, start_addr: u16, len: usize) -> Result<Vec<u8>, FxError> {
+        let len_u16 = u16::try_from(len).map_err(|_| FxError::AddressOutOfRange)?;
+        start_addr
+            .checked_add(len_u16)
+            .ok_or(FxError::AddressOutOfRange)?;
+
+        let mut out = Vec::with_capacity(len);
+        let mut remaining = len;
+        let mut cur_addr = start_addr;
+        while remaining > 0 {
+            let chunk_len = remaining.min(FX_MAX_CHUNK_BYTES);
+            let body = format!("E01{:04X}{:02X}", cur_addr, chunk_len);
+            let chunk = self.send_framed_read(body.as_bytes(), chunk_len)?;
+            out.extend_from_slice(&chunk);
+            remaining -= chunk_len;
+            cur_addr = cur_addr
+                .checked_add(chunk_len as u16)
+                .ok_or(FxError::AddressOutOfRange)?;
+        }
+        Ok(out)
+    }
+
+    /// Write `data` starting at `start_addr` using chunked `E11` frames (max 32 bytes/chunk).
+    fn write_program_region(&mut self, start_addr: u16, data: &[u8]) -> Result<(), FxError> {
+        let len_u16 = u16::try_from(data.len()).map_err(|_| FxError::AddressOutOfRange)?;
+        start_addr
+            .checked_add(len_u16)
+            .ok_or(FxError::AddressOutOfRange)?;
+
+        let mut offset = 0usize;
+        while offset < data.len() {
+            let chunk_len = (data.len() - offset).min(FX_MAX_CHUNK_BYTES);
+            let chunk = &data[offset..offset + chunk_len];
+            let addr = start_addr
+                .checked_add(offset as u16)
+                .ok_or(FxError::AddressOutOfRange)?;
+            let body = format!(
+                "E11{:04X}{:02X}{}",
+                addr,
+                chunk.len(),
+                encode_hex_upper(chunk)
+            );
+            self.send_framed_control(body.as_bytes())?;
+            offset += chunk_len;
+        }
+        Ok(())
+    }
+
+    /// Read `len` bytes from program memory starting at `FX_PROGRAM_START_ADDR + offset`.
+    pub fn read_program(&mut self, offset: u16, len: usize) -> Result<Vec<u8>, FxError> {
+        let end_offset = usize::from(offset)
+            .checked_add(len)
+            .ok_or(FxError::AddressOutOfRange)?;
+        if end_offset > FX_MAX_PROGRAM_BYTES {
+            return Err(FxError::AddressOutOfRange);
+        }
+        let start_addr = FX_PROGRAM_START_ADDR
+            .checked_add(offset)
+            .ok_or(FxError::AddressOutOfRange)?;
+        self.read_program_region(start_addr, len)
+    }
+
+    /// Read program memory in chunks from offset 0 up to `max_bytes.min(FX_MAX_PROGRAM_BYTES)`,
+    /// stopping and truncating immediately after the first 16-bit aligned `END` (`0F 00`) word.
+    pub fn read_program_until_end(&mut self, max_bytes: usize) -> Result<Vec<u8>, FxError> {
+        let limit = max_bytes.min(FX_MAX_PROGRAM_BYTES);
+        let mut out = Vec::new();
+        let mut offset: u16 = 0;
+
+        while (offset as usize) < limit {
+            let chunk_len = (limit - offset as usize).min(FX_MAX_CHUNK_BYTES);
+            let chunk = self.read_program(offset, chunk_len)?;
+            let base_len = out.len();
+            out.extend_from_slice(&chunk);
+
+            // Scan newly appended bytes on 16-bit word boundaries for END (0x0F, 0x00).
+            let scan_start = base_len & !1;
+            let mut idx = scan_start;
+            while idx + 1 < out.len() {
+                if out[idx] == 0x0F && out[idx + 1] == 0x00 {
+                    out.truncate(idx + 2);
+                    return Ok(out);
+                }
+                idx += 2;
+            }
+
+            offset = offset
+                .checked_add(chunk_len as u16)
+                .ok_or(FxError::AddressOutOfRange)?;
+        }
+
+        Ok(out)
+    }
+
+    /// Read the 92-byte PLC Parameter Header (`0x8000..0x805B`).
+    pub fn read_parameter_header(&mut self) -> Result<FxParameterHeader, FxError> {
+        let bytes = self.read_program_region(FX_PARAM_START_ADDR, FX_PARAM_HEADER_LEN)?;
+        FxParameterHeader::from_bytes(&bytes).map_err(FxError::InvalidProgram)
+    }
+
+    /// Validate, back up, unlock (`E7760E`), write (`E11`), commit (`E8760E` + `B`), and read-back verify a Ladder program.
+    ///
+    /// Never auto-retries writes on timeout or error.
+    pub fn write_program_checked(&mut self, program_bytes: &[u8]) -> Result<FxWriteReport, FxError> {
+        self.write_program_checked_with_header(program_bytes, None)
+    }
+
+    /// Like `write_program_checked`, optionally supplying a custom 92-byte PLC Parameter Header
+    /// (`0x8000..0x805B`) instead of preserving the existing header on the PLC.
+    pub fn write_program_checked_with_header(
+        &mut self,
+        program_bytes: &[u8],
+        custom_header: Option<&FxParameterHeader>,
+    ) -> Result<FxWriteReport, FxError> {
+        if program_bytes.is_empty() {
+            return Err(FxError::InvalidProgram(
+                "program must not be empty".to_string(),
+            ));
+        }
+        if program_bytes.len() % 2 != 0 {
+            return Err(FxError::InvalidProgram(format!(
+                "program length {} must be an even number of bytes",
+                program_bytes.len()
+            )));
+        }
+        if program_bytes.len() > FX_MAX_PROGRAM_BYTES {
+            return Err(FxError::InvalidProgram(format!(
+                "program length {} exceeds maximum {} bytes",
+                program_bytes.len(),
+                FX_MAX_PROGRAM_BYTES
+            )));
+        }
+        if !program_bytes.ends_with(&[0x0F, 0x00]) {
+            return Err(FxError::InvalidProgram(
+                "program must end with END instruction (0F 00)".to_string(),
+            ));
+        }
+
+        let mut warnings = Vec::new();
+        if program_bytes.len() > FX_MAX_CHUNK_BYTES {
+            warnings.push(format!(
+                "Program size ({} bytes) exceeds {} bytes; single-frame writes were tested up to {} bytes on Pico FX1N/FX3U.",
+                program_bytes.len(),
+                FX_MAX_CHUNK_BYTES,
+                FX_MAX_CHUNK_BYTES
+            ));
+        }
+
+        if let Some(hdr) = custom_header {
+            let hdr_warns = hdr.validate().map_err(FxError::InvalidProgram)?;
+            warnings.extend(hdr_warns);
+        }
+
+        // Best-effort backup before writing.
+        let model_id = match self.read_model_id() {
+            Ok(bytes) => Some(encode_hex_upper(&bytes)),
+            Err(FxError::Disconnected) => return Err(FxError::Disconnected),
+            Err(_) => None,
+        };
+        let backup_len = program_bytes
+            .len()
+            .max(FX_MAX_CHUNK_BYTES)
+            .min(FX_MAX_PROGRAM_BYTES);
+        let backup = match self.read_program(0, backup_len) {
+            Ok(bytes) => Some(FxProgramBackup {
+                model_id,
+                start_addr: FX_PROGRAM_START_ADDR,
+                checksum: compute_backup_checksum(&bytes),
+                bytes,
+            }),
+            Err(FxError::Disconnected) => return Err(FxError::Disconnected),
+            Err(_) => {
+                warnings.push(
+                    "Could not read existing program backup before writing.".to_string(),
+                );
+                None
+            }
+        };
+
+        // Determine the 92-byte PLC Parameter Header (`0x8000..0x805B`) to write before `0x805C`.
+        // Pico-PLC-FX1N firmware only commits `/ladder.txt` to LittleFS on `'B'` when cumulative
+        // `E11` bytes written > 116 (92 + >=32 = >=124 > 116).
+        let param_header: Vec<u8> = match custom_header {
+            Some(hdr) => hdr.to_bytes().to_vec(),
+            None => self.read_program_region(FX_PARAM_START_ADDR, FX_PARAM_HEADER_LEN)?,
+        };
+
+        // Pad short programs to at least FX_MIN_FLASH_WRITE_LEN (32 bytes) with 0xFF so
+        // 92 + padded_program.len() >= 124 > 116 and stale bytes after END are cleared.
+        let mut padded_program = program_bytes.to_vec();
+        if padded_program.len() < FX_MIN_FLASH_WRITE_LEN {
+            padded_program.resize(FX_MIN_FLASH_WRITE_LEN, 0xFF);
+        }
+
+        // GX Works2 program-write unlock command before E11 chunk writes.
+        self.send_framed_control(b"E7760E")?;
+
+        // Write 92-byte parameter header at 0x8000..0x805B, then Ladder program at 0x805C.
+        self.write_program_region(FX_PARAM_START_ADDR, &param_header)?;
+        self.write_program_region(FX_PROGRAM_START_ADDR, &padded_program)?;
+
+        // Commit sequence observed in Pico-PLC-FX1N traces.
+        self.send_framed_control(b"E8760E")?;
+        self.send_framed_control(b"B")?;
+
+        // When a custom header was written, read back and verify every header byte.
+        if custom_header.is_some() {
+            let hdr_readback =
+                self.read_program_region(FX_PARAM_START_ADDR, FX_PARAM_HEADER_LEN)?;
+            for (i, (&expected, &actual)) in param_header.iter().zip(hdr_readback.iter()).enumerate()
+            {
+                if expected != actual {
+                    return Err(FxError::WriteVerifyMismatch {
+                        offset: i,
+                        expected,
+                        actual,
+                    });
+                }
+            }
+        }
+
+        // Read back every written program byte and verify exact match.
+        let readback = self.read_program(0, program_bytes.len())?;
+        for (i, (&expected, &actual)) in program_bytes.iter().zip(readback.iter()).enumerate() {
+            if expected != actual {
+                return Err(FxError::WriteVerifyMismatch {
+                    offset: i,
+                    expected,
+                    actual,
+                });
+            }
+        }
+
+        Ok(FxWriteReport {
+            bytes_written: program_bytes.len(),
+            backup,
+            warnings,
+        })
+    }
+
+    /// Write a 92-byte PLC Parameter Header (`0x8000..0x805B`) while preserving the existing
+    /// Ladder program at `0x805C` so LittleFS `/ladder.txt` commits cleanly (`92 + >=32 > 116`).
+    pub fn write_parameter_header_checked(
+        &mut self,
+        header: &FxParameterHeader,
+    ) -> Result<(), FxError> {
+        let _warnings = header.validate().map_err(FxError::InvalidProgram)?;
+        let header_bytes = header.to_bytes();
+
+        // Preserve existing Ladder program at 0x805C (fall back to minimal END if empty).
+        let mut existing_prog = match self.read_program_until_end(FX_MAX_PROGRAM_BYTES) {
+            Ok(bytes) if !bytes.is_empty() => bytes,
+            Ok(_) => vec![0x0F, 0x00],
+            Err(FxError::Disconnected) => return Err(FxError::Disconnected),
+            Err(_) => vec![0x0F, 0x00],
+        };
+        if existing_prog.len() < FX_MIN_FLASH_WRITE_LEN {
+            existing_prog.resize(FX_MIN_FLASH_WRITE_LEN, 0xFF);
+        }
+
+        self.send_framed_control(b"E7760E")?;
+        self.write_program_region(FX_PARAM_START_ADDR, &header_bytes)?;
+        self.write_program_region(FX_PROGRAM_START_ADDR, &existing_prog)?;
+        self.send_framed_control(b"E8760E")?;
+        self.send_framed_control(b"B")?;
+
+        // Read back 92 bytes at 0x8000 and verify exact match.
+        let readback = self.read_program_region(FX_PARAM_START_ADDR, FX_PARAM_HEADER_LEN)?;
+        for (i, (&expected, &actual)) in header_bytes.iter().zip(readback.iter()).enumerate() {
+            if expected != actual {
+                return Err(FxError::WriteVerifyMismatch {
+                    offset: i,
+                    expected,
+                    actual,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Read the FX3U Real-Time Clock registers `D8013..D8019` (`E000E1A0E`, 14 bytes).
+    pub fn read_rtc(&mut self) -> Result<FxRtcDateTime, FxError> {
+        let bytes = self.send_framed_read(b"E000E1A0E", FX_RTC_BYTE_LEN)?;
+        FxRtcDateTime::from_bytes(&bytes)
+    }
+
+    /// Set the FX3U Real-Time Clock (`D8013..D8019`) using the hardware-verified M8015 handshake:
+    /// `E70F0E` (Force ON M8015) -> `E100E1A0E<28 hex>` -> `E80F0E` (Force OFF M8015) -> `E000E1A0E` readback.
+    pub fn write_rtc_checked(&mut self, rtc: &FxRtcDateTime) -> Result<FxRtcDateTime, FxError> {
+        rtc.validate().map_err(FxError::InvalidProgram)?;
+
+        // 1. Force ON M8015 (RTC clock stop / write enable)
+        self.send_framed_control(b"E70F0E")?;
+
+        // 2. Write 14 bytes (D8013..D8019) at 0x0E1A
+        let payload = rtc.to_bytes();
+        let body = format!("E100E1A0E{}", encode_hex_upper(&payload));
+        self.send_framed_control(body.as_bytes())?;
+
+        // 3. Force OFF M8015 (RTC resume)
+        self.send_framed_control(b"E80F0E")?;
+
+        // 4. Read back and verify
+        let readback = self.read_rtc()?;
+        let sec_delta = (readback.second + 60 - rtc.second) % 60;
+        let wrapped_min = rtc.second >= 58 && readback.second <= 1 && sec_delta <= 2;
+        let expected_min = if wrapped_min {
+            (rtc.minute + 1) % 60
+        } else {
+            rtc.minute
+        };
+
+        let fields_ok = sec_delta <= 2
+            && readback.minute == expected_min
+            && (readback.hour == rtc.hour || (wrapped_min && rtc.minute == 59))
+            && (readback.day == rtc.day || (wrapped_min && rtc.minute == 59 && rtc.hour == 23))
+            && readback.month == rtc.month
+            && readback.year == rtc.year
+            && readback.weekday == rtc.weekday;
+
+        if !fields_ok {
+            let expected_bytes = rtc.to_bytes();
+            let actual_bytes = readback.to_bytes();
+            for (i, (&exp, &act)) in expected_bytes.iter().zip(actual_bytes.iter()).enumerate() {
+                if exp != act {
+                    return Err(FxError::WriteVerifyMismatch {
+                        offset: i,
+                        expected: exp,
+                        actual: act,
+                    });
+                }
+            }
+        }
+
+        Ok(readback)
+    }
+
+    /// Clear Forced STOP (`E8250E`, Force OFF `M8037`), send Forced RUN (`E7240E`, Force ON `M8036`),
+    /// and read back firmware status (`E0001C001`).
+    pub fn request_run(&mut self) -> Result<FxStatus, FxError> {
+        self.send_framed_control(b"E8250E")?;
+        self.send_framed_control(b"E7240E")?;
+        self.read_status()
+    }
+
+    /// Send Forced STOP (`E7250E`, Force ON `M8037`) and read back firmware status (`E0001C001`).
+    pub fn request_stop(&mut self) -> Result<FxStatus, FxError> {
+        self.send_framed_control(b"E7250E")?;
+        self.read_status()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    /// Scripted mock transport that supports arbitrary chunked reads, empty reads (timeouts),
+    /// and injected errors.
+    struct ScriptedTransport {
+        written: Vec<Vec<u8>>,
+        reads: VecDeque<Result<Vec<u8>, FxError>>,
+        pending: VecDeque<u8>,
+    }
+
+    impl ScriptedTransport {
+        fn new(reads: Vec<Result<Vec<u8>, FxError>>) -> Self {
+            Self {
+                written: Vec::new(),
+                reads: reads.into(),
+                pending: VecDeque::new(),
+            }
+        }
+    }
+
+    impl FxTransport for ScriptedTransport {
+        fn write_all(&mut self, data: &[u8]) -> Result<(), FxError> {
+            self.written.push(data.to_vec());
+            Ok(())
+        }
+
+        fn read_some(&mut self, buf: &mut [u8]) -> Result<usize, FxError> {
+            if !self.pending.is_empty() {
+                let mut n = 0;
+                while n < buf.len() {
+                    if let Some(b) = self.pending.pop_front() {
+                        buf[n] = b;
+                        n += 1;
+                    } else {
+                        break;
+                    }
+                }
+                return Ok(n);
+            }
+            match self.reads.pop_front() {
+                Some(Ok(chunk)) => {
+                    if chunk.is_empty() {
+                        return Ok(0);
+                    }
+                    let take = chunk.len().min(buf.len());
+                    buf[..take].copy_from_slice(&chunk[..take]);
+                    for &b in &chunk[take..] {
+                        self.pending.push_back(b);
+                    }
+                    Ok(take)
+                }
+                Some(Err(e)) => Err(e),
+                None => Ok(0),
+            }
+        }
+    }
+
+    /// Stateful mock Pico FX1N PLC transport for end-to-end client tests.
+    struct MockFxPlc {
+        param_header: Vec<u8>,
+        program_mem: Vec<u8>,
+        rtc_bytes: [u8; FX_RTC_BYTE_LEN],
+        model_id: [u8; 2],
+        status: u8,
+        corrupt_readback_at: Option<(usize, u8)>,
+        ladder_write_len: usize,
+        flash_committed: bool,
+        rx_queue: VecDeque<u8>,
+        requests: Vec<Vec<u8>>,
+    }
+
+    impl MockFxPlc {
+        fn new(initial_program: &[u8]) -> Self {
+            let mut program_mem = vec![0xFF; FX_MAX_PROGRAM_BYTES];
+            program_mem[..initial_program.len()].copy_from_slice(initial_program);
+            let mut param_header = vec![0x00; FX_PARAM_HEADER_LEN];
+            param_header[0] = 0x08;
+            Self {
+                param_header,
+                program_mem,
+                rtc_bytes: FxRtcDateTime::default().to_bytes(),
+                model_id: [0x62, 0x66],
+                status: 0x00,
+                corrupt_readback_at: None,
+                ladder_write_len: 0,
+                flash_committed: false,
+                rx_queue: VecDeque::new(),
+                requests: Vec::new(),
+            }
+        }
+
+        fn push_reply_bytes(&mut self, data: &[u8]) {
+            let hex = encode_hex_upper(data);
+            let frame = encode_frame(hex.as_bytes());
+            self.rx_queue.extend(frame);
+        }
+    }
+
+    impl FxTransport for MockFxPlc {
+        fn write_all(&mut self, data: &[u8]) -> Result<(), FxError> {
+            self.requests.push(data.to_vec());
+            if data == [FX_ENQ] {
+                self.rx_queue.push_back(FX_ACK);
+                return Ok(());
+            }
+            let body = decode_frame(data)?;
+            let body_str = std::str::from_utf8(&body)
+                .map_err(|e| FxError::MalformedFrame(e.to_string()))?;
+
+            if body_str == "00E0202" {
+                let model = self.model_id;
+                self.push_reply_bytes(&model);
+            } else if body_str == "E0001C001" {
+                let st = [self.status];
+                self.push_reply_bytes(&st);
+            } else if body_str == "0024003" {
+                // X inputs 3 bytes LE at 0x0240 (X0, X1, X10, X27 ON = 0x0080_0103)
+                self.push_reply_bytes(&[0x03, 0x01, 0x80]);
+            } else if body_str == "0018002" {
+                // Y outputs 2 bytes LE at 0x0180 (Y0, Y2, Y17 ON = 0x8005)
+                self.push_reply_bytes(&[0x05, 0x80]);
+            } else if body_str == "0010008" {
+                // M0..M63 8 bytes at 0x0100
+                self.push_reply_bytes(&[0x05, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x01]);
+            } else if body_str == "0020002" {
+                // T0..T15 done bits 2 bytes LE at 0x0200 (T0, T2, T15 ON = 0x8005)
+                self.push_reply_bytes(&[0x05, 0x80]);
+            } else if body_str == "0100020" {
+                // T0..T15 current values 32 bytes (16 × u16 LE) at 0x1000
+                let mut buf = [0u8; 32];
+                for i in 0..16u16 {
+                    let val: u16 = match i {
+                        0 => 25,
+                        1 => 0x012C, // 300
+                        15 => 1000,
+                        _ => i * 10,
+                    };
+                    let le = val.to_le_bytes();
+                    buf[usize::from(i) * 2] = le[0];
+                    buf[usize::from(i) * 2 + 1] = le[1];
+                }
+                self.push_reply_bytes(&buf);
+            } else if body_str == "001E002" {
+                // C0..C15 done bits 2 bytes LE at 0x01E0 (C1, C3, C12 ON = 0x100A)
+                self.push_reply_bytes(&[0x0A, 0x10]);
+            } else if body_str == "00A0020" {
+                // C0..C15 current values 32 bytes (16 × u16 LE) at 0x0A00
+                let mut buf = [0u8; 32];
+                for i in 0..16u16 {
+                    let val: u16 = match i {
+                        0 => 7,
+                        2 => 0x0201, // 513
+                        15 => 4095,
+                        _ => i,
+                    };
+                    let le = val.to_le_bytes();
+                    buf[usize::from(i) * 2] = le[0];
+                    buf[usize::from(i) * 2 + 1] = le[1];
+                }
+                self.push_reply_bytes(&buf);
+            } else if body_str == "E00400020" {
+                // D0..D15 (32 bytes = 16 × i16 LE) at 0x4000
+                let mut buf = [0u8; 32];
+                for i in 0..16usize {
+                    let val: i16 = match i {
+                        0 => 1234,
+                        1 => -500,
+                        15 => i16::MAX,
+                        _ => (i as i16) * 100,
+                    };
+                    let le = val.to_le_bytes();
+                    buf[i * 2] = le[0];
+                    buf[i * 2 + 1] = le[1];
+                }
+                self.push_reply_bytes(&buf);
+            } else if body_str == "E00402020" {
+                // D16..D31 (32 bytes = 16 × i16 LE) at 0x4020
+                let mut buf = [0u8; 32];
+                for i in 0..16usize {
+                    let val: i16 = match i {
+                        0 => 2000,
+                        4 => -12345,
+                        15 => i16::MIN,
+                        _ => ((16 + i) as i16) * 10,
+                    };
+                    let le = val.to_le_bytes();
+                    buf[i * 2] = le[0];
+                    buf[i * 2 + 1] = le[1];
+                }
+                self.push_reply_bytes(&buf);
+            } else if body_str == "E000EF016" {
+                // D8120..D8130 (22 bytes = 11 × u16 LE) at 0x0EF0
+                let mut buf = [0u8; 22];
+                for i in 0..11usize {
+                    let val: u16 = match i {
+                        0 => 0x0C81, // D8120 comm format
+                        1 => 1,      // D8121 station number
+                        10 => 0x1234, // D8130
+                        _ => (8120 + i) as u16,
+                    };
+                    let le = val.to_le_bytes();
+                    buf[i * 2] = le[0];
+                    buf[i * 2 + 1] = le[1];
+                }
+                self.push_reply_bytes(&buf);
+            } else if body_str == "E8250E" {
+                // Force OFF M8037 (clear Forced STOP)
+                self.rx_queue.push_back(FX_ACK);
+            } else if body_str == "E7240E" {
+                // Force ON M8036 (Forced RUN)
+                self.status = 0x09;
+                self.rx_queue.push_back(FX_ACK);
+            } else if body_str == "E7250E" {
+                // Force ON M8037 (Forced STOP)
+                self.status = 0x00;
+                self.rx_queue.push_back(FX_ACK);
+            } else if body_str == "E7760E" || body_str == "E8760E" {
+                self.rx_queue.push_back(FX_ACK);
+            } else if body_str == "E70F0E" || body_str == "E80F0E" {
+                // Force ON / OFF M8015 (RTC clock stop / resume)
+                self.rx_queue.push_back(FX_ACK);
+            } else if body_str == "E000E1A0E" {
+                let rtc = self.rtc_bytes;
+                self.push_reply_bytes(&rtc);
+            } else if let Some(hex_payload) = body_str.strip_prefix("E100E1A0E") {
+                let payload = decode_hex(hex_payload.as_bytes())?;
+                assert_eq!(payload.len(), FX_RTC_BYTE_LEN);
+                self.rtc_bytes.copy_from_slice(&payload);
+                self.rx_queue.push_back(FX_ACK);
+            } else if body_str == "B" {
+                // Mirror Pico-PLC-FX1N firmware `save_ladder_file()` threshold (> 116 bytes).
+                if self.ladder_write_len > 116 {
+                    self.flash_committed = true;
+                }
+                self.ladder_write_len = 0;
+                self.rx_queue.push_back(FX_ACK);
+            } else if let Some(rest) = body_str.strip_prefix("E01") {
+                let addr = u16::from_str_radix(&rest[0..4], 16).unwrap();
+                let len = usize::from_str_radix(&rest[4..6], 16).unwrap();
+                if addr >= FX_PARAM_START_ADDR && addr < FX_PROGRAM_START_ADDR {
+                    let off = usize::from(addr - FX_PARAM_START_ADDR);
+                    let slice = self.param_header[off..off + len].to_vec();
+                    self.push_reply_bytes(&slice);
+                } else {
+                    let off = usize::from(addr - FX_PROGRAM_START_ADDR);
+                    let mut slice = self.program_mem[off..off + len].to_vec();
+                    if let Some((bad_off, bad_val)) = self.corrupt_readback_at {
+                        if bad_off >= off && bad_off < off + len {
+                            slice[bad_off - off] = bad_val;
+                        }
+                    }
+                    self.push_reply_bytes(&slice);
+                }
+            } else if let Some(rest) = body_str.strip_prefix("E11") {
+                let addr = u16::from_str_radix(&rest[0..4], 16).unwrap();
+                let len = usize::from_str_radix(&rest[4..6], 16).unwrap();
+                let payload = decode_hex(rest[6..].as_bytes())?;
+                assert_eq!(payload.len(), len);
+                if addr >= FX_PARAM_START_ADDR && addr < FX_PROGRAM_START_ADDR {
+                    let off = usize::from(addr - FX_PARAM_START_ADDR);
+                    self.param_header[off..off + len].copy_from_slice(&payload);
+                } else {
+                    let off = usize::from(addr - FX_PROGRAM_START_ADDR);
+                    self.program_mem[off..off + len].copy_from_slice(&payload);
+                }
+                self.ladder_write_len += len;
+                self.rx_queue.push_back(FX_ACK);
+            } else {
+                self.rx_queue.push_back(FX_NAK);
+            }
+            Ok(())
+        }
+
+        fn read_some(&mut self, buf: &mut [u8]) -> Result<usize, FxError> {
+            let mut n = 0;
+            while n < buf.len() {
+                if let Some(b) = self.rx_queue.pop_front() {
+                    buf[n] = b;
+                    n += 1;
+                } else {
+                    break;
+                }
+            }
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn checksum_and_frame_match_doc_examples() {
+        // Read D0 request: 02 30 31 30 30 30 30 32 03 35 36
+        let req = encode_frame(b"0100002");
+        assert_eq!(
+            req,
+            vec![0x02, 0x30, 0x31, 0x30, 0x30, 0x30, 0x30, 0x32, 0x03, 0x35, 0x36]
+        );
+        assert_eq!(compute_checksum(b"0100002"), 0x56);
+        assert_eq!(decode_frame(&req).unwrap(), b"0100002");
+
+        // Reply: 02 30 30 30 30 03 43 33
+        let reply = vec![0x02, 0x30, 0x30, 0x30, 0x30, 0x03, 0x43, 0x33];
+        assert_eq!(compute_checksum(b"0000"), 0xC3);
+        let body = decode_frame(&reply).unwrap();
+        assert_eq!(body, b"0000");
+        assert_eq!(decode_hex(&body).unwrap(), vec![0x00, 0x00]);
+    }
+
+    #[test]
+    fn program_read_and_write_bodies_match_doc_examples() {
+        let initial = [0x00, 0x24, 0x00, 0xC5, 0x0F, 0x00];
+        let plc = MockFxPlc::new(&initial);
+        let mut client = FxClient::new(plc);
+
+        let read = client.read_program(0, 6).unwrap();
+        assert_eq!(read, initial);
+        // Verify exact request frame body: E01805C06
+        assert_eq!(client.transport().requests[0], vec![FX_ENQ]);
+        assert_eq!(client.transport().requests[1], encode_frame(b"E01805C06"));
+
+        let report = client.write_program_checked(&initial).unwrap();
+        assert_eq!(report.bytes_written, 6);
+        assert!(report.warnings.is_empty());
+        assert!(report.backup.is_some());
+
+        // Verify GX Works2 write sequence order:
+        // E7760E -> E11 header (0x8000) -> E11 program (0x805C, padded to 32 B with 0xFF) -> E8760E -> B
+        let expected_unlock = encode_frame(b"E7760E");
+        let mut expected_header_chunk0 = vec![0x00; 32];
+        expected_header_chunk0[0] = 0x08;
+        let expected_header_write = encode_frame(
+            format!("E11800020{}", encode_hex_upper(&expected_header_chunk0)).as_bytes(),
+        );
+        let mut expected_padded_prog = initial.to_vec();
+        expected_padded_prog.resize(FX_MIN_FLASH_WRITE_LEN, 0xFF);
+        let expected_prog_write = encode_frame(
+            format!("E11805C20{}", encode_hex_upper(&expected_padded_prog)).as_bytes(),
+        );
+        let expected_commit_1 = encode_frame(b"E8760E");
+        let expected_commit_2 = encode_frame(b"B");
+
+        let reqs = &client.transport().requests;
+        let idx_unlock = reqs
+            .iter()
+            .position(|r| r == &expected_unlock)
+            .expect("expected E7760E unlock frame to be sent");
+        let idx_header = reqs
+            .iter()
+            .position(|r| r == &expected_header_write)
+            .expect("expected E11 header write at 0x8000 to be sent");
+        let idx_write = reqs
+            .iter()
+            .position(|r| r == &expected_prog_write)
+            .expect("expected 32-byte FF-padded E11 program write at 0x805C to be sent");
+        let idx_commit_1 = reqs
+            .iter()
+            .position(|r| r == &expected_commit_1)
+            .expect("expected E8760E commit frame to be sent");
+        let idx_commit_2 = reqs
+            .iter()
+            .position(|r| r == &expected_commit_2)
+            .expect("expected B commit frame to be sent");
+
+        assert!(
+            idx_unlock < idx_header
+                && idx_header < idx_write
+                && idx_write < idx_commit_1
+                && idx_commit_1 < idx_commit_2,
+            "expected E7760E ({idx_unlock}) < E11 0x8000 ({idx_header}) < E11 0x805C ({idx_write}) < E8760E ({idx_commit_1}) < B ({idx_commit_2})"
+        );
+        assert!(
+            client.transport().flash_committed,
+            "expected LittleFS flash_committed to be true (92 + 32 = 124 > 116 bytes)"
+        );
+    }
+
+    #[test]
+    fn partial_frame_assembly_succeeds() {
+        // Reply for read_d0: ACK, then STX "3412" ETX <ck> split across 1-2 byte reads
+        // Value 0x1234 LE -> bytes [0x34, 0x12] -> ASCII "3412"
+        let reply = encode_frame(b"3412");
+        let transport = ScriptedTransport::new(vec![
+            Ok(vec![FX_ACK]),
+            Ok(vec![]), // transient empty read
+            Ok(reply[0..2].to_vec()),
+            Ok(reply[2..5].to_vec()),
+            Ok(reply[5..].to_vec()),
+        ]);
+        let mut client = FxClient::new(transport);
+        let d0 = client.read_d0().unwrap();
+        assert_eq!(d0, 0x1234);
+    }
+
+    #[test]
+    fn handles_nak_timeout_and_disconnect() {
+        // NAK on handshake
+        let mut client = FxClient::new(ScriptedTransport::new(vec![Ok(vec![FX_NAK])]));
+        assert_eq!(client.handshake(), Err(FxError::Nak));
+
+        // NAK on framed data reply
+        let mut client = FxClient::new(ScriptedTransport::new(vec![
+            Ok(vec![FX_ACK]),
+            Ok(vec![FX_NAK]),
+        ]));
+        assert_eq!(client.read_d0(), Err(FxError::Nak));
+
+        // Timeout after max_empty_reads
+        let mut client = FxClient::with_max_empty_reads(ScriptedTransport::new(vec![]), 3);
+        assert_eq!(client.handshake(), Err(FxError::Timeout));
+
+        // Disconnect propagated
+        let mut client = FxClient::new(ScriptedTransport::new(vec![Err(FxError::Disconnected)]));
+        assert_eq!(client.handshake(), Err(FxError::Disconnected));
+    }
+
+    #[test]
+    fn rejects_invalid_ascii_wrong_checksum_and_unexpected_length() {
+        // Wrong checksum
+        let mut bad_ck = encode_frame(b"0000");
+        *bad_ck.last_mut().unwrap() = b'4'; // C4 instead of C3
+        assert_eq!(
+            decode_frame(&bad_ck),
+            Err(FxError::ChecksumMismatch {
+                expected: 0xC3,
+                actual: 0xC4
+            })
+        );
+
+        // Invalid ASCII hex in payload
+        let invalid_hex_frame = encode_frame(b"00ZZ");
+        let mut client = FxClient::new(ScriptedTransport::new(vec![
+            Ok(vec![FX_ACK]),
+            Ok(invalid_hex_frame),
+        ]));
+        assert!(matches!(
+            client.read_d0(),
+            Err(FxError::MalformedFrame(_))
+        ));
+
+        // Unexpected length (returns 3 bytes when 2 expected)
+        let three_bytes_frame = encode_frame(b"010203");
+        let mut client = FxClient::new(ScriptedTransport::new(vec![
+            Ok(vec![FX_ACK]),
+            Ok(three_bytes_frame),
+        ]));
+        assert_eq!(
+            client.read_d0(),
+            Err(FxError::UnexpectedLength {
+                expected: 2,
+                actual: 3
+            })
+        );
+    }
+
+    #[test]
+    fn control_ack_vs_framed_data_and_request_run_stop() {
+        let plc = MockFxPlc::new(&[0x0F, 0x00]);
+        let mut client = FxClient::new(plc);
+
+        assert_eq!(client.read_status().unwrap(), FxStatus::Stop);
+
+        let st = client.request_run().unwrap();
+        assert_eq!(st, FxStatus::Run);
+        assert!(st.is_running());
+
+        // Verify E8250E + E7240E + E0001C001 frames were sent in order
+        let reqs = &client.transport().requests;
+        let idx_e825 = reqs.iter().position(|r| r == &encode_frame(b"E8250E")).unwrap();
+        let idx_e724 = reqs.iter().position(|r| r == &encode_frame(b"E7240E")).unwrap();
+        assert!(idx_e825 < idx_e724);
+
+        // Request STOP (E7250E + E0001C001 -> 0x00 -> FxStatus::Stop)
+        let st_stop = client.request_stop().unwrap();
+        assert_eq!(st_stop, FxStatus::Stop);
+        assert!(!st_stop.is_running());
+        assert!(client
+            .transport()
+            .requests
+            .iter()
+            .any(|r| r == &encode_frame(b"E7250E")));
+    }
+
+    #[test]
+    fn poll_inputs_and_outputs_read_verified_fx1n_addresses() {
+        let plc = MockFxPlc::new(&[0x0F, 0x00]);
+        let mut client = FxClient::new(plc);
+
+        let x = client.poll_inputs().unwrap();
+        assert_eq!(x, 0x0080_0103); // X0 (bit 0), X1 (bit 1), X10 (bit 8), X27 (bit 23)
+        assert!(client
+            .transport()
+            .requests
+            .iter()
+            .any(|r| r == &encode_frame(b"0024003")));
+
+        let y = client.poll_outputs().unwrap();
+        assert_eq!(y, 0x8005); // Y0 (bit 0), Y2 (bit 2), Y17 (bit 15)
+        assert!(client
+            .transport()
+            .requests
+            .iter()
+            .any(|r| r == &encode_frame(b"0018002")));
+    }
+
+    #[test]
+    fn poll_markers_reads_m0_to_m63() {
+        let plc = MockFxPlc::new(&[0x0F, 0x00]);
+        let mut client = FxClient::new(plc);
+
+        let m = client.poll_markers().unwrap();
+        assert_eq!(m, [0x05, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x01]);
+        assert!(client
+            .transport()
+            .requests
+            .iter()
+            .any(|r| r == &encode_frame(b"0010008")));
+    }
+
+    #[test]
+    fn status_decoding_maps_run_stop_and_unknown() {
+        assert_eq!(FxStatus::from_byte(0x09), FxStatus::Run);
+        assert!(FxStatus::from_byte(0x09).is_running());
+        assert_eq!(FxStatus::from_byte(0x09).label(), "RUN");
+
+        assert_eq!(FxStatus::from_byte(0x00), FxStatus::Stop);
+        assert!(!FxStatus::from_byte(0x00).is_running());
+        assert_eq!(FxStatus::from_byte(0x00).label(), "STOP");
+
+        assert_eq!(FxStatus::from_byte(0x0A), FxStatus::Stop);
+        assert!(!FxStatus::from_byte(0x0A).is_running());
+        assert_eq!(FxStatus::from_byte(0x0A).label(), "STOP");
+
+        assert_eq!(FxStatus::from_byte(0x01), FxStatus::Unknown(0x01));
+        assert!(!FxStatus::from_byte(0x01).is_running());
+        assert_eq!(FxStatus::from_byte(0x01).label(), "UNKNOWN (0x01)");
+
+        assert_eq!(FxStatus::from_byte(0xFF), FxStatus::Unknown(0xFF));
+        assert_eq!(FxStatus::from_byte(0xFF).label(), "UNKNOWN (0xFF)");
+    }
+
+    #[test]
+    fn offset_bounds_and_overflow_checks() {
+        let plc = MockFxPlc::new(&[0x0F, 0x00]);
+        let mut client = FxClient::new(plc);
+
+        // Out of FX_MAX_PROGRAM_BYTES bounds
+        assert_eq!(
+            client.read_program(4000, 1),
+            Err(FxError::AddressOutOfRange)
+        );
+        assert_eq!(
+            client.read_program(3990, 20),
+            Err(FxError::AddressOutOfRange)
+        );
+        assert_eq!(
+            client.read_program(u16::MAX, 2),
+            Err(FxError::AddressOutOfRange)
+        );
+        // read_bytes rejects 0 and > 32
+        assert_eq!(client.read_bytes(0x0080, 0), Err(FxError::AddressOutOfRange));
+        assert_eq!(
+            client.read_bytes(0x0080, 33),
+            Err(FxError::AddressOutOfRange)
+        );
+    }
+
+    #[test]
+    fn write_program_checked_detects_readback_mismatch_and_invalid_programs() {
+        let mut plc = MockFxPlc::new(&[0x0F, 0x00]);
+        plc.corrupt_readback_at = Some((2, 0xFF));
+        let mut client = FxClient::new(plc);
+
+        let prog = [0x00, 0x24, 0x00, 0xC5, 0x0F, 0x00];
+        assert_eq!(
+            client.write_program_checked(&prog),
+            Err(FxError::WriteVerifyMismatch {
+                offset: 2,
+                expected: 0x00,
+                actual: 0xFF
+            })
+        );
+
+        // Missing END
+        assert!(matches!(
+            client.write_program_checked(&[0x00, 0x24, 0x00, 0xC5]),
+            Err(FxError::InvalidProgram(_))
+        ));
+        // Odd length
+        assert!(matches!(
+            client.write_program_checked(&[0x0F, 0x00, 0x00]),
+            Err(FxError::InvalidProgram(_))
+        ));
+        // Empty
+        assert!(matches!(
+            client.write_program_checked(&[]),
+            Err(FxError::InvalidProgram(_))
+        ));
+    }
+
+    #[test]
+    fn read_program_until_end_truncates_at_end_word() {
+        let prog = [0x00, 0x24, 0x00, 0xC5, 0x0F, 0x00];
+        let plc = MockFxPlc::new(&prog);
+        let mut client = FxClient::new(plc);
+
+        let uploaded = client.read_program_until_end(128).unwrap();
+        assert_eq!(uploaded, prog);
+    }
+
+    #[test]
+    fn parameter_header_decode_edit_hex_roundtrip_and_validation() {
+        // Real GX Works2 92-byte header: 2000 steps, "PROJECTTEST", M500..1023, S500..999,
+        // C16 100..199, C32 220..255, D200..511, 0x50 = 0x83
+        let mut gx_raw = [0u8; FX_PARAM_HEADER_LEN];
+        gx_raw[0x00] = 0x02;
+        gx_raw[0x08..0x10].fill(0x20);
+        gx_raw[0x20] = 0x69;
+        gx_raw[0x21..0x2C].copy_from_slice(b"PROJECTTEST");
+        gx_raw[0x30..0x34].copy_from_slice(&[0xF4, 0x09, 0xFF, 0x0B]);
+        gx_raw[0x34..0x38].copy_from_slice(&[0xF4, 0x01, 0xE7, 0x03]);
+        gx_raw[0x38..0x3C].copy_from_slice(&[0x64, 0x0E, 0xC7, 0x0E]);
+        gx_raw[0x3C..0x40].copy_from_slice(&[0xDC, 0x0E, 0xFF, 0x0E]);
+        gx_raw[0x40..0x44].copy_from_slice(&[0x90, 0x01, 0xFE, 0x03]);
+        gx_raw[0x50] = 0x83;
+
+        let mut hdr = FxParameterHeader::from_bytes(&gx_raw).unwrap();
+        assert_eq!(hdr.memory_capacity(), Some(FxMemoryCapacity::Steps2000));
+        assert_eq!(hdr.project_title(), "PROJECTTEST");
+        assert_eq!(hdr.latch_m(), (500, 1023));
+        assert_eq!(hdr.latch_s(), (500, 999));
+        assert_eq!(hdr.latch_c16(), (100, 199));
+        assert_eq!(hdr.latch_c32(), (220, 255));
+        assert_eq!(hdr.latch_d(), (200, 511));
+        assert!(hdr.validate().unwrap().is_empty());
+
+        // Modify fields and verify untouched bytes (like 0x50 = 0x83) remain preserved
+        hdr.set_memory_capacity(FxMemoryCapacity::Steps8000);
+        hdr.set_project_title("FX3U_LINE1");
+        hdr.set_latch_m(100, 500);
+        hdr.set_latch_s(200, 499);
+        hdr.set_latch_c16(50, 150);
+        hdr.set_latch_c32(200, 235);
+        hdr.set_latch_d(128, 400);
+        assert_eq!(hdr.raw[0x50], 0x83);
+        assert_eq!(hdr.project_title(), "FX3U_LINE1");
+        assert_eq!(hdr.latch_m(), (100, 500));
+        assert_eq!(hdr.latch_s(), (200, 499));
+        assert_eq!(hdr.latch_c16(), (50, 150));
+        assert_eq!(hdr.latch_c32(), (200, 235));
+        assert_eq!(hdr.latch_d(), (128, 400));
+
+        // > 2000 steps returns warning
+        let warns = hdr.validate().unwrap();
+        assert_eq!(warns.len(), 1);
+        assert!(warns[0].contains("2000 steps"));
+
+        // Hex round-trip
+        let hex = hdr.to_hex_string();
+        let parsed = FxParameterHeader::from_hex_string(&hex).unwrap();
+        assert_eq!(parsed, hdr);
+
+        // Reject boot-unsafe capacity bytes 0x00 and 0x20
+        let mut bad0 = hdr.clone();
+        bad0.raw[0] = 0x00;
+        assert!(bad0.validate().is_err());
+
+        let mut bad20 = hdr.clone();
+        bad20.raw[0] = 0x20;
+        assert!(bad20.validate().is_err());
+
+        // Reject inverted latch range
+        let mut inv = FxParameterHeader::default_fx3u();
+        inv.set_latch_d(300, 100);
+        assert!(inv.validate().is_err());
+    }
+
+    #[test]
+    fn write_parameter_header_checked_preserves_ladder_and_commits_flash() {
+        let initial_prog = [0x00, 0x24, 0x00, 0xC5, 0x0F, 0x00];
+        let plc = MockFxPlc::new(&initial_prog);
+        let mut client = FxClient::new(plc);
+
+        let mut custom = FxParameterHeader::default_fx3u();
+        custom.set_project_title("PLANT_A");
+        custom.set_latch_d(250, 500);
+
+        client.write_parameter_header_checked(&custom).unwrap();
+        assert!(
+            client.transport().flash_committed,
+            "write_parameter_header_checked must trigger LittleFS flash commit (> 116 bytes)"
+        );
+
+        let readback_hdr = client.read_parameter_header().unwrap();
+        assert_eq!(readback_hdr, custom);
+
+        let readback_prog = client.read_program(0, initial_prog.len()).unwrap();
+        assert_eq!(readback_prog, initial_prog);
+    }
+
+    #[test]
+    fn rtc_encode_decode_validation_and_weekday() {
+        let rtc = FxRtcDateTime {
+            second: 9,
+            minute: 6,
+            hour: 21,
+            day: 26,
+            month: 11,
+            year: 26,
+            weekday: FxRtcDateTime::compute_weekday(2026, 11, 26),
+        };
+        assert_eq!(rtc.weekday, 4); // Thu
+        assert_eq!(FxRtcDateTime::weekday_name(rtc.weekday), "Thu");
+        assert_eq!(rtc.format_display(), "2026-11-26 (Thu) 21:06:09");
+        assert!(rtc.validate().is_ok());
+
+        // Leap year checks
+        assert_eq!(FxRtcDateTime::days_in_month(2024, 2), 29);
+        assert_eq!(FxRtcDateTime::days_in_month(2026, 2), 28);
+        assert_eq!(FxRtcDateTime::days_in_month(2000, 2), 29);
+        assert_eq!(FxRtcDateTime::days_in_month(2100, 2), 28);
+
+        // Round-trip 14-byte LE encoding
+        let raw = rtc.to_bytes();
+        assert_eq!(raw.len(), FX_RTC_BYTE_LEN);
+        assert_eq!(FxRtcDateTime::from_bytes(&raw).unwrap(), rtc);
+
+        // Invalid date (Feb 29 on non-leap year 2026)
+        let bad_feb = FxRtcDateTime {
+            day: 29,
+            month: 2,
+            year: 26,
+            ..rtc
+        };
+        assert!(bad_feb.validate().is_err());
+
+        // Invalid hour / second / weekday
+        assert!(FxRtcDateTime { hour: 24, ..rtc }.validate().is_err());
+        assert!(FxRtcDateTime { second: 60, ..rtc }.validate().is_err());
+        assert!(FxRtcDateTime { weekday: 7, ..rtc }.validate().is_err());
+    }
+
+    #[test]
+    fn read_and_write_rtc_checked_with_m8015_handshake() {
+        let plc = MockFxPlc::new(&[0x0F, 0x00]);
+        let mut client = FxClient::new(plc);
+
+        let target = FxRtcDateTime {
+            second: 42,
+            minute: 15,
+            hour: 14,
+            day: 26,
+            month: 11,
+            year: 26,
+            weekday: 4,
+        };
+
+        let readback = client.write_rtc_checked(&target).unwrap();
+        assert_eq!(readback, target);
+
+        let reread = client.read_rtc().unwrap();
+        assert_eq!(reread, target);
+
+        // Verify exact M8015 handshake order: E70F0E -> E100E1A0E<28 hex> -> E80F0E -> E000E1A0E
+        let reqs = &client.transport().requests;
+        let idx_stop = reqs
+            .iter()
+            .position(|r| r == &encode_frame(b"E70F0E"))
+            .expect("expected E70F0E (Force ON M8015)");
+        let expected_write = encode_frame(
+            format!("E100E1A0E{}", encode_hex_upper(&target.to_bytes())).as_bytes(),
+        );
+        let idx_write = reqs
+            .iter()
+            .position(|r| r == &expected_write)
+            .expect("expected E100E1A0E<28 hex> write frame");
+        let idx_resume = reqs
+            .iter()
+            .position(|r| r == &encode_frame(b"E80F0E"))
+            .expect("expected E80F0E (Force OFF M8015)");
+        let idx_read = reqs
+            .iter()
+            .position(|r| r == &encode_frame(b"E000E1A0E"))
+            .expect("expected E000E1A0E readback frame");
+
+        assert!(
+            idx_stop < idx_write && idx_write < idx_resume && idx_resume < idx_read,
+            "expected E70F0E ({idx_stop}) < E100E1A0E ({idx_write}) < E80F0E ({idx_resume}) < E000E1A0E ({idx_read})"
+        );
+    }
+
+    #[test]
+    fn poll_timer_and_counter_frames_and_le_decoding() {
+        let plc = MockFxPlc::new(&[0x0F, 0x00]);
+        let mut client = FxClient::new(plc);
+
+        let t_contacts = client.poll_timer_contacts().unwrap();
+        assert_eq!(t_contacts, 0x8005);
+
+        let t_vals = client.poll_timer_values().unwrap();
+        assert_eq!(t_vals[0], 25);
+        assert_eq!(t_vals[1], 300);
+        assert_eq!(t_vals[5], 50);
+        assert_eq!(t_vals[15], 1000);
+
+        let c_contacts = client.poll_counter_contacts().unwrap();
+        assert_eq!(c_contacts, 0x100A);
+
+        let c_vals = client.poll_counter_values().unwrap();
+        assert_eq!(c_vals[0], 7);
+        assert_eq!(c_vals[2], 513);
+        assert_eq!(c_vals[5], 5);
+        assert_eq!(c_vals[15], 4095);
+
+        let reqs = &client.transport().requests;
+        assert_eq!(reqs[0], vec![FX_ENQ]);
+        assert_eq!(reqs[1], encode_frame(b"0020002"));
+        assert_eq!(reqs[2], vec![FX_ENQ]);
+        assert_eq!(reqs[3], encode_frame(b"0100020"));
+        assert_eq!(reqs[4], vec![FX_ENQ]);
+        assert_eq!(reqs[5], encode_frame(b"001E002"));
+        assert_eq!(reqs[6], vec![FX_ENQ]);
+        assert_eq!(reqs[7], encode_frame(b"00A0020"));
+    }
+
+    #[test]
+    fn poll_data_and_special_comm_registers_frames_and_le_decoding() {
+        let plc = MockFxPlc::new(&[0x0F, 0x00]);
+        let mut client = FxClient::new(plc);
+
+        let d = client.poll_data_registers().unwrap();
+        assert_eq!(d[0], 1234);
+        assert_eq!(d[1], -500);
+        assert_eq!(d[5], 500);
+        assert_eq!(d[15], i16::MAX);
+        assert_eq!(d[16], 2000);
+        assert_eq!(d[20], -12345);
+        assert_eq!(d[25], 250);
+        assert_eq!(d[31], i16::MIN);
+
+        let comm = client.poll_special_comm_registers().unwrap();
+        assert_eq!(comm[0], 0x0C81); // D8120
+        assert_eq!(comm[1], 1);      // D8121
+        assert_eq!(comm[5], 8125);   // D8125
+        assert_eq!(comm[10], 0x1234); // D8130
+
+        let reqs = &client.transport().requests;
+        assert_eq!(reqs[0], vec![FX_ENQ]);
+        assert_eq!(reqs[1], encode_frame(b"E00400020"));
+        assert_eq!(reqs[2], vec![FX_ENQ]);
+        assert_eq!(reqs[3], encode_frame(b"E00402020"));
+        assert_eq!(reqs[4], vec![FX_ENQ]);
+        assert_eq!(reqs[5], encode_frame(b"E000EF016"));
+    }
+}

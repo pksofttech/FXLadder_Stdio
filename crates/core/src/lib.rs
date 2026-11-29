@@ -1,0 +1,35 @@
+pub mod document;
+pub mod fx_compiler;
+pub mod fx_protocol;
+pub mod il_format;
+pub use il_format as ld_format;
+pub mod ladder;
+pub mod plc_state;
+pub mod shape;
+pub mod simulation;
+pub mod validator;
+
+pub use document::Document;
+pub use fx_compiler::{compile_ladder_to_fx, decompile_fx_to_ladder, FxCompiledProgram};
+pub use fx_protocol::{
+    FxClient, FxError, FxMemoryCapacity, FxParameterHeader, FxProgramBackup, FxRtcDateTime,
+    FxStatus, FxTransport, FxWriteReport, FX_MAX_CHUNK_BYTES, FX_MAX_PROGRAM_BYTES,
+    FX_MIN_FLASH_WRITE_LEN, FX_PARAM_HEADER_LEN, FX_PARAM_START_ADDR, FX_PROGRAM_START_ADDR,
+    FX_RTC_BYTE_LEN, FX_RTC_START_ADDR,
+};
+pub use il_format::{IlParser, LdParser};
+pub use ladder::{
+    parse_int_literal, CoilMode, CoilStyle, ContactMode, ContactStyle, FbParams, FxFuncCategory,
+    FxFuncOp, FxFuncParams, GlobalSymbolTable, IOPortMapping, IecVarEntry, InsertPosition,
+    LadderElement, LadderProgram, Rung, SchematicStyle, SymbolRecord, TypeTag,
+};
+pub use plc_state::{
+    format_address, parse_direct_address, PlcSerialCommand, PlcStatusSnapshot,
+};
+pub use shape::{ColorRgb, Point2D, Shape, ShapeKind};
+pub use simulation::{PlcSimulator, SimState};
+pub use validator::{
+    branch_contains_any_coil, is_parallel_output_branch, is_structural_topology_rule,
+    validate_program, ProgramValidationReport, ValidationIssue, ValidationPolicy,
+    ValidationSeverity,
+};

@@ -1,0 +1,2825 @@
+use egui::{Color32, CornerRadius, RichText, Stroke, Ui, Vec2};
+use crate::app::{CanvasApp, WatchDisplayFormat, WorkMode};
+use crate::theme::ThemePalette;
+use fxladder_core::{
+    CoilMode, ContactMode, FxFuncOp, FxFuncParams, TypeTag,
+};
+
+fn rp_card(palette: ThemePalette) -> egui::Frame {
+    egui::Frame::new()
+        .fill(palette.card_bg)
+        .stroke(Stroke::new(1.0, palette.card_border))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(8, 6))
+}
+
+pub fn render_collapsed_rail(ui: &mut Ui, app: &mut CanvasApp) {
+    let palette = app.theme.palette();
+    let has_forces = !app.doc.simulator.forced_bits.is_empty();
+
+    ui.vertical_centered(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.spacing_mut().button_padding = Vec2::new(2.0, 2.0);
+
+        let expand_btn = egui::Button::new(
+            RichText::new("«")
+                .strong()
+                .size(13.0)
+                .color(palette.text_primary),
+        )
+        .fill(palette.pill_bg)
+        .stroke(Stroke::new(1.0, palette.card_border))
+        .min_size(Vec2::new(26.0, 24.0))
+        .corner_radius(CornerRadius::same(4));
+
+        if ui
+            .add(expand_btn)
+            .on_hover_text("Expand Right Panel (Ctrl+Shift+B)")
+            .clicked()
+        {
+            app.toggle_right_panel();
+        }
+
+        ui.separator();
+
+        let quick_tabs: [(&str, u8, Color32, &str); 4] = [
+            ("Prp", 0, palette.accent_heading, "Open Properties Inspector"),
+            (
+                "I/O",
+                2,
+                if has_forces {
+                    palette.accent_warn
+                } else {
+                    palette.accent_heading
+                },
+                "Open I/O Monitor",
+            ),
+            (
+                "Sys",
+                3,
+                palette.accent_heading,
+                "Open Special Relays & Registers",
+            ),
+            ("Wch", 4, palette.accent_heading, "Open Watch Table"),
+        ];
+
+        for (label, tab_id, accent, tooltip) in quick_tabs {
+            let is_active = app.right_panel_tab == tab_id;
+            let fill = if is_active {
+                palette.tab_selected_bg
+            } else {
+                palette.pill_bg
+            };
+            let stroke = if is_active {
+                Stroke::new(1.0, accent)
+            } else if tab_id == 2 && has_forces {
+                Stroke::new(1.0, palette.accent_warn)
+            } else {
+                Stroke::new(1.0, palette.card_border)
+            };
+            let text_col = if is_active {
+                palette.text_primary
+            } else if tab_id == 2 && has_forces {
+                palette.accent_warn
+            } else {
+                palette.rung_text_dim
+            };
+
+            let btn = egui::Button::new(
+                RichText::new(label)
+                    .monospace()
+                    .strong()
+                    .size(9.5)
+                    .color(text_col),
+            )
+            .fill(fill)
+            .stroke(stroke)
+            .min_size(Vec2::new(28.0, 24.0))
+            .corner_radius(CornerRadius::same(4));
+
+            if ui.add(btn).on_hover_text(tooltip).clicked() {
+                app.right_panel_tab = tab_id;
+                app.show_right_panel = true;
+                app.save_settings();
+            }
+        }
+    });
+}
+
+pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
+    let palette = app.theme.palette();
+    let sim_active = app.doc.simulator.is_active();
+
+    // -------------------------------------------------------------------------
+    // Top Navigation: Theme-Aware Compact Segmented Tab Bar
+    // -------------------------------------------------------------------------
+    let has_elem_sel = app.doc.selected_element_id.is_some() || !app.doc.selected_element_ids.is_empty();
+    let has_rung_sel = app.doc.selected_rung_idx.is_some();
+    let has_forces = !app.doc.simulator.forced_bits.is_empty();
+    let in_count = app.doc.program.io_mappings.iter().filter(|m| m.is_input).count();
+    let out_count = app.doc.program.io_mappings.iter().filter(|m| !m.is_input).count();
+    let watch_count = app.watch_rows.len();
+
+    egui::Frame::new()
+        .fill(if palette.is_light() {
+            Color32::from_rgb(228, 233, 241)
+        } else {
+            palette.pill_bg
+        })
+        .corner_radius(CornerRadius::same(6))
+        .stroke(Stroke::new(1.0, palette.card_border.gamma_multiply(0.6)))
+        .inner_margin(egui::Margin::symmetric(3, 3))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().button_padding = Vec2::new(5.0, 3.0);
+
+            let tab_btn = |ui: &mut Ui,
+                           label: &str,
+                           active: bool,
+                           accent: Color32,
+                           inactive_tint: Option<Color32>,
+                           hover: &str|
+             -> bool {
+                let fill = if active {
+                    palette.tab_selected_bg
+                } else {
+                    Color32::TRANSPARENT
+                };
+                let stroke = if active {
+                    Stroke::new(1.0, accent)
+                } else {
+                    Stroke::NONE
+                };
+                let text_col = if active {
+                    palette.text_primary
+                } else {
+                    inactive_tint.unwrap_or(palette.rung_text_dim)
+                };
+                let btn = egui::Button::new(
+                    RichText::new(label).size(11.0).strong().color(text_col),
+                )
+                .fill(fill)
+                .stroke(stroke)
+                .corner_radius(CornerRadius::same(4));
+                ui.add(btn).on_hover_text(hover).clicked()
+            };
+
+            ui.horizontal(|ui| {
+                let prop_label = if has_elem_sel || has_rung_sel {
+                    "Props ●"
+                } else {
+                    "Props"
+                };
+                if tab_btn(
+                    ui,
+                    prop_label,
+                    app.right_panel_tab == 0,
+                    palette.accent_heading,
+                    if has_elem_sel || has_rung_sel {
+                        Some(palette.accent_heading)
+                    } else {
+                        None
+                    },
+                    "Element & Network Properties",
+                ) {
+                    app.right_panel_tab = 0;
+                }
+
+                let io_accent = if has_forces {
+                    palette.accent_warn
+                } else {
+                    palette.accent_heading
+                };
+                let io_hover = format!(
+                    "I/O Monitor ({} In / {} Out, Process Image)",
+                    in_count, out_count
+                );
+                if tab_btn(
+                    ui,
+                    "I/O",
+                    app.right_panel_tab == 2,
+                    io_accent,
+                    if has_forces { Some(palette.accent_warn) } else { None },
+                    &io_hover,
+                ) {
+                    app.right_panel_tab = 2;
+                }
+
+                if tab_btn(
+                    ui,
+                    "Sys",
+                    app.right_panel_tab == 3,
+                    palette.accent_heading,
+                    None,
+                    "FX3U Special Relays (M8000–M8031) & Special Registers (D8000–D8031)",
+                ) {
+                    app.right_panel_tab = 3;
+                }
+
+                let watch_label = format!("Watch ({})", watch_count);
+                if tab_btn(
+                    ui,
+                    &watch_label,
+                    app.right_panel_tab == 4,
+                    palette.accent_heading,
+                    None,
+                    "Real-time Data Watch Table",
+                ) {
+                    app.right_panel_tab = 4;
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let collapse_btn = egui::Button::new(
+                        RichText::new("»")
+                            .strong()
+                            .size(12.0)
+                            .color(palette.text_primary),
+                    )
+                    .fill(palette.card_bg)
+                    .stroke(Stroke::new(1.0, palette.card_border))
+                    .min_size(Vec2::new(20.0, 20.0))
+                    .corner_radius(CornerRadius::same(4));
+                    if ui
+                        .add(collapse_btn)
+                        .on_hover_text("Collapse Right Panel (Ctrl+Shift+B)")
+                        .clicked()
+                    {
+                        app.toggle_right_panel();
+                    }
+                });
+            });
+        });
+
+    ui.add_space(3.0);
+    ui.separator();
+
+    // -------------------------------------------------------------------------
+    // Simulator Modbus Mode Control Bar (Factory I/O Modbus TCP Bridge)
+    // -------------------------------------------------------------------------
+    if app.work_mode == WorkMode::Simulator {
+        let fio_running = app.factory_io_bridge.is_running();
+        let (fio_connected, fio_listening, fio_status_detail) = app
+            .factory_io_bridge
+            .shared()
+            .lock()
+            .map(|g| (g.connected, g.listening, g.status_text.clone()))
+            .unwrap_or((false, false, "Disconnected".to_string()));
+        let (led_col, status_tag) = if fio_running && fio_connected {
+            (palette.accent_ok, "Connected")
+        } else if fio_running && fio_listening {
+            (palette.accent_warn, "Listening")
+        } else if fio_running {
+            (palette.accent_warn, "Connecting")
+        } else {
+            (palette.accent_heading, "Idle")
+        };
+        let border_col = if fio_running {
+            led_col.gamma_multiply(0.65)
+        } else if app.show_factory_io_dialog {
+            palette.accent_heading.gamma_multiply(0.65)
+        } else {
+            palette.card_border
+        };
+        let tooltip = format!(
+            "Modbus Mode — Modbus TCP Simulator Bridge ({})\nEndpoint: {}:{} · Status: {}\nClick to configure & monitor",
+            app.factory_io_cfg.role.short_label(),
+            app.factory_io_cfg.host,
+            app.factory_io_cfg.port,
+            fio_status_detail
+        );
+        let mut open_modbus_dialog = false;
+        let mut toggle_modbus_bridge = false;
+
+        egui::Frame::new()
+            .fill(palette.pill_bg)
+            .stroke(Stroke::new(1.0, border_col))
+            .corner_radius(CornerRadius::same(5))
+            .inner_margin(egui::Margin::symmetric(6, 4))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.spacing_mut().button_padding = Vec2::new(6.0, 2.5);
+
+                    let mut modbus_job = egui::text::LayoutJob::default();
+                    modbus_job.append(
+                        "● ",
+                        0.0,
+                        egui::text::TextFormat {
+                            font_id: egui::FontId::proportional(10.0),
+                            color: led_col,
+                            ..Default::default()
+                        },
+                    );
+                    modbus_job.append(
+                        "Modbus Mode",
+                        0.0,
+                        egui::text::TextFormat {
+                            font_id: egui::FontId::proportional(11.0),
+                            color: palette.text_primary,
+                            ..Default::default()
+                        },
+                    );
+
+                    let mode_btn = egui::Button::new(modbus_job)
+                        .fill(if app.show_factory_io_dialog {
+                            palette.tab_selected_bg
+                        } else {
+                            palette.card_bg
+                        })
+                        .stroke(Stroke::new(
+                            1.0,
+                            if fio_running || app.show_factory_io_dialog {
+                                led_col.gamma_multiply(0.8)
+                            } else {
+                                palette.card_border
+                            },
+                        ))
+                        .corner_radius(CornerRadius::same(4));
+
+                    if ui.add(mode_btn).on_hover_text(&tooltip).clicked() {
+                        open_modbus_dialog = true;
+                    }
+
+                    ui.label(
+                        RichText::new(status_tag)
+                            .size(10.0)
+                            .color(if fio_running {
+                                led_col
+                            } else {
+                                palette.rung_text_dim
+                            }),
+                    )
+                    .on_hover_text(&tooltip);
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (action_lbl, action_bg, action_tip) = if fio_running {
+                            (
+                                "Disconnect",
+                                Color32::from_rgb(185, 28, 28),
+                                "Stop Modbus TCP bridge",
+                            )
+                        } else {
+                            (
+                                "Connect",
+                                Color32::from_rgb(3, 105, 161),
+                                "Start Modbus TCP bridge with current settings",
+                            )
+                        };
+                        let toggle_btn = egui::Button::new(
+                            RichText::new(action_lbl)
+                                .size(10.0)
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .fill(action_bg)
+                        .corner_radius(CornerRadius::same(3));
+                        if ui.add(toggle_btn).on_hover_text(action_tip).clicked() {
+                            toggle_modbus_bridge = true;
+                        }
+                    });
+                });
+            });
+        ui.add_space(4.0);
+
+        if open_modbus_dialog {
+            app.show_factory_io_dialog = true;
+        }
+        if toggle_modbus_bridge {
+            app.toggle_factory_io_bridge();
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Tab Contents
+    // -------------------------------------------------------------------------
+    match app.right_panel_tab {
+        0 => render_element_inspector(ui, app, palette, sim_active),
+        2 => render_io_ports(ui, app, palette, sim_active),
+        3 => render_special_registers(ui, app, palette, sim_active),
+        4 => render_watch_table(ui, app, palette, sim_active),
+        _ => render_element_inspector(ui, app, palette, sim_active),
+    }
+}
+
+// =============================================================================
+// TAB 0: PROPERTY INSPECTOR
+// =============================================================================
+fn render_element_inspector(
+    ui: &mut Ui,
+    app: &mut CanvasApp,
+    palette: ThemePalette,
+    sim_active: bool,
+) {
+    let initial_elem = app.doc.selected_element().cloned();
+    let initial_comment = app.doc.selected_rung_idx
+        .and_then(|i| app.doc.program.rungs.get(i))
+        .map(|r| r.comment.clone());
+
+    egui::ScrollArea::vertical()
+        .id_salt("element_inspector_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let mut open_full_dialog = false;
+            let mut deleted = false;
+            let mut toggle_multi_mode = false;
+            let mut clear_multi_sel = false;
+            let mut new_contact_mode: Option<ContactMode> = None;
+            let mut new_coil_mode: Option<CoilMode> = None;
+            let mut quick_assign: Option<(String, String)> = None;
+            let mut set_preset: Option<i32> = None;
+            let mut toggle_input_var: Option<String> = None;
+
+            // Precompute live simulator readout for selected FxFunc before mutable borrow of elem
+            let live_fx_readout: Option<String> = if sim_active {
+                app.doc.selected_element().and_then(|el| {
+                    if el.element_type != TypeTag::FxFunc {
+                        return None;
+                    }
+                    let fx = el.fx_func.as_ref()?;
+                    let dest = fx.primary_dest().trim();
+                    let du = dest.to_ascii_uppercase();
+                    if matches!(fx.op, FxFuncOp::Cmp | FxFuncOp::Zcp) {
+                        if let Some(rest) = du.strip_prefix('M') {
+                            if let Ok(base) = rest.parse::<usize>() {
+                                let b0 = u8::from(app.doc.simulator.get_var_value(&format!("M{}", base)));
+                                let b1 = u8::from(app.doc.simulator.get_var_value(&format!("M{}", base + 1)));
+                                let b2 = u8::from(app.doc.simulator.get_var_value(&format!("M{}", base + 2)));
+                                return Some(format!(
+                                    "M{}={}  M{}={}  M{}={}",
+                                    base, b0, base + 1, b1, base + 2, b2
+                                ));
+                            }
+                        }
+                    }
+                    if du.starts_with('D') {
+                        let val = app.doc.simulator.read_word(dest);
+                        return Some(format!("{} = {}", dest, val));
+                    }
+                    Some(format!(
+                        "{} = {}",
+                        dest,
+                        if app.doc.simulator.get_var_value(dest) { "ON (1)" } else { "OFF (0)" }
+                    ))
+                })
+            } else {
+                None
+            };
+
+            if app.doc.selected_element_ids.len() > 1 {
+                // Multi-Element Selection Mode
+                rp_card(palette).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let count = app.doc.selected_element_ids.len();
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("Multi-Selection ({} elements)", count))
+                                .color(palette.accent_heading)
+                                .strong(),
+                        );
+                    });
+                    ui.separator();
+
+                    let mut tags = Vec::new();
+                    for &id in &app.doc.selected_element_ids {
+                        if let Some(el) = app.doc.element_by_id(id) {
+                            tags.push(format!("{} ({})", el.name, el.element_type.display_name()));
+                        }
+                    }
+                    ui.label(
+                        RichText::new(tags.join(", "))
+                            .monospace()
+                            .small()
+                            .color(palette.text_primary),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .button(RichText::new("Invert Mode (NO ↔ NC)").color(palette.accent_warn))
+                            .clicked()
+                        {
+                            toggle_multi_mode = true;
+                        }
+                        if ui
+                            .button(
+                                RichText::new(format!("Delete All ({})", count))
+                                    .color(palette.accent_danger),
+                            )
+                            .clicked()
+                        {
+                            deleted = true;
+                        }
+                        if ui.button("Clear Selection (Esc)").clicked() {
+                            clear_multi_sel = true;
+                        }
+                    });
+                });
+            } else if let Some(elem) = app.doc.selected_element_mut() {
+                // Single Element Selected
+
+                // 1. Header Card: Type Badge & Status
+                rp_card(palette).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let func_col = if palette.is_light() {
+                            Color32::from_rgb(112, 42, 188)
+                        } else {
+                            Color32::from_rgb(180, 110, 240)
+                        };
+                        let (type_color, type_title) = match elem.element_type {
+                            TypeTag::Contact => (palette.accent_heading, "CONTACT"),
+                            TypeTag::Coil => (palette.accent_ok, "COIL"),
+                            TypeTag::Ton => (palette.accent_warn, "TIMER"),
+                            TypeTag::Ctu => (palette.accent_warn, "COUNTER"),
+                            TypeTag::FxFunc => (func_col, "FX3U FNC"),
+                            _ => (palette.rung_text_dim, "ELEMENT"),
+                        };
+
+                        let badge_frame = egui::Frame::new()
+                            .fill(type_color.gamma_multiply(0.15))
+                            .stroke(Stroke::new(1.0, type_color))
+                            .corner_radius(CornerRadius::same(3))
+                            .inner_margin(egui::Margin::symmetric(5, 2));
+
+                        badge_frame.show(ui, |ui| {
+                            ui.label(RichText::new(type_title).color(type_color).size(10.5).strong());
+                        });
+
+                        ui.label(RichText::new(format!("#{}", elem.id)).monospace().small().color(palette.rung_text_dim));
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button(RichText::new("Dialog ↗").color(palette.accent_heading).small()).clicked() {
+                                open_full_dialog = true;
+                            }
+                            if sim_active {
+                                let is_on = elem.is_done;
+                                let status_badge = if is_on {
+                                    RichText::new("● ACTIVE").color(palette.accent_ok).size(10.5).strong()
+                                } else {
+                                    RichText::new("○ OFF").color(palette.rung_text_dim).size(10.5)
+                                };
+                                ui.label(status_badge);
+                            }
+                        });
+                    });
+                });
+
+                ui.add_space(4.0);
+
+                // 2. Identification Card (FX3U Address, Symbol, Remark)
+                rp_card(palette).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("FX3U Address & Symbol").strong().size(11.5).color(palette.accent_heading));
+                    ui.separator();
+
+                    egui::Grid::new("elem_id_grid")
+                        .num_columns(2)
+                        .spacing([8.0, 6.0])
+                        .min_col_width(72.0)
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("FX3U Address:").color(palette.text_primary));
+                            let field_w = (ui.available_width() - 4.0).max(115.0);
+                            let resp = ui.add(
+                                egui::TextEdit::singleline(&mut elem.name)
+                                    .hint_text("e.g. X0, Y0, M0, T0, C0, D0")
+                                    .desired_width(field_w)
+                            );
+                            if resp.changed() {
+                                elem.name = elem.name.to_ascii_uppercase();
+                            }
+                            ui.end_row();
+
+                            ui.label(RichText::new("Symbol:").color(palette.text_primary));
+                            let field_w = (ui.available_width() - 4.0).max(115.0);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut elem.symbol)
+                                    .hint_text("e.g. START_PB")
+                                    .desired_width(field_w)
+                            );
+                            ui.end_row();
+
+                            ui.label(RichText::new("Remark:").color(palette.text_primary));
+                            let field_w = (ui.available_width() - 4.0).max(115.0);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut elem.comment)
+                                    .hint_text("Description...")
+                                    .desired_width(field_w)
+                            );
+                            ui.end_row();
+                        });
+                });
+
+                ui.add_space(4.0);
+
+                // 3. Mode & Specific Parameters Card
+                rp_card(palette).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    match elem.element_type {
+                        TypeTag::Contact => {
+                            ui.label(RichText::new("Contact Mode").strong().size(11.5).color(palette.accent_heading));
+                            ui.separator();
+
+                            egui::Grid::new("contact_mode_grid")
+                                .num_columns(2)
+                                .spacing([6.0, 6.0])
+                                .show(ui, |ui| {
+                                    let is_no = elem.contact_mode == ContactMode::NormallyOpen;
+                                    if ui
+                                        .selectable_label(is_no, "NO [ ]")
+                                        .on_hover_text("Normally Open Contact")
+                                        .clicked()
+                                        && !is_no
+                                    {
+                                        new_contact_mode = Some(ContactMode::NormallyOpen);
+                                    }
+
+                                    let is_nc = elem.contact_mode == ContactMode::NormallyClosed;
+                                    if ui
+                                        .selectable_label(is_nc, "NC [/]")
+                                        .on_hover_text("Normally Closed Contact")
+                                        .clicked()
+                                        && !is_nc
+                                    {
+                                        new_contact_mode = Some(ContactMode::NormallyClosed);
+                                    }
+                                    ui.end_row();
+
+                                    let is_rising = elem.contact_mode == ContactMode::RisingEdge;
+                                    if ui
+                                        .selectable_label(is_rising, "LDP [↑]")
+                                        .on_hover_text("Rising Edge Contact (0 -> 1)")
+                                        .clicked()
+                                        && !is_rising
+                                    {
+                                        new_contact_mode = Some(ContactMode::RisingEdge);
+                                    }
+
+                                    let is_falling = elem.contact_mode == ContactMode::FallingEdge;
+                                    if ui
+                                        .selectable_label(is_falling, "LDF [↓]")
+                                        .on_hover_text("Falling Edge Contact (1 -> 0)")
+                                        .clicked()
+                                        && !is_falling
+                                    {
+                                        new_contact_mode = Some(ContactMode::FallingEdge);
+                                    }
+                                    ui.end_row();
+                                });
+                        }
+                        TypeTag::Coil => {
+                            ui.label(RichText::new("Coil Mode").strong().size(11.5).color(palette.accent_heading));
+                            ui.separator();
+
+                            egui::Grid::new("coil_mode_grid")
+                                .num_columns(3)
+                                .spacing([6.0, 6.0])
+                                .show(ui, |ui| {
+                                    let is_norm = elem.coil_mode == CoilMode::Normal;
+                                    if ui
+                                        .selectable_label(is_norm, "OUT ( )")
+                                        .on_hover_text("Normal Output Coil (OUT)")
+                                        .clicked()
+                                        && !is_norm
+                                    {
+                                        new_coil_mode = Some(CoilMode::Normal);
+                                    }
+
+                                    let is_set = elem.coil_mode == CoilMode::SetLatch;
+                                    if ui
+                                        .selectable_label(is_set, "SET (S)")
+                                        .on_hover_text("Set Latch Coil (SET)")
+                                        .clicked()
+                                        && !is_set
+                                    {
+                                        new_coil_mode = Some(CoilMode::SetLatch);
+                                    }
+
+                                    let is_rst = elem.coil_mode == CoilMode::ResetUnlatch;
+                                    if ui
+                                        .selectable_label(is_rst, "RST (R)")
+                                        .on_hover_text("Reset Unlatch Coil (RST)")
+                                        .clicked()
+                                        && !is_rst
+                                    {
+                                        new_coil_mode = Some(CoilMode::ResetUnlatch);
+                                    }
+                                    ui.end_row();
+                                });
+                        }
+                        TypeTag::Ton => {
+                            ui.label(RichText::new("On-Delay Timer (TON)").strong().size(11.5).color(palette.accent_heading));
+                            ui.separator();
+
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Preset (PT):").color(palette.text_primary));
+                                ui.add(
+                                    egui::DragValue::new(&mut elem.preset_value)
+                                        .range(10..=600000)
+                                        .speed(50)
+                                        .suffix(" ms"),
+                                );
+                                let sec = elem.preset_value as f32 / 1000.0;
+                                ui.label(RichText::new(format!("({:.2}s)", sec)).small().color(palette.rung_text_dim));
+                            });
+
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Quick Presets:").small().color(palette.rung_text_dim));
+                            ui.horizontal_wrapped(|ui| {
+                                for &(label, ms) in &[
+                                    ("100ms", 100),
+                                    ("500ms", 500),
+                                    ("1.0s", 1000),
+                                    ("2.0s", 2000),
+                                    ("3.0s", 3000),
+                                    ("5.0s", 5000),
+                                    ("10s", 10000),
+                                ] {
+                                    if ui.small_button(label).clicked() {
+                                        set_preset = Some(ms);
+                                    }
+                                }
+                            });
+
+                            if sim_active {
+                                ui.add_space(4.0);
+                                let progress = if elem.preset_value > 0 {
+                                    (elem.current_accum as f32 / elem.preset_value as f32).clamp(0.0, 1.0)
+                                } else {
+                                    0.0
+                                };
+                                ui.add(
+                                    egui::ProgressBar::new(progress)
+                                        .text(format!("{}/{} ms", elem.current_accum, elem.preset_value))
+                                        .animate(sim_active && !elem.is_done),
+                                );
+                            }
+                        }
+                        TypeTag::Ctu => {
+                            ui.label(RichText::new("Up Counter (CTU)").strong().size(11.5).color(palette.accent_heading));
+                            ui.separator();
+
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Preset (PV):").color(palette.text_primary));
+                                ui.add(
+                                    egui::DragValue::new(&mut elem.preset_value)
+                                        .range(1..=10000)
+                                        .speed(1),
+                                );
+                            });
+
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Quick Presets:").small().color(palette.rung_text_dim));
+                            ui.horizontal_wrapped(|ui| {
+                                for &pv in &[1, 3, 5, 10, 20, 50, 100] {
+                                    if ui.small_button(format!("{}", pv)).clicked() {
+                                        set_preset = Some(pv);
+                                    }
+                                }
+                            });
+
+                            if sim_active {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(format!("Live Count: {} / PV: {}", elem.current_accum, elem.preset_value))
+                                        .strong()
+                                        .color(if elem.is_done { palette.accent_ok } else { palette.accent_warn }),
+                                );
+                            }
+                        }
+                        TypeTag::FxFunc => {
+                            let fx = elem
+                                .fx_func
+                                .get_or_insert_with(|| FxFuncParams::new(FxFuncOp::Mov));
+                            ui.label(
+                                RichText::new("FX3U Applied Instruction (FNC)")
+                                    .strong()
+                                    .size(11.5)
+                                    .color(palette.accent_heading),
+                            );
+                            ui.separator();
+
+                            let cur_op = fx.op;
+                            let mut chosen_op = cur_op;
+                            egui::ComboBox::from_id_salt("fx_func_op_combo")
+                                .width(ui.available_width().max(160.0))
+                                .selected_text(format!(
+                                    "{} — {}",
+                                    cur_op.mnemonic(),
+                                    cur_op.category().label()
+                                ))
+                                .show_ui(ui, |ui| {
+                                    for op in FxFuncOp::ALL {
+                                        let lbl = format!(
+                                            "{} — {}",
+                                            op.mnemonic(),
+                                            op.description()
+                                        );
+                                        if ui.selectable_label(chosen_op == op, lbl).clicked() {
+                                            chosen_op = op;
+                                        }
+                                    }
+                                });
+
+                            if chosen_op != cur_op {
+                                fx.op = chosen_op;
+                                let defs = chosen_op.default_args();
+                                fx.args = [
+                                    defs[0].to_string(),
+                                    defs[1].to_string(),
+                                    defs[2].to_string(),
+                                    defs[3].to_string(),
+                                    defs[4].to_string(),
+                                ];
+                                let dest = fx.primary_dest().to_string();
+                                elem.name = dest.clone();
+                                elem.target_reg = dest;
+                                elem.symbol = chosen_op.mnemonic().to_string();
+                            }
+
+                            ui.add_space(4.0);
+                            let labels = fx.op.operand_labels();
+                            let defs = fx.op.default_args();
+                            let arity = fx.op.arity();
+                            let primary_idx = fx.op.primary_dest_arg_index();
+
+                            egui::Grid::new("fx_func_operands_grid")
+                                .num_columns(2)
+                                .spacing([8.0, 4.0])
+                                .show(ui, |ui| {
+                                    for idx in 0..arity {
+                                        ui.label(
+                                            RichText::new(labels[idx])
+                                                .small()
+                                                .color(palette.text_primary),
+                                        );
+                                        if ui
+                                            .add(
+                                                egui::TextEdit::singleline(&mut fx.args[idx])
+                                                    .hint_text(defs[idx])
+                                                    .font(egui::TextStyle::Monospace)
+                                                    .desired_width(110.0),
+                                            )
+                                            .changed()
+                                        {
+                                            fx.args[idx] = fx.args[idx].to_ascii_uppercase();
+                                            if idx == primary_idx {
+                                                let d = fx.args[idx].trim().to_string();
+                                                elem.name = d.clone();
+                                                elem.target_reg = d;
+                                            }
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+
+                            ui.add_space(4.0);
+                            egui::Frame::NONE
+                                .fill(palette.pill_bg)
+                                .stroke(Stroke::new(1.0, palette.accent_heading.gamma_multiply(0.5)))
+                                .corner_radius(CornerRadius::same(4))
+                                .inner_margin(egui::Margin::symmetric(8, 4))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(format!("[ {} ]", fx.format_instruction()))
+                                            .monospace()
+                                            .strong()
+                                            .size(11.5)
+                                            .color(palette.accent_heading),
+                                    );
+                                });
+                            ui.label(
+                                RichText::new(fx.op.description())
+                                    .small()
+                                    .color(palette.rung_text_dim),
+                            );
+                            if let Some(ref live) = live_fx_readout {
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(format!("Live: {}", live))
+                                        .monospace()
+                                        .small()
+                                        .strong()
+                                        .color(palette.accent_ok),
+                                );
+                            }
+                        }
+                        _ => {
+                            ui.label(RichText::new("No special parameters").small().color(palette.rung_text_dim));
+                        }
+                    }
+                });
+
+                ui.add_space(4.0);
+
+                // 4. Quick FX3U Address Assign Pills (1-Click)
+                rp_card(palette).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Quick FX3U Address Assign (1-Click)").small().color(palette.rung_text_dim));
+                    ui.separator();
+
+                    ui.horizontal_wrapped(|ui| {
+                        let presets: &[(&str, &str)] = match elem.element_type {
+                            TypeTag::Coil => &[
+                                ("Y0", "MOTOR_RUN"),
+                                ("Y1", "LAMP_RUN"),
+                                ("Y2", "ALARM_BUZZ"),
+                                ("Y3", "LAMP_FAULT"),
+                                ("M0", "FLAG_READY"),
+                                ("M1", "FLAG_AUTO"),
+                                ("M2", "FLAG_ERROR"),
+                            ],
+                            TypeTag::Ton => &[
+                                ("T0", "TIMER_DELAY"),
+                                ("T1", "TIMER_PULSE"),
+                                ("T2", "TIMER_CYCLE"),
+                                ("T3", "TIMER_SAFETY"),
+                            ],
+                            TypeTag::Ctu => &[
+                                ("C0", "COUNTER_PART"),
+                                ("C1", "COUNTER_BATCH"),
+                                ("C2", "COUNTER_CYCLE"),
+                            ],
+                            _ => &[
+                                ("X0", "START_PB"),
+                                ("X1", "STOP_PB"),
+                                ("X2", "SENS_LIMIT"),
+                                ("X3", "EMERGENCY"),
+                                ("Y0", "MOTOR_RUN"),
+                                ("M0", "FLAG_READY"),
+                                ("M8013", "CLK_1S"),
+                                ("T0", "T0_DONE"),
+                                ("C0", "C0_DONE"),
+                            ],
+                        };
+
+                        for &(addr, sym) in presets {
+                            let is_cur = elem.name == addr;
+                            if ui
+                                .selectable_label(is_cur, RichText::new(addr).monospace().small())
+                                .clicked()
+                                && !is_cur
+                            {
+                                quick_assign = Some((addr.to_string(), sym.to_string()));
+                            }
+                        }
+                    });
+                });
+
+                ui.add_space(6.0);
+
+                // 5. Action Control Bar
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button(RichText::new("Full Dialog (Enter)").color(palette.accent_heading).strong())
+                        .clicked()
+                    {
+                        open_full_dialog = true;
+                    }
+
+                    if ui
+                        .button(RichText::new("Delete (Del)").color(palette.accent_danger))
+                        .clicked()
+                    {
+                        deleted = true;
+                    }
+
+                    if sim_active && elem.name.starts_with('X') {
+                        if ui
+                            .button(RichText::new("Toggle Input (Space)").color(palette.accent_ok))
+                            .clicked()
+                        {
+                            toggle_input_var = Some(elem.name.clone());
+                        }
+                    }
+                });
+            } else if let Some(r_idx) = app.doc.selected_rung_idx {
+                // Active Network (Rung) Selected (No element selected)
+                if let Some(rung) = app.doc.program.rungs.get_mut(r_idx) {
+                    rp_card(palette).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("Active Network #{:02}", r_idx + 1))
+                                    .color(palette.accent_heading)
+                                    .strong(),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if sim_active {
+                                    let status_badge = if rung.is_energized {
+                                        RichText::new("● ENERGIZED").color(palette.accent_ok).size(10.5).strong()
+                                    } else {
+                                        RichText::new("○ DE-ENERGIZED").color(palette.rung_text_dim).size(10.5)
+                                    };
+                                    ui.label(status_badge);
+                                }
+                            });
+                        });
+                        ui.separator();
+
+                        ui.label(RichText::new("Network Title / Comment:").color(palette.text_primary));
+                        ui.add(
+                            egui::TextEdit::multiline(&mut rung.comment)
+                                .desired_rows(3)
+                                .hint_text("Enter description for this network...\n(Press Enter for new line)")
+                                .desired_width(f32::INFINITY),
+                        );
+
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(format!("Elements: {} in series / parallel", rung.elements.len())).small().color(palette.rung_text_dim));
+                    });
+
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("Tip: Click any contact or coil inside this network to view its element properties.")
+                            .small()
+                            .color(palette.rung_text_dim),
+                    );
+                }
+            } else {
+                // Nothing Selected: Concise Project Overview Card
+                let total_elems: usize = app.doc.program.rungs.iter().map(|r| r.elements.len()).sum();
+                let mcu_name = app.plc_target().mcu_name();
+                rp_card(palette).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new(&app.doc.program.title)
+                            .strong()
+                            .color(palette.text_primary),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(format!("MCU: {}", mcu_name))
+                            .small()
+                            .monospace()
+                            .color(palette.accent_heading),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "{} networks · {} elements",
+                            app.doc.program.rungs.len(),
+                            total_elems
+                        ))
+                        .small()
+                        .color(palette.rung_text_dim),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("Select an element or network on canvas to inspect.")
+                            .small()
+                            .color(palette.rung_text_dim),
+                    );
+                });
+            }
+
+            // Apply Mutations
+            if let Some(cm) = new_contact_mode {
+                app.doc.push_undo_snapshot();
+                if let Some(elem) = app.doc.selected_element_mut() {
+                    elem.contact_mode = cm;
+                    app.doc.is_dirty = true;
+                }
+            }
+            if let Some(cm) = new_coil_mode {
+                app.doc.push_undo_snapshot();
+                if let Some(elem) = app.doc.selected_element_mut() {
+                    elem.coil_mode = cm;
+                    app.doc.is_dirty = true;
+                }
+            }
+            if let Some((addr, sym)) = quick_assign {
+                app.doc.push_undo_snapshot();
+                if let Some(elem) = app.doc.selected_element_mut() {
+                    elem.name = addr.clone();
+                    elem.symbol = sym.clone();
+                    app.doc.is_dirty = true;
+                }
+                app.doc.set_global_symbol(&addr, &sym, None);
+            }
+            if let Some(val) = set_preset {
+                app.doc.push_undo_snapshot();
+                if let Some(elem) = app.doc.selected_element_mut() {
+                    elem.preset_value = val;
+                    app.doc.is_dirty = true;
+                }
+            }
+            if let Some(v) = toggle_input_var {
+                app.doc.toggle_input(&v);
+            }
+            if toggle_multi_mode {
+                app.doc.toggle_selected_elements_mode();
+            }
+            if clear_multi_sel {
+                app.doc.clear_element_selection();
+            }
+            if deleted {
+                app.doc.delete_selected_element();
+            }
+            if open_full_dialog {
+                app.open_config_for_selected();
+            }
+
+            // Detect any inline DragValue / TextEdit changes to active element or network comment
+            if let Some(ref init_el) = initial_elem {
+                let sym_diff = if let Some(curr_el) = app.doc.selected_element() {
+                    if curr_el != init_el {
+                        let diff = if curr_el.symbol != init_el.symbol || curr_el.name != init_el.name {
+                            Some((curr_el.name.clone(), curr_el.symbol.clone(), curr_el.comment.clone()))
+                        } else {
+                            None
+                        };
+                        Some(diff)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+
+                if let Some(diff) = sym_diff {
+                    app.doc.is_dirty = true;
+                    if let Some((c_name, c_sym, c_rem)) = diff {
+                        app.doc.set_global_symbol(&c_name, &c_sym, Some(&c_rem));
+                    }
+                }
+            }
+            if let Some(ref init_c) = initial_comment {
+                if let Some(r_idx) = app.doc.selected_rung_idx {
+                    if let Some(rung) = app.doc.program.rungs.get(r_idx) {
+                        if &rung.comment != init_c {
+                            app.doc.is_dirty = true;
+                        }
+                    }
+                }
+            }
+        });
+}
+
+// =============================================================================
+// TAB 2: I/O PORTS & HARDWARE MONITOR
+// =============================================================================
+
+/// Parse a Mitsubishi FX3U-40MT octal I/O address (`X0..X27`, `Y0..Y17`)
+/// into its 0-based bit index. Returns `None` for invalid octal digits (e.g. `X8`, `Y18`) or wrong prefix.
+pub(crate) fn parse_fx_io_bit_index(addr: &str, is_input: bool) -> Option<usize> {
+    let trimmed = addr.trim().to_ascii_uppercase();
+    let expected_prefix = if is_input { 'X' } else { 'Y' };
+    let rest = trimmed.strip_prefix(expected_prefix)?;
+    if !rest.is_empty() && rest.chars().all(|c| ('0'..='7').contains(&c)) {
+        usize::from_str_radix(rest, 8).ok()
+    } else {
+        None
+    }
+}
+
+/// Return the smallest non-negative bit index not currently used by an I/O mapping of the same direction.
+pub(crate) fn next_available_io_index(
+    io_mappings: &[fxladder_core::IOPortMapping],
+    is_input: bool,
+) -> usize {
+    let used: std::collections::HashSet<usize> = io_mappings
+        .iter()
+        .filter(|m| m.is_input == is_input)
+        .filter_map(|m| {
+            parse_fx_io_bit_index(&m.plc_address, is_input)
+                .or_else(|| parse_fx_io_bit_index(&m.iec_address, is_input))
+        })
+        .collect();
+    (0..).find(|n| !used.contains(n)).unwrap_or(0)
+}
+
+/// Check whether `symbol` is already assigned to another I/O mapping or another address in `GlobalSymbolTable`.
+pub(crate) fn is_io_symbol_duplicated(
+    io_mappings: &[fxladder_core::IOPortMapping],
+    symbols: &fxladder_core::GlobalSymbolTable,
+    symbol: &str,
+    self_iec: &str,
+    self_plc: &str,
+    self_global_idx: usize,
+) -> bool {
+    let sym = symbol.trim();
+    if sym.is_empty() {
+        return false;
+    }
+    if io_mappings
+        .iter()
+        .enumerate()
+        .any(|(idx, m)| idx != self_global_idx && m.symbol.trim().eq_ignore_ascii_case(sym))
+    {
+        return true;
+    }
+    let has_iec = !self_iec.trim().is_empty();
+    let has_plc = !self_plc.trim().is_empty();
+    if !has_iec && !has_plc {
+        return false;
+    }
+    let taken_vs_iec = if has_iec {
+        symbols.is_symbol_taken_by_other(sym, self_iec)
+    } else {
+        true
+    };
+    let taken_vs_plc = if has_plc {
+        symbols.is_symbol_taken_by_other(sym, self_plc)
+    } else {
+        true
+    };
+    taken_vs_iec && taken_vs_plc
+}
+
+fn render_io_ports(ui: &mut Ui, app: &mut CanvasApp, palette: ThemePalette, _sim_active: bool) {
+    let mut toggle_port_var: Option<String> = None;
+    let mut add_input_port = false;
+    let mut add_output_port = false;
+    let mut clear_all_forces = false;
+    let mut force_action: Option<(u8, Option<bool>)> = None;
+    let mut write_word_val: Option<(u8, i32)> = None;
+
+    egui::ScrollArea::vertical()
+        .id_salt("io_ports_monitor_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            // Active Forces Warning Banner
+            if !app.doc.simulator.forced_bits.is_empty() {
+                egui::Frame::new()
+                    .fill(if palette.is_light() {
+                        Color32::from_rgb(254, 243, 199)
+                    } else {
+                        Color32::from_rgba_unmultiplied(230, 126, 34, 30)
+                    })
+                    .stroke(Stroke::new(1.0, palette.accent_warn))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "ACTIVE FORCES: {} override(s)",
+                                    app.doc.simulator.forced_bits.len()
+                                ))
+                                .strong()
+                                .size(11.0)
+                                .color(palette.accent_warn),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let rel_btn = egui::Button::new(
+                                    RichText::new("Release All Forces")
+                                        .size(10.5)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgb(192, 57, 43));
+                                if ui.add(rel_btn).clicked() {
+                                    clear_all_forces = true;
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(3.0);
+            }
+
+            // Digital Inputs Accordion
+            rp_card(palette).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let in_count = app.doc.program.io_mappings.iter().filter(|m| m.is_input).count();
+                egui::CollapsingHeader::new(
+                    RichText::new(format!("Digital Inputs (X0–X27) [{}]", in_count))
+                        .strong()
+                        .color(palette.accent_warn),
+                )
+                .id_salt("io_digital_inputs_acc")
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .small_button(RichText::new("+ Input").color(palette.accent_warn))
+                                .on_hover_text("Add a new Digital Input (X0–X27)")
+                                .clicked()
+                            {
+                                add_input_port = true;
+                            }
+                        });
+                    });
+                    ui.add_space(2.0);
+
+                    let mut input_sym_changed: Option<(String, String, String, String)> = None;
+                    let io_snapshot = app.doc.program.io_mappings.clone();
+
+                    egui::Grid::new("input_ports_grid")
+                        .striped(true)
+                        .num_columns(4)
+                        .spacing([5.0, 5.0])
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("STATUS").strong().small().color(palette.rung_text_dim));
+                            ui.label(RichText::new("FORCE").strong().small().color(palette.rung_text_dim));
+                            ui.label(RichText::new("ADDR").strong().small().color(palette.rung_text_dim));
+                            ui.label(RichText::new("SYMBOL").strong().small().color(palette.rung_text_dim));
+                            ui.end_row();
+
+                            let mut row_idx = 0usize;
+                            for (global_idx, io) in app
+                                .doc
+                                .program
+                                .io_mappings
+                                .iter_mut()
+                                .enumerate()
+                                .filter(|(_, m)| m.is_input)
+                            {
+                                let cur_row = row_idx;
+                                row_idx += 1;
+                                let parsed_bit = parse_fx_io_bit_index(&io.plc_address, true);
+                                let bit_idx = parsed_bit
+                                    .or_else(|| parse_fx_io_bit_index(&io.iec_address, true))
+                                    .unwrap_or(cur_row);
+                                if io.iec_address.is_empty() {
+                                    io.iec_address = format!("X{:o}", bit_idx);
+                                }
+                                let iec_addr = io.iec_address.clone();
+                                let vm_addr = bit_idx.min(0x1F) as u8;
+                                let is_forced = app.doc.simulator.is_bit_forced(vm_addr);
+                                let state = app.doc.simulator.get_var_value(&iec_addr);
+                                let btn_bg = if state {
+                                    Color32::from_rgb(28, 140, 62)
+                                } else if app.theme.is_light() {
+                                    Color32::from_rgb(228, 234, 244)
+                                } else {
+                                    Color32::from_rgb(32, 38, 50)
+                                };
+                                let btn_fg = if state {
+                                    Color32::WHITE
+                                } else {
+                                    palette.text_primary
+                                };
+
+                                let btn = egui::Button::new(
+                                    RichText::new(if state { "● ON" } else { "○ OFF" })
+                                        .size(11.0)
+                                        .color(btn_fg),
+                                )
+                                .min_size(Vec2::new(44.0, 20.0))
+                                .fill(btn_bg);
+
+                                if ui
+                                    .add(btn)
+                                    .on_hover_text(format!("{} [{}] (Pin {}) — Click to toggle ON/OFF", io.symbol, iec_addr, io.hw_pin))
+                                    .clicked()
+                                {
+                                    toggle_port_var = Some(iec_addr.clone());
+                                }
+
+                                // FORCE Column
+                                if let Some(forced_val) = is_forced {
+                                    let f_btn = egui::Button::new(
+                                        RichText::new(if forced_val { "F: 1" } else { "F: 0" })
+                                            .size(10.5)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(Color32::from_rgb(211, 84, 0))
+                                    .min_size(Vec2::new(42.0, 20.0));
+                                    if ui
+                                        .add(f_btn)
+                                        .on_hover_text("Bit is FORCED. Click to RELEASE force override.")
+                                        .clicked()
+                                    {
+                                        force_action = Some((vm_addr, None));
+                                    }
+                                } else {
+                                    ui.menu_button("Force", |ui| {
+                                        if ui.button("Force ON (1)").clicked() {
+                                            force_action = Some((vm_addr, Some(true)));
+                                            ui.close();
+                                        }
+                                        if ui.button("Force OFF (0)").clicked() {
+                                            force_action = Some((vm_addr, Some(false)));
+                                            ui.close();
+                                        }
+                                    })
+                                    .response
+                                    .on_hover_text("Force override Input ON/OFF");
+                                }
+
+                                let addr_color = if parsed_bit.is_some() {
+                                    palette.accent_warn
+                                } else {
+                                    palette.accent_danger
+                                };
+                                let addr_hover = if parsed_bit.is_some() {
+                                    format!("FX3U-40MT Octal Input Address (X0–X27) | Pin: {}", io.hw_pin)
+                                } else {
+                                    "Invalid FX3U octal address (expected X0–X27, octal digits 0–7)".to_string()
+                                };
+                                if ui
+                                    .add_sized(
+                                        egui::vec2(78.0, 20.0),
+                                        egui::TextEdit::singleline(&mut io.plc_address)
+                                            .font(egui::TextStyle::Monospace)
+                                            .text_color(addr_color)
+                                            .desired_width(78.0),
+                                    )
+                                    .on_hover_text(addr_hover)
+                                    .changed()
+                                {
+                                    app.doc.is_dirty = true;
+                                    if let Some(new_bit) = parse_fx_io_bit_index(&io.plc_address, true) {
+                                        io.iec_address = format!("X{:o}", new_bit);
+                                        input_sym_changed = Some((
+                                            io.iec_address.clone(),
+                                            io.plc_address.clone(),
+                                            io.symbol.clone(),
+                                            io.description.clone(),
+                                        ));
+                                    }
+                                }
+
+                                let is_dup = is_io_symbol_duplicated(
+                                    &io_snapshot,
+                                    &app.doc.program.symbols,
+                                    &io.symbol,
+                                    &io.iec_address,
+                                    &io.plc_address,
+                                    global_idx,
+                                );
+                                let sym_w = (ui.available_width() - 4.0).max(70.0);
+                                let mut sym_edit =
+                                    egui::TextEdit::singleline(&mut io.symbol).desired_width(sym_w);
+                                if is_dup {
+                                    sym_edit = sym_edit.text_color(palette.accent_danger);
+                                }
+                                let mut sym_resp = ui.add(sym_edit);
+                                if is_dup {
+                                    sym_resp = sym_resp.on_hover_text(format!(
+                                        "⚠ Duplicate symbol '{}' — already assigned to another address",
+                                        io.symbol.trim()
+                                    ));
+                                }
+                                if sym_resp.changed() {
+                                    app.doc.is_dirty = true;
+                                    input_sym_changed = Some((
+                                        io.iec_address.clone(),
+                                        io.plc_address.clone(),
+                                        io.symbol.clone(),
+                                        io.description.clone(),
+                                    ));
+                                }
+                                if sym_resp.lost_focus() && io.symbol.trim().is_empty() {
+                                    let plc = io.plc_address.trim().to_ascii_uppercase();
+                                    io.symbol = if plc.is_empty() {
+                                        io.iec_address.clone()
+                                    } else {
+                                        plc
+                                    };
+                                    app.doc.is_dirty = true;
+                                    input_sym_changed = Some((
+                                        io.iec_address.clone(),
+                                        io.plc_address.clone(),
+                                        io.symbol.clone(),
+                                        io.description.clone(),
+                                    ));
+                                }
+                                ui.end_row();
+                            }
+                        });
+
+                    if let Some((iec_addr, plc_addr, new_sym, desc)) = input_sym_changed {
+                        app.doc.set_global_symbol(&iec_addr, &new_sym, Some(&desc));
+                        if !plc_addr.is_empty() {
+                            app.doc.set_global_symbol(&plc_addr, &new_sym, Some(&desc));
+                        }
+                    }
+                });
+            });
+
+            ui.add_space(4.0);
+
+            // Digital Outputs Accordion
+            rp_card(palette).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let out_count = app.doc.program.io_mappings.iter().filter(|m| !m.is_input).count();
+                egui::CollapsingHeader::new(
+                    RichText::new(format!("Digital Outputs (Y0–Y17) [{}]", out_count))
+                        .strong()
+                        .color(palette.accent_ok),
+                )
+                .id_salt("io_digital_outputs_acc")
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .small_button(RichText::new("+ Output").color(palette.accent_ok))
+                                .on_hover_text("Add a new Digital Output (Y0–Y17)")
+                                .clicked()
+                            {
+                                add_output_port = true;
+                            }
+                        });
+                    });
+                    ui.add_space(2.0);
+
+                    let mut output_sym_changed: Option<(String, String, String, String)> = None;
+                    let io_snapshot = app.doc.program.io_mappings.clone();
+
+                    egui::Grid::new("output_ports_grid")
+                        .striped(true)
+                        .num_columns(4)
+                        .spacing([5.0, 5.0])
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("LED").strong().small().color(palette.rung_text_dim));
+                            ui.label(RichText::new("FORCE").strong().small().color(palette.rung_text_dim));
+                            ui.label(RichText::new("ADDR").strong().small().color(palette.rung_text_dim));
+                            ui.label(RichText::new("SYMBOL").strong().small().color(palette.rung_text_dim));
+                            ui.end_row();
+
+                            let mut row_idx = 0usize;
+                            for (global_idx, io) in app
+                                .doc
+                                .program
+                                .io_mappings
+                                .iter_mut()
+                                .enumerate()
+                                .filter(|(_, m)| !m.is_input)
+                            {
+                                let cur_row = row_idx;
+                                row_idx += 1;
+                                let parsed_bit = parse_fx_io_bit_index(&io.plc_address, false);
+                                let bit_idx = parsed_bit
+                                    .or_else(|| parse_fx_io_bit_index(&io.iec_address, false))
+                                    .unwrap_or(cur_row);
+                                if io.iec_address.is_empty() {
+                                    io.iec_address = format!("Y{:o}", bit_idx);
+                                }
+                                let iec_addr = io.iec_address.clone();
+                                let vm_addr = 0x20u8.saturating_add(bit_idx.min(0x1F) as u8);
+                                let is_forced = app.doc.simulator.is_bit_forced(vm_addr);
+                                let state = app.doc.simulator.get_var_value(&iec_addr);
+                                let badge = if state { "● ON" } else { "○ OFF" };
+                                let led_color = if state {
+                                    palette.wire_energized
+                                } else {
+                                    palette.rung_text_dim
+                                };
+
+                                ui.label(
+                                    RichText::new(badge)
+                                        .monospace()
+                                        .size(11.0)
+                                        .color(led_color),
+                                )
+                                .on_hover_text(format!("{} [{}] (Pin {})", io.symbol, iec_addr, io.hw_pin));
+
+                                // FORCE Column
+                                if let Some(forced_val) = is_forced {
+                                    let f_btn = egui::Button::new(
+                                        RichText::new(if forced_val { "F: 1" } else { "F: 0" })
+                                            .size(10.5)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(Color32::from_rgb(211, 84, 0))
+                                    .min_size(Vec2::new(42.0, 20.0));
+                                    if ui
+                                        .add(f_btn)
+                                        .on_hover_text("Output is FORCED. Click to RELEASE force override.")
+                                        .clicked()
+                                    {
+                                        force_action = Some((vm_addr, None));
+                                    }
+                                } else {
+                                    ui.menu_button("Force", |ui| {
+                                        if ui.button("Force ON (1)").clicked() {
+                                            force_action = Some((vm_addr, Some(true)));
+                                            ui.close();
+                                        }
+                                        if ui.button("Force OFF (0)").clicked() {
+                                            force_action = Some((vm_addr, Some(false)));
+                                            ui.close();
+                                        }
+                                    })
+                                    .response
+                                    .on_hover_text("Force override Output ON/OFF");
+                                }
+
+                                let addr_color = if parsed_bit.is_some() {
+                                    palette.accent_ok
+                                } else {
+                                    palette.accent_danger
+                                };
+                                let addr_hover = if parsed_bit.is_some() {
+                                    format!("FX3U-40MT Octal Output Address (Y0–Y17) | Pin: {}", io.hw_pin)
+                                } else {
+                                    "Invalid FX3U octal address (expected Y0–Y17, octal digits 0–7)".to_string()
+                                };
+                                if ui
+                                    .add_sized(
+                                        egui::vec2(78.0, 20.0),
+                                        egui::TextEdit::singleline(&mut io.plc_address)
+                                            .font(egui::TextStyle::Monospace)
+                                            .text_color(addr_color)
+                                            .desired_width(78.0),
+                                    )
+                                    .on_hover_text(addr_hover)
+                                    .changed()
+                                {
+                                    app.doc.is_dirty = true;
+                                    if let Some(new_bit) = parse_fx_io_bit_index(&io.plc_address, false) {
+                                        io.iec_address = format!("Y{:o}", new_bit);
+                                        output_sym_changed = Some((
+                                            io.iec_address.clone(),
+                                            io.plc_address.clone(),
+                                            io.symbol.clone(),
+                                            io.description.clone(),
+                                        ));
+                                    }
+                                }
+
+                                let is_dup = is_io_symbol_duplicated(
+                                    &io_snapshot,
+                                    &app.doc.program.symbols,
+                                    &io.symbol,
+                                    &io.iec_address,
+                                    &io.plc_address,
+                                    global_idx,
+                                );
+                                let sym_w = (ui.available_width() - 4.0).max(70.0);
+                                let mut sym_edit =
+                                    egui::TextEdit::singleline(&mut io.symbol).desired_width(sym_w);
+                                if is_dup {
+                                    sym_edit = sym_edit.text_color(palette.accent_danger);
+                                }
+                                let mut sym_resp = ui.add(sym_edit);
+                                if is_dup {
+                                    sym_resp = sym_resp.on_hover_text(format!(
+                                        "⚠ Duplicate symbol '{}' — already assigned to another address",
+                                        io.symbol.trim()
+                                    ));
+                                }
+                                if sym_resp.changed() {
+                                    app.doc.is_dirty = true;
+                                    output_sym_changed = Some((
+                                        io.iec_address.clone(),
+                                        io.plc_address.clone(),
+                                        io.symbol.clone(),
+                                        io.description.clone(),
+                                    ));
+                                }
+                                if sym_resp.lost_focus() && io.symbol.trim().is_empty() {
+                                    let plc = io.plc_address.trim().to_ascii_uppercase();
+                                    io.symbol = if plc.is_empty() {
+                                        io.iec_address.clone()
+                                    } else {
+                                        plc
+                                    };
+                                    app.doc.is_dirty = true;
+                                    output_sym_changed = Some((
+                                        io.iec_address.clone(),
+                                        io.plc_address.clone(),
+                                        io.symbol.clone(),
+                                        io.description.clone(),
+                                    ));
+                                }
+                                ui.end_row();
+                            }
+                        });
+
+                    if let Some((iec_addr, plc_addr, new_sym, desc)) = output_sym_changed {
+                        app.doc.set_global_symbol(&iec_addr, &new_sym, Some(&desc));
+                        if !plc_addr.is_empty() {
+                            app.doc.set_global_symbol(&plc_addr, &new_sym, Some(&desc));
+                        }
+                    }
+                });
+            });
+
+            ui.add_space(4.0);
+
+            // Live Process Image Accordion (M0–M63, D0.., T, C, ACC)
+            rp_card(palette).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let pi_header = if app.online_mode {
+                    RichText::new("Process Image (M, D, T, C) · ● LIVE")
+                        .strong()
+                        .color(palette.accent_ok)
+                } else {
+                    RichText::new("Process Image (M, D, T, C)")
+                        .strong()
+                        .color(palette.accent_heading)
+                };
+                egui::CollapsingHeader::new(pi_header)
+                    .id_salt("io_process_image_acc")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        // 1. Accumulator row
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("ACC:").strong().small().color(palette.rung_text_dim));
+                            let acc_b = app.doc.simulator.acc_bool;
+                            let acc_w = app.doc.simulator.acc_word;
+                            ui.label(
+                                RichText::new(format!("Bit = {}", u8::from(acc_b)))
+                                    .monospace()
+                                    .small()
+                                    .color(if acc_b { palette.accent_ok } else { palette.text_primary }),
+                            );
+                            ui.separator();
+                            ui.label(
+                                RichText::new(format!("Word = {}", acc_w))
+                                    .monospace()
+                                    .small()
+                                    .color(palette.accent_heading),
+                            );
+                        });
+
+                        ui.add_space(3.0);
+
+                        // 2. Internal Relays (M0 .. M7)
+                        ui.label(RichText::new("Internal Relays (M0–M7):").small().color(palette.rung_text_dim));
+                        ui.horizontal_wrapped(|ui| {
+                            for i in 0..8 {
+                                let addr = format!("M{}", i);
+                                let m_addr = 0x40 + (i as u8);
+                                let m_forced = app.doc.simulator.is_bit_forced(m_addr);
+                                let m_on = app.doc.simulator.get_var_value(&addr);
+
+                                let (col, txt) = if let Some(f_val) = m_forced {
+                                    (
+                                        if m_on {
+                                            Color32::WHITE
+                                        } else {
+                                            palette.accent_warn
+                                        },
+                                        format!("M{}:{} F:{}", i, u8::from(m_on), if f_val { 1 } else { 0 }),
+                                    )
+                                } else {
+                                    (
+                                        if m_on {
+                                            Color32::WHITE
+                                        } else {
+                                            palette.rung_text_dim
+                                        },
+                                        format!("M{}:{}", i, u8::from(m_on)),
+                                    )
+                                };
+
+                                let resp = ui.selectable_label(m_on, RichText::new(txt).monospace().size(10.5).color(col));
+                                if resp.clicked() {
+                                    toggle_port_var = Some(addr.clone());
+                                }
+                                resp.context_menu(|ui| {
+                                    ui.label(RichText::new(format!("Internal Relay M{}", i)).strong());
+                                    if ui.button("Force ON (1)").clicked() {
+                                        force_action = Some((m_addr, Some(true)));
+                                        ui.close();
+                                    }
+                                    if ui.button("Force OFF (0)").clicked() {
+                                        force_action = Some((m_addr, Some(false)));
+                                        ui.close();
+                                    }
+                                    if m_forced.is_some() {
+                                        if ui.button("Release Force").clicked() {
+                                            force_action = Some((m_addr, None));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
+                        });
+
+                        ui.add_space(3.0);
+
+                        // 3. Timers (T0..T3) & Counters (C0..C3) & Data Registers (D0..D3)
+                        egui::Grid::new("live_tc_d_grid")
+                            .striped(true)
+                            .num_columns(3)
+                            .spacing([10.0, 4.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("TIMERS (T)").strong().small().color(palette.rung_text_dim));
+                                ui.label(RichText::new("COUNTERS (C)").strong().small().color(palette.rung_text_dim));
+                                ui.label(RichText::new("DATA (D0–D3)").strong().small().color(palette.rung_text_dim));
+                                ui.end_row();
+
+                                for i in 0..4 {
+                                    let (t_cv, t_q) = app
+                                        .doc
+                                        .simulator
+                                        .timers
+                                        .get(&format!("T{}", i))
+                                        .copied()
+                                        .unwrap_or((0, false));
+                                    let t_col = if t_q { palette.accent_ok } else { palette.text_primary };
+                                    ui.label(
+                                        RichText::new(format!("T{}: {}ms (Q={})", i, t_cv, u8::from(t_q)))
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(t_col),
+                                    );
+
+                                    let (c_cv, c_q, _) = app
+                                        .doc
+                                        .simulator
+                                        .counters
+                                        .get(&format!("C{}", i))
+                                        .copied()
+                                        .unwrap_or((0, false, false));
+                                    let c_col = if c_q { palette.accent_ok } else { palette.text_primary };
+                                    ui.label(
+                                        RichText::new(format!("C{}: {} (Q={})", i, c_cv, u8::from(c_q)))
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(c_col),
+                                    );
+
+                                    let mw_val = app
+                                        .doc
+                                        .simulator
+                                        .registers
+                                        .get(&format!("D{}", i))
+                                        .copied()
+                                        .unwrap_or(0);
+
+                                    ui.menu_button(
+                                        RichText::new(format!("D{}: {}", i, mw_val))
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(if mw_val != 0 {
+                                                palette.accent_heading
+                                            } else {
+                                                palette.text_primary
+                                            }),
+                                        |ui| {
+                                            ui.label(RichText::new(format!("Direct Write to D{}", i)).strong());
+                                            let mut edit_val = mw_val;
+                                            ui.horizontal(|ui| {
+                                                ui.add(egui::DragValue::new(&mut edit_val).speed(1.0));
+                                                if ui.button("Write").clicked() {
+                                                    write_word_val = Some((i as u8, edit_val));
+                                                    ui.close();
+                                                }
+                                            });
+                                        },
+                                    )
+                                    .response
+                                    .on_hover_text(format!("D{} — Click to direct write register value", i));
+
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            });
+
+        });
+
+    if add_input_port {
+        let n = next_available_io_index(&app.doc.program.io_mappings, true);
+        let plc_addr = format!("X{:o}", n);
+        let hw_pin = app.plc_target().fixed_input_pin(n).unwrap_or("-").to_string();
+        app.doc.program.io_mappings.push(fxladder_core::IOPortMapping {
+            plc_address: plc_addr.clone(),
+            iec_address: plc_addr.clone(),
+            symbol: plc_addr.clone(),
+            hw_pin,
+            description: "Digital Input".to_string(),
+            is_input: true,
+        });
+        app.doc.set_global_symbol(&plc_addr, &plc_addr, Some("Digital Input"));
+        app.doc.is_dirty = true;
+    }
+    if add_output_port {
+        let n = next_available_io_index(&app.doc.program.io_mappings, false);
+        let plc_addr = format!("Y{:o}", n);
+        let hw_pin = app.plc_target().fixed_output_pin(n).unwrap_or("-").to_string();
+        app.doc.program.io_mappings.push(fxladder_core::IOPortMapping {
+            plc_address: plc_addr.clone(),
+            iec_address: plc_addr.clone(),
+            symbol: plc_addr.clone(),
+            hw_pin,
+            description: "Digital Output".to_string(),
+            is_input: false,
+        });
+        app.doc.set_global_symbol(&plc_addr, &plc_addr, Some("Digital Output"));
+        app.doc.is_dirty = true;
+    }
+    if clear_all_forces {
+        app.clear_all_forces();
+    }
+    if let Some((addr, maybe_val)) = force_action {
+        if let Some(val) = maybe_val {
+            app.force_bit(addr, val);
+        } else {
+            app.unforce_bit(addr);
+        }
+    }
+    if let Some((addr, val)) = write_word_val {
+        app.write_word_register(addr, val);
+    }
+    if let Some(var) = toggle_port_var {
+        app.doc.toggle_input(&var);
+    }
+}
+
+// =============================================================================
+// TAB 3: SPECIAL REGISTERS & SYSTEM RELAYS (M8000+ / D8000+)
+// =============================================================================
+#[derive(Clone, Copy)]
+struct SpecialRegisterDef {
+    addr: &'static str,
+    name: &'static str,
+    category_id: u8, // 1: Flags, 2: Clocks, 3: Diagnostics, 4: Registers, 5: Latch
+    desc: &'static str,
+    is_bit: bool,
+    default_hint: &'static str,
+}
+
+const SPECIAL_REGISTERS: &[SpecialRegisterDef] = &[
+    // Flags (M8000..M8002)
+    SpecialRegisterDef {
+        addr: "M8000",
+        name: "Always ON",
+        category_id: 1,
+        desc: "Continuously energized contact (PLC RUN status monitor / power rail)",
+        is_bit: true,
+        default_hint: "TRUE (1)",
+    },
+    SpecialRegisterDef {
+        addr: "M8001",
+        name: "Always OFF",
+        category_id: 1,
+        desc: "Continuously de-energized contact (Inverted RUN / disconnect rung)",
+        is_bit: true,
+        default_hint: "FALSE (0)",
+    },
+    SpecialRegisterDef {
+        addr: "M8002",
+        name: "First Scan Pulse",
+        category_id: 1,
+        desc: "Initial pulse: ON for exactly 1 scan cycle on STOP->RUN transition",
+        is_bit: true,
+        default_hint: "Pulse (Scan #1)",
+    },
+    // Clock Pulses (M8011..M8014)
+    SpecialRegisterDef {
+        addr: "M8011",
+        name: "10ms Clock Pulse",
+        category_id: 2,
+        desc: "10ms period oscillator (5ms ON / 5ms OFF, 100 Hz square wave)",
+        is_bit: true,
+        default_hint: "100 Hz Clock",
+    },
+    SpecialRegisterDef {
+        addr: "M8012",
+        name: "100ms Clock Pulse",
+        category_id: 2,
+        desc: "100ms period oscillator (50ms ON / 50ms OFF, 10 Hz square wave)",
+        is_bit: true,
+        default_hint: "10 Hz Clock",
+    },
+    SpecialRegisterDef {
+        addr: "M8013",
+        name: "1s Clock Pulse",
+        category_id: 2,
+        desc: "1s period blinker (0.5s ON / 0.5s OFF, 1 Hz) for alarms & indicators",
+        is_bit: true,
+        default_hint: "1 Hz Blinker",
+    },
+    SpecialRegisterDef {
+        addr: "M8014",
+        name: "1min Clock Pulse",
+        category_id: 2,
+        desc: "1 minute period clock (30s ON / 30s OFF) for logging & telemetry",
+        is_bit: true,
+        default_hint: "1 min Clock",
+    },
+    // Diagnostics (M8004, M8020)
+    SpecialRegisterDef {
+        addr: "M8004",
+        name: "System Error",
+        category_id: 3,
+        desc: "Hardware or execution runtime error flag",
+        is_bit: true,
+        default_hint: "0 (OK)",
+    },
+    SpecialRegisterDef {
+        addr: "M8020",
+        name: "Zero Flag",
+        category_id: 3,
+        desc: "Zero result flag for ADD/SUB/SFWR/SFRD instructions",
+        is_bit: true,
+        default_hint: "0 (OK)",
+    },
+    // Special Registers (D8000..D8012)
+    SpecialRegisterDef {
+        addr: "D8000",
+        name: "Watchdog Preset",
+        category_id: 4,
+        desc: "Max scan execution duration in ms before Watchdog trip (Default: 100 ms)",
+        is_bit: false,
+        default_hint: "100 ms",
+    },
+    SpecialRegisterDef {
+        addr: "D8010",
+        name: "Current Scan Time",
+        category_id: 4,
+        desc: "Execution duration of the most recent PLC scan cycle in microseconds",
+        is_bit: false,
+        default_hint: "Dynamic (µs)",
+    },
+    SpecialRegisterDef {
+        addr: "D8011",
+        name: "Min Scan Time",
+        category_id: 4,
+        desc: "Minimum recorded scan cycle execution time in microseconds",
+        is_bit: false,
+        default_hint: "Dynamic (µs)",
+    },
+    SpecialRegisterDef {
+        addr: "D8012",
+        name: "Max Scan Time",
+        category_id: 4,
+        desc: "Peak recorded scan cycle execution time in microseconds",
+        is_bit: false,
+        default_hint: "Dynamic (µs)",
+    },
+    SpecialRegisterDef {
+        addr: "D8004",
+        name: "Scan Counter (Low)",
+        category_id: 4,
+        desc: "Lower 16 bits of total PLC scan cycles executed since boot",
+        is_bit: false,
+        default_hint: "Low Word",
+    },
+    SpecialRegisterDef {
+        addr: "D8005",
+        name: "Scan Counter (High)",
+        category_id: 4,
+        desc: "Upper 16 bits of total PLC scan cycles executed since boot",
+        is_bit: false,
+        default_hint: "High Word",
+    },
+    SpecialRegisterDef {
+        addr: "D8006",
+        name: "CPU Temperature",
+        category_id: 3,
+        desc: "MCU on-chip junction temperature in 0.1 °C units (e.g. 265 = 26.5 °C)",
+        is_bit: false,
+        default_hint: "0.1 °C",
+    },
+    SpecialRegisterDef {
+        addr: "D8007",
+        name: "RETAIN Save Count",
+        category_id: 5,
+        desc: "Number of times the RETAIN area (M64..M95, D96..D127) has been written",
+        is_bit: false,
+        default_hint: "Saves",
+    },
+    // Retentive Memory Ranges
+    SpecialRegisterDef {
+        addr: "M64..M95",
+        name: "Latch Bit Relays",
+        category_id: 5,
+        desc: "32 RETAIN Bit Relays preserved across STOP/RUN cycles",
+        is_bit: true,
+        default_hint: "Retentive",
+    },
+    SpecialRegisterDef {
+        addr: "D96..D127",
+        name: "Latch Word Registers",
+        category_id: 5,
+        desc: "32 RETAIN Word Registers preserved across STOP/RUN cycles",
+        is_bit: false,
+        default_hint: "Retentive",
+    },
+];
+
+/// Live value of `D8007` (RETAIN save count) if the simulator / online snapshot provides it.
+fn retain_save_count(app: &CanvasApp) -> Option<i32> {
+    app.doc.simulator.registers.get("D8007").copied()
+}
+
+/// Compact 1-line strip describing the RETAIN area and showing `D8007` (save count).
+fn render_retain_info(ui: &mut Ui, app: &CanvasApp, palette: ThemePalette) {
+    let hover_info = "Retained Memory (Local Simulator)\n\
+        Bits M64..M95 and Data Registers D96..D127.\n\
+        Preserved across STOP/RUN cycles in the Local Simulator.\n\
+        D8007: number of RETAIN saves.";
+
+    let resp = egui::Frame::new()
+        .fill(palette.accent_ok.gamma_multiply(0.08))
+        .stroke(Stroke::new(1.0, palette.accent_ok.gamma_multiply(0.45)))
+        .corner_radius(CornerRadius::same(5))
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("RETAIN: M64..M95 / D96..D127")
+                        .monospace()
+                        .size(10.5)
+                        .strong()
+                        .color(palette.accent_ok),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let txt = match retain_save_count(app) {
+                        Some(v) => format!("D8007 = {}", v),
+                        None => "D8007 = —".to_string(),
+                    };
+                    ui.label(
+                        RichText::new(txt)
+                            .monospace()
+                            .size(10.5)
+                            .strong()
+                            .color(palette.accent_heading),
+                    );
+                });
+            });
+        });
+    resp.response.on_hover_text(hover_info);
+}
+
+fn render_special_registers(
+    ui: &mut Ui,
+    app: &mut CanvasApp,
+    palette: ThemePalette,
+    sim_active: bool,
+) {
+    let selected_meta = app.doc.selected_element_id.and_then(|id| {
+        app.doc.element_by_id(id).map(|el| (id, el.element_type, el.name.clone()))
+    });
+    let mut assign_address: Option<String> = None;
+
+    egui::ScrollArea::vertical()
+        .id_salt("special_registers_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            rp_card(palette).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+
+                // Header
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Special Register References")
+                            .color(palette.accent_heading)
+                            .strong(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if sim_active {
+                            ui.label(
+                                RichText::new("● LIVE")
+                                    .color(palette.accent_ok)
+                                    .size(10.0)
+                                    .strong(),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new("○ IDLE")
+                                    .color(palette.rung_text_dim)
+                                    .size(10.0),
+                            );
+                        }
+                    });
+                });
+
+                ui.label(
+                    RichText::new(format!("{} Special Relays (M8000+) & Special Registers (D8000+)", app.plc_target().mcu_name()))
+                        .small()
+                        .color(palette.rung_text_dim),
+                );
+
+                ui.separator();
+
+                // Selected Element Target Banner
+                if let Some((sel_id, sel_type, sel_name)) = &selected_meta {
+                    let banner_frame = egui::Frame::new()
+                        .fill(palette.accent_heading.gamma_multiply(0.12))
+                        .stroke(Stroke::new(1.0, palette.accent_heading.gamma_multiply(0.5)))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(egui::Margin::symmetric(6, 4));
+
+                    banner_frame.show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("Target: #{} [{}]", sel_id, sel_type.display_name()))
+                                    .color(palette.accent_heading)
+                                    .small()
+                                    .strong(),
+                            );
+                            let cur_str = if sel_name.is_empty() { "-" } else { sel_name.as_str() };
+                            ui.label(
+                                RichText::new(format!("(\"{}\")", cur_str))
+                                    .color(palette.text_primary)
+                                    .small()
+                                    .monospace(),
+                            );
+                        });
+                        ui.label(
+                            RichText::new("Click \"Use\" on any register below to assign directly.")
+                                .small()
+                                .color(palette.rung_text_dim),
+                        );
+                    });
+                    ui.add_space(2.0);
+                }
+
+                // Category Filter Bar
+                ui.horizontal_wrapped(|ui| {
+                    for (cat_id, lbl) in [
+                        (0u8, "All"),
+                        (1u8, "Flags"),
+                        (2u8, "Clocks"),
+                        (3u8, "Diag"),
+                        (4u8, "Registers"),
+                        (5u8, "Latch"),
+                    ] {
+                        if ui
+                            .selectable_label(app.special_reg_filter_cat == cat_id, RichText::new(lbl).small())
+                            .clicked()
+                        {
+                            app.special_reg_filter_cat = cat_id;
+                        }
+                    }
+                });
+
+                // Search Bar
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.special_reg_filter_text)
+                            .hint_text("Filter M8000, M8013, D8000, Scan...")
+                            .desired_width(ui.available_width() - 28.0),
+                    );
+                    if !app.special_reg_filter_text.is_empty() {
+                        if ui.small_button("×").on_hover_text("Clear filter").clicked() {
+                            app.special_reg_filter_text.clear();
+                        }
+                    }
+                });
+            });
+
+            ui.add_space(4.0);
+
+            // RETAIN (Flash-retained memory) explanation + live SD7 save counter
+            render_retain_info(ui, app, palette);
+
+            ui.add_space(4.0);
+
+            // Filter items
+            let query = app.special_reg_filter_text.trim().to_uppercase();
+            let cat_filter = app.special_reg_filter_cat;
+
+            let filtered_items: Vec<&SpecialRegisterDef> = SPECIAL_REGISTERS
+                .iter()
+                .filter(|item| {
+                    if cat_filter != 0 && item.category_id != cat_filter {
+                        return false;
+                    }
+                    if !query.is_empty() {
+                        let match_addr = item.addr.to_uppercase().contains(&query);
+                        let match_name = item.name.to_uppercase().contains(&query);
+                        let match_desc = item.desc.to_uppercase().contains(&query);
+                        if !match_addr && !match_name && !match_desc {
+                            return false;
+                        }
+                    }
+                    true
+                })
+                .collect();
+
+            if filtered_items.is_empty() {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(16.0);
+                    ui.label(RichText::new("No special registers match filter").color(palette.rung_text_dim));
+                    ui.add_space(16.0);
+                });
+            } else {
+                for item in filtered_items {
+                    egui::Frame::new()
+                        .fill(if palette.is_light() {
+                            Color32::from_rgb(245, 247, 250)
+                        } else {
+                            palette.card_bg
+                        })
+                        .stroke(Stroke::new(1.0, palette.card_border.gamma_multiply(0.7)))
+                        .corner_radius(CornerRadius::same(5))
+                        .inner_margin(egui::Margin::symmetric(6, 5))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+
+                            // Row 1: FX3U Address Badge + Name + Live Value
+                            ui.horizontal(|ui| {
+                                let badge_color = if item.is_bit {
+                                    palette.accent_ok
+                                } else {
+                                    palette.accent_heading
+                                };
+                                egui::Frame::new()
+                                    .fill(badge_color.gamma_multiply(0.15))
+                                    .stroke(Stroke::new(1.0, badge_color.gamma_multiply(0.6)))
+                                    .corner_radius(CornerRadius::same(3))
+                                    .inner_margin(egui::Margin::symmetric(4, 1))
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new(item.addr).monospace().small().strong().color(badge_color));
+                                    });
+
+                                ui.label(RichText::new(item.name).strong().small().color(palette.text_primary));
+
+                                // Live Value
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if sim_active {
+                                        if item.is_bit && !item.addr.contains("..") {
+                                            let is_on = app.doc.simulator.get_var_value(item.addr);
+                                            let (badge_txt, badge_col) = if is_on {
+                                                ("● ON", palette.accent_ok)
+                                            } else {
+                                                ("○ OFF", palette.rung_text_dim)
+                                            };
+                                            ui.label(RichText::new(badge_txt).small().strong().color(badge_col));
+                                        } else if !item.is_bit && !item.addr.contains("..") {
+                                            let reg_val = app.doc.simulator.registers.get(item.addr).copied();
+                                            if let Some(v) = reg_val {
+                                                let formatted = match item.addr {
+                                                    "D8000" => format!("{} ms", v),
+                                                    "D8010" | "D8011" | "D8012" => format!("{} µs", v),
+                                                    "D8004" | "D8005" => format!("{}", v),
+                                                    "D8006" => format!("{:.1} °C", (v as f32) / 10.0),
+                                                    "D8007" => format!("{} saves", v),
+                                                    _ => format!("{}", v),
+                                                };
+                                                ui.label(RichText::new(formatted).monospace().small().strong().color(palette.accent_heading));
+                                            } else {
+                                                ui.label(RichText::new(item.default_hint).small().color(palette.rung_text_dim));
+                                            }
+                                        } else {
+                                            ui.label(RichText::new(item.default_hint).small().color(palette.rung_text_dim));
+                                        }
+                                    } else {
+                                        ui.label(RichText::new(item.default_hint).small().color(palette.rung_text_dim));
+                                    }
+                                });
+                            });
+
+                            // Row 2: Description
+                            ui.label(RichText::new(item.desc).small().color(palette.rung_text_dim));
+
+                            // Row 3: Action Buttons
+                            ui.horizontal(|ui| {
+                                let primary_fx = if item.addr.contains("..") {
+                                    item.addr.split("..").next().unwrap_or(item.addr)
+                                } else {
+                                    item.addr
+                                };
+
+                                if selected_meta.is_some() {
+                                    let btn_text = format!("↵ Use {}", primary_fx);
+                                    if ui
+                                        .button(RichText::new(btn_text).small().color(palette.accent_heading))
+                                        .on_hover_text(format!("Assign FX3U address '{}' to selected element", primary_fx))
+                                        .clicked()
+                                    {
+                                        assign_address = Some(primary_fx.to_string());
+                                    }
+                                }
+
+                                if ui
+                                    .small_button(format!("Copy {}", primary_fx))
+                                    .on_hover_text(format!("Copy '{}' to clipboard", primary_fx))
+                                    .clicked()
+                                {
+                                    ui.ctx().copy_text(primary_fx.to_string());
+                                }
+                            });
+                        });
+
+                    ui.add_space(2.0);
+                }
+            }
+
+            ui.add_space(4.0);
+
+            // Memory Architecture Legend (Folded by default)
+            egui::CollapsingHeader::new(
+                RichText::new("FX3U-40MT Device Map Reference")
+                    .small()
+                    .strong()
+                    .color(palette.rung_text_dim),
+            )
+            .id_salt("sys_mem_arch_legend")
+            .default_open(false)
+            .show(ui, |ui| {
+                rp_card(palette).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new(format!("{} Device Ranges:", app.plc_target().mcu_name()))
+                            .small()
+                            .strong()
+                            .color(palette.text_primary),
+                    );
+                    egui::Grid::new("mem_legend_grid")
+                        .num_columns(2)
+                        .spacing([6.0, 3.0])
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("X0..X27:").small().monospace().color(palette.rung_text_dim));
+                            ui.label(RichText::new("Digital Inputs (24 Octal)").small().color(palette.text_primary));
+                            ui.end_row();
+
+                            ui.label(RichText::new("Y0..Y17:").small().monospace().color(palette.rung_text_dim));
+                            ui.label(RichText::new("Digital Outputs (16 Octal)").small().color(palette.text_primary));
+                            ui.end_row();
+
+                            ui.label(RichText::new("M0..M511:").small().monospace().color(palette.rung_text_dim));
+                            ui.label(RichText::new("Internal Relays (M64..M95 Sim RETAIN)").small().color(palette.text_primary));
+                            ui.end_row();
+
+                            ui.label(RichText::new("M8000..M8255:").small().monospace().color(palette.rung_text_dim));
+                            ui.label(RichText::new("Special Relays (M8000 RUN, M8013 1s)").small().color(palette.accent_heading));
+                            ui.end_row();
+
+                            ui.label(RichText::new("T0..T255:").small().monospace().color(palette.rung_text_dim));
+                            ui.label(RichText::new("100 ms Timers (K1..K32767)").small().color(palette.text_primary));
+                            ui.end_row();
+
+                            ui.label(RichText::new("C0..C199:").small().monospace().color(palette.rung_text_dim));
+                            ui.label(RichText::new("16-bit Up Counters (K1..K32767)").small().color(palette.text_primary));
+                            ui.end_row();
+                        });
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new("Data Registers: D0..D511 (User), D96..D127 (Sim RETAIN), D8000..D8031 (Special)")
+                            .small()
+                            .color(palette.rung_text_dim),
+                    );
+                });
+            });
+        });
+
+    // Apply any pending address assignment to selected element
+    if let Some(addr) = assign_address {
+        if let Some(elem) = app.doc.selected_element_mut() {
+            elem.name = addr;
+            app.doc.is_dirty = true;
+        }
+    }
+}
+
+// =============================================================================
+// TAB 4: REAL-TIME DATA WATCH TABLE & REGISTER MONITOR
+// =============================================================================
+fn render_watch_table(
+    ui: &mut Ui,
+    app: &mut CanvasApp,
+    palette: ThemePalette,
+    sim_active: bool,
+) {
+    let mut remove_idx: Option<usize> = None;
+    let mut write_action: Option<(usize, String)> = None;
+    let mut add_preset_kind: Option<u8> = None;
+    let mut clear_all_watch = false;
+
+    egui::ScrollArea::vertical()
+        .id_salt("watch_table_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            // Compact 1-row Toolbar: Find + Clear + Presets
+            rp_card(palette).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Find:").small().color(palette.rung_text_dim));
+                    let has_filter = !app.watch_filter_text.is_empty();
+                    let right_controls_w = if has_filter { 138.0 } else { 116.0 };
+                    let find_w = (ui.available_width() - right_controls_w).max(60.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.watch_filter_text)
+                            .hint_text("Filter...")
+                            .desired_width(find_w),
+                    );
+                    if has_filter && ui.small_button("×").on_hover_text("Clear filter").clicked() {
+                        app.watch_filter_text.clear();
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .small_button(RichText::new("Clear").color(Color32::from_rgb(220, 80, 80)))
+                            .on_hover_text("Clear all watched rows")
+                            .clicked()
+                        {
+                            clear_all_watch = true;
+                        }
+
+                        ui.menu_button("+ Presets", |ui| {
+                            if ui.button("+ Digital Inputs (X0–X7)").clicked() {
+                                add_preset_kind = Some(1);
+                                ui.close();
+                            }
+                            if ui.button("+ Digital Outputs (Y0–Y7)").clicked() {
+                                add_preset_kind = Some(2);
+                                ui.close();
+                            }
+                            if ui.button("+ Retained Variables (M64..M71, D96..D103)").clicked() {
+                                add_preset_kind = Some(4);
+                                ui.close();
+                            }
+                            if ui.button("+ Special Registers (D8000..D8007)").clicked() {
+                                add_preset_kind = Some(5);
+                                ui.close();
+                            }
+                        });
+                    });
+                });
+            });
+
+            ui.add_space(4.0);
+
+            // Table of watched rows
+            rp_card(palette).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let filter_lc = app.watch_filter_text.trim().to_lowercase();
+
+                egui::ScrollArea::horizontal()
+                    .id_salt("watch_grid_horizontal_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Grid::new("watch_table_grid")
+                            .striped(true)
+                            .num_columns(6)
+                            .spacing([5.0, 5.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("ADDR").strong().small().color(palette.rung_text_dim));
+                                ui.label(RichText::new("SYMBOL").strong().small().color(palette.rung_text_dim));
+                                ui.label(RichText::new("FMT").strong().small().color(palette.rung_text_dim));
+                                ui.label(RichText::new("LIVE VALUE").strong().small().color(palette.rung_text_dim));
+                                ui.label(RichText::new("WRITE").strong().small().color(palette.rung_text_dim));
+                                ui.label(RichText::new("DEL").strong().small().color(palette.rung_text_dim));
+                                ui.end_row();
+
+                                for idx in 0..app.watch_rows.len() {
+                                    let (matches_filter, addr, symbol, format, edit_buf) = {
+                                        let row = &app.watch_rows[idx];
+                                        let matches = filter_lc.is_empty()
+                                            || row.address.to_lowercase().contains(&filter_lc)
+                                            || row.symbol.to_lowercase().contains(&filter_lc);
+                                        (matches, row.address.clone(), row.symbol.clone(), row.format, row.edit_buffer.clone())
+                                    };
+
+                                    if !matches_filter {
+                                        continue;
+                                    }
+
+                                    // Col 1: Address
+                                    ui.label(
+                                        RichText::new(&addr)
+                                            .monospace()
+                                            .strong()
+                                            .size(11.0)
+                                            .color(palette.accent_heading),
+                                    );
+
+                                    // Col 2: Symbol (Increased width to 125px with full tooltip)
+                                    let sym_w = 125.0;
+                                    let mut sym_edit = symbol.clone();
+                                    let sym_res = ui.add_sized(
+                                        egui::vec2(sym_w, 18.0),
+                                        egui::TextEdit::singleline(&mut sym_edit).desired_width(sym_w),
+                                    );
+                                    if sym_res.changed() {
+                                        app.watch_rows[idx].symbol = sym_edit.clone();
+                                        app.save_settings();
+                                    }
+                                    if !symbol.is_empty() {
+                                        sym_res.on_hover_text(&symbol);
+                                    }
+
+                                    // Col 3: Format selector
+                                    let fmt_text = match format {
+                                        WatchDisplayFormat::Auto => "Auto",
+                                        WatchDisplayFormat::Dec => "Dec",
+                                        WatchDisplayFormat::Hex => "Hex",
+                                        WatchDisplayFormat::Bin => "Bin",
+                                        WatchDisplayFormat::Bool => "Bool",
+                                    };
+                                    ui.menu_button(RichText::new(fmt_text).small(), |ui| {
+                                        for &(f, label) in &[
+                                            (WatchDisplayFormat::Auto, "Auto"),
+                                            (WatchDisplayFormat::Dec, "Dec"),
+                                            (WatchDisplayFormat::Hex, "Hex (0x)"),
+                                            (WatchDisplayFormat::Bin, "Bin (0b)"),
+                                            (WatchDisplayFormat::Bool, "Bool (ON/OFF)"),
+                                        ] {
+                                            if ui.selectable_label(format == f, label).clicked() {
+                                                app.watch_rows[idx].format = f;
+                                                app.save_settings();
+                                                ui.close();
+                                            }
+                                        }
+                                    });
+
+                                    // Col 4: Live Value
+                                    let (val_txt, is_bit, val_col) = app.evaluate_watch_value(&addr, format);
+                                    if is_bit && sim_active {
+                                        if ui
+                                            .small_button(RichText::new(&val_txt).strong().size(10.5).color(val_col))
+                                            .on_hover_text("Click to toggle in simulation")
+                                            .clicked()
+                                        {
+                                            app.doc.toggle_input(&addr);
+                                        }
+                                    } else {
+                                        ui.label(
+                                            RichText::new(&val_txt)
+                                                .monospace()
+                                                .strong()
+                                                .size(10.5)
+                                                .color(val_col),
+                                        );
+                                    }
+
+                                    // Col 5: Write / Modify field & button
+                                    ui.horizontal(|ui| {
+                                        let mut buf = edit_buf;
+                                        let edit_res = ui.add_sized(
+                                            egui::vec2(50.0, 18.0),
+                                            egui::TextEdit::singleline(&mut buf).desired_width(50.0),
+                                        );
+                                        if edit_res.changed() {
+                                            app.watch_rows[idx].edit_buffer = buf.clone();
+                                        }
+                                        let enter_pressed = edit_res.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                        if ui.small_button(RichText::new("Set").color(palette.accent_ok)).clicked() || enter_pressed {
+                                            write_action = Some((idx, buf));
+                                        }
+                                    });
+
+                                    // Col 6: Delete button
+                                    if ui.small_button(RichText::new("×").color(palette.rung_text_dim)).clicked() {
+                                        remove_idx = Some(idx);
+                                    }
+
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            });
+
+            ui.add_space(4.0);
+
+            // Add new variable footer card
+            rp_card(palette).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("Add Variable to Watch").strong().small().color(palette.accent_heading));
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        egui::vec2(90.0, 20.0),
+                        egui::TextEdit::singleline(&mut app.watch_new_addr)
+                            .hint_text("Address (X0, Y0, M0, D0)")
+                            .desired_width(90.0),
+                    );
+                    ui.add_sized(
+                        egui::vec2(125.0, 20.0),
+                        egui::TextEdit::singleline(&mut app.watch_new_symbol)
+                            .hint_text("Symbol tag (optional)")
+                            .desired_width(125.0),
+                    );
+                    if ui.button(RichText::new("+ Add").strong().color(palette.accent_ok)).clicked() {
+                        let a = app.watch_new_addr.trim().to_string();
+                        let s = app.watch_new_symbol.trim().to_string();
+                        if !a.is_empty() {
+                            app.add_watch_row(&a, &s, WatchDisplayFormat::Auto);
+                            app.watch_new_addr.clear();
+                            app.watch_new_symbol.clear();
+                        }
+                    }
+                });
+
+                // Quick add chips
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Quick Add:").small().color(palette.rung_text_dim));
+                    for &chip in &["X0", "Y0", "M0", "M8013", "T0", "C0", "D0", "D1", "D8001", "D8006"] {
+                        if ui.small_button(RichText::new(chip).monospace().size(10.0)).clicked() {
+                            app.add_watch_row(chip, "", WatchDisplayFormat::Auto);
+                        }
+                    }
+                });
+            });
+        });
+
+    if let Some(idx) = remove_idx {
+        if idx < app.watch_rows.len() {
+            app.watch_rows.remove(idx);
+            app.save_settings();
+        }
+    }
+    if let Some((idx, val_str)) = write_action {
+        let _ = app.write_watch_row(idx, &val_str);
+    }
+    if clear_all_watch {
+        app.watch_rows.clear();
+        app.save_settings();
+    }
+    if let Some(kind) = add_preset_kind {
+        match kind {
+            1 => {
+                for i in 0..8 {
+                    app.add_watch_row(&format!("X{:o}", i), &format!("INPUT_X{:o}", i), WatchDisplayFormat::Bool);
+                }
+            }
+            2 => {
+                for i in 0..8 {
+                    app.add_watch_row(&format!("Y{:o}", i), &format!("OUTPUT_Y{:o}", i), WatchDisplayFormat::Bool);
+                }
+            }
+            4 => {
+                for i in 64..72 {
+                    app.add_watch_row(&format!("M{}", i), &format!("LATCH_M{}", i), WatchDisplayFormat::Bool);
+                }
+                for i in 96..104 {
+                    app.add_watch_row(&format!("D{}", i), &format!("LATCH_D{}", i), WatchDisplayFormat::Dec);
+                }
+            }
+            5 => {
+                app.add_watch_row("D8000", "WATCHDOG_PRESET", WatchDisplayFormat::Dec);
+                app.add_watch_row("D8001", "CURRENT_SCAN_TIME_US", WatchDisplayFormat::Dec);
+                app.add_watch_row("D8002", "MIN_SCAN_TIME_US", WatchDisplayFormat::Dec);
+                app.add_watch_row("D8003", "MAX_SCAN_TIME_US", WatchDisplayFormat::Dec);
+                app.add_watch_row("D8004", "SCAN_COUNT_LOW", WatchDisplayFormat::Dec);
+                app.add_watch_row("D8005", "SCAN_COUNT_HIGH", WatchDisplayFormat::Dec);
+                app.add_watch_row("D8006", "CPU_TEMP_C01", WatchDisplayFormat::Auto);
+                app.add_watch_row("D8007", "RETAIN_SAVE_COUNT", WatchDisplayFormat::Dec);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fxladder_core::{GlobalSymbolTable, IOPortMapping};
+
+    fn make_io(plc: &str, iec: &str, symbol: &str, is_input: bool) -> IOPortMapping {
+        IOPortMapping {
+            plc_address: plc.to_string(),
+            iec_address: iec.to_string(),
+            symbol: symbol.to_string(),
+            hw_pin: "-".to_string(),
+            description: String::new(),
+            is_input,
+        }
+    }
+
+    #[test]
+    fn test_parse_fx_io_bit_index_valid_and_invalid() {
+        assert_eq!(parse_fx_io_bit_index("X0", true), Some(0));
+        assert_eq!(parse_fx_io_bit_index("x7", true), Some(7));
+        assert_eq!(parse_fx_io_bit_index("X10", true), Some(8));
+        assert_eq!(parse_fx_io_bit_index("X27", true), Some(23));
+
+        assert_eq!(parse_fx_io_bit_index("Y0", false), Some(0));
+        assert_eq!(parse_fx_io_bit_index("Y17", false), Some(15));
+
+        // Invalid octal digits, IEC aliases, wrong prefix, or empty
+        assert_eq!(parse_fx_io_bit_index("%IX1.3", true), None);
+        assert_eq!(parse_fx_io_bit_index("%QX1.7", false), None);
+        assert_eq!(parse_fx_io_bit_index("X8", true), None);
+        assert_eq!(parse_fx_io_bit_index("X9", true), None);
+        assert_eq!(parse_fx_io_bit_index("Y18", false), None);
+        assert_eq!(parse_fx_io_bit_index("Y0", true), None);
+        assert_eq!(parse_fx_io_bit_index("X0", false), None);
+        assert_eq!(parse_fx_io_bit_index("", true), None);
+    }
+
+    #[test]
+    fn test_next_available_io_index_full_fx3u_and_gap() {
+        let mut mappings = Vec::new();
+        for i in 0..24 {
+            let addr = format!("X{:o}", i);
+            mappings.push(make_io(&addr, &addr, &addr, true));
+        }
+        // 24 FX3U inputs (X0..X27) -> next available is 24 (octal X30)
+        assert_eq!(next_available_io_index(&mappings, true), 24);
+        assert_eq!(format!("X{:o}", next_available_io_index(&mappings, true)), "X30");
+
+        // Remove X10 (bit index 8) -> gap should be filled first
+        mappings.retain(|m| m.plc_address != "X10");
+        assert_eq!(next_available_io_index(&mappings, true), 8);
+    }
+
+    #[test]
+    fn test_is_io_symbol_duplicated() {
+        let mappings = vec![
+            make_io("X0", "X0", "START_PB", true),
+            make_io("X1", "X1", "start_pb", true),
+            make_io("Y0", "Y0", "MOTOR_RUN", false),
+        ];
+        let mut symbols = GlobalSymbolTable::default();
+        symbols.set_symbol("X0", "START_PB", None);
+        symbols.set_symbol("Y0", "MOTOR_RUN", None);
+        symbols.set_symbol("M0", "AUX_FLAG", None);
+
+        // Case-insensitive duplicate across IO ports
+        assert!(is_io_symbol_duplicated(&mappings, &symbols, "START_PB", "X0", "X0", 0));
+        assert!(is_io_symbol_duplicated(&mappings, &symbols, "start_pb", "X1", "X1", 1));
+
+        // Own symbol on Y0 is NOT flagged as duplicate
+        assert!(!is_io_symbol_duplicated(&mappings, &symbols, "MOTOR_RUN", "Y0", "Y0", 2));
+
+        // Duplicate against GlobalSymbolTable (e.g. M0 = AUX_FLAG)
+        assert!(is_io_symbol_duplicated(&mappings, &symbols, "aux_flag", "Y0", "Y0", 2));
+
+        // Empty symbol is never flagged as duplicate
+        assert!(!is_io_symbol_duplicated(&mappings, &symbols, "   ", "Y0", "Y0", 2));
+    }
+}

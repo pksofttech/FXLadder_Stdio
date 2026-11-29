@@ -1,0 +1,299 @@
+use egui::{Color32, CornerRadius, Margin, RichText, Ui};
+use fxladder_core::SimState;
+use crate::app::{CanvasApp, WorkMode};
+
+pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
+    let palette = app.theme.palette();
+    let pill_alpha = if app.theme.is_light() { 28 } else { 36 };
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+
+        // --- LEFT ZONE ---
+        // 1. Compact Colored Mode Pill
+        let (pill_text, pill_fg, pill_tooltip): (&str, Color32, Option<String>) =
+            match app.work_mode {
+                WorkMode::Edit => ("EDIT", palette.accent_heading, None),
+                WorkMode::Simulator => match app.doc.simulator.state {
+                    SimState::Running => ("● SIM RUN", palette.accent_ok, None),
+                    SimState::Step => ("SIM STEP", palette.accent_warn, None),
+                    SimState::Stopped => ("SIM PAUSED", palette.accent_heading, None),
+                },
+                WorkMode::OnlineDebug => {
+                    if !app.is_hw_online_connected() {
+                        (
+                            "ONLINE · OFFLINE",
+                            palette.accent_warn,
+                            Some("Disconnected — auto-reconnecting...".to_string()),
+                        )
+                    } else if app.plc_remote_running {
+                        (
+                            "● ONLINE · RUN",
+                            palette.accent_ok,
+                            Some(format!("{} (38400 7E1)", app.plc_target().mcu_name())),
+                        )
+                    } else {
+                        (
+                            "ONLINE · STOP",
+                            palette.accent_warn,
+                            Some(format!("{} STOPPED", app.plc_target().mcu_name())),
+                        )
+                    }
+                }
+            };
+
+        let pill_bg =
+            Color32::from_rgba_unmultiplied(pill_fg.r(), pill_fg.g(), pill_fg.b(), pill_alpha);
+        let pill_resp = egui::Frame::NONE
+            .fill(pill_bg)
+            .corner_radius(CornerRadius::same(3))
+            .inner_margin(Margin::symmetric(6, 1))
+            .show(ui, |ui| {
+                ui.label(RichText::new(pill_text).size(11.0).strong().color(pill_fg));
+            })
+            .response;
+        if let Some(tip) = pill_tooltip {
+            pill_resp.on_hover_text(tip);
+        }
+
+        // 2. Clickable Live PLC Connection Segment
+        let target = app.plc_target();
+        let (hw_text, hw_color, hw_tooltip) = match app.plc_conn.state() {
+            crate::plc_connection::PlcConnectionState::Connected(info) => (
+                format!(
+                    "● FX3U · {} @ {} · {}",
+                    info.port,
+                    info.baud,
+                    info.status.label()
+                ),
+                if info.status.is_running() {
+                    palette.accent_ok
+                } else {
+                    palette.accent_warn
+                },
+                format!(
+                    "Connected to {} ({})\nModel ID: {} | Mode: {} | Latency: {} ms\nClick to open PLC Connection Setup",
+                    app.doc.program.hardware,
+                    target.link_description(),
+                    info.model_id_hex,
+                    info.status.label(),
+                    info.latency_ms
+                ),
+            ),
+            crate::plc_connection::PlcConnectionState::Reconnecting {
+                port_hint,
+                baud,
+                attempt,
+                last_error,
+            } => (
+                format!("◌ Reconnecting (#{})...", attempt),
+                palette.accent_warn,
+                format!(
+                    "Reconnecting to {} @ {} 7E1\nLast error: {}\nClick to open PLC Connection Setup",
+                    port_hint, baud, last_error
+                ),
+            ),
+            crate::plc_connection::PlcConnectionState::Connecting { port_hint, baud } => (
+                "◌ Connecting...".to_string(),
+                palette.accent_warn,
+                format!(
+                    "Connecting to {} @ {} 7E1...\nClick to open PLC Connection Setup",
+                    port_hint, baud
+                ),
+            ),
+            crate::plc_connection::PlcConnectionState::Error(err) => (
+                format!(
+                    "○ Disconnected · {} @ {}",
+                    app.com_port_display(),
+                    app.baud_rate
+                ),
+                palette.accent_danger,
+                format!(
+                    "Connection error: {}\nClick to open PLC Connection Setup",
+                    err
+                ),
+            ),
+            crate::plc_connection::PlcConnectionState::Disconnected => (
+                format!(
+                    "○ Disconnected · {} @ {}",
+                    app.com_port_display(),
+                    app.baud_rate
+                ),
+                palette.rung_text_dim,
+                format!(
+                    "{}\n{}\nClick to open PLC Connection Setup",
+                    app.doc.program.hardware,
+                    target.link_description()
+                ),
+            ),
+        };
+        let hw_resp = ui
+            .add(
+                egui::Label::new(RichText::new(hw_text).size(11.0).color(hw_color))
+                    .sense(egui::Sense::click()),
+            )
+            .on_hover_text(hw_tooltip)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if hw_resp.clicked() {
+            app.open_plc_connection_dialog();
+        }
+
+        // 3. Scan & Cycle Readout (non-Edit modes only)
+        if app.work_mode != WorkMode::Edit {
+            let (scan_cnt, cycle_ms) = if app.online_mode && app.online_target_hw {
+                let sc = if app.is_hw_online_connected() {
+                    app.latest_snapshot
+                        .as_ref()
+                        .map_or(0, |s| s.scan_count as u64)
+                } else {
+                    0
+                };
+                (sc, 10u32) // Deterministic 10ms scan cycle on hardware (SCAN_CYCLE_MS)
+            } else {
+                (app.doc.simulator.scan_count, app.doc.simulator.cycle_time_ms)
+            };
+            ui.label(RichText::new("·").size(11.0).color(palette.rung_text_dim));
+            ui.label(
+                RichText::new(format!("Scans: {} · {}ms", scan_cnt, cycle_ms))
+                    .size(11.0)
+                    .color(palette.rung_text_dim),
+            );
+        }
+
+        // 4. Accumulator Readout (active Simulator or Online)
+        if app.online_mode || app.doc.simulator.is_active() {
+            let (acc_b, acc_w) = if app.online_mode && app.online_target_hw {
+                if app.is_hw_online_connected() {
+                    if let Some(snap) = app.latest_snapshot.as_ref() {
+                        (snap.acc_bool, snap.acc_word)
+                    } else {
+                        (false, 0)
+                    }
+                } else {
+                    (false, 0)
+                }
+            } else {
+                (app.doc.simulator.acc_bool, app.doc.simulator.acc_word)
+            };
+            ui.label(RichText::new("·").size(11.0).color(palette.rung_text_dim));
+            ui.label(
+                RichText::new(format!("ACC: {} | {}", u8::from(acc_b), acc_w))
+                    .monospace()
+                    .size(11.0)
+                    .color(if acc_b {
+                        palette.accent_ok
+                    } else {
+                        palette.accent_heading
+                    }),
+            );
+        }
+
+        // --- RIGHT ZONE ---
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // 1. Compact Zoom Micro-Controls: [Fit] [−] [100%] [+]
+            let micro_btn = |text: &str| {
+                egui::Button::new(
+                    RichText::new(text)
+                        .monospace()
+                        .size(11.0)
+                        .color(palette.text_primary),
+                )
+                .fill(palette.card_bg)
+                .stroke(egui::Stroke::new(0.8, palette.card_border))
+                .corner_radius(CornerRadius::same(3))
+                .min_size(egui::vec2(18.0, 16.0))
+            };
+
+            if ui
+                .add(micro_btn("+"))
+                .on_hover_text("Zoom in (Ctrl + =)")
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                let next = app.canvas.target_zoom * 1.15;
+                app.canvas.set_target_zoom(next, None);
+            }
+
+            let zoom_resp = ui
+                .add(
+                    egui::Label::new(
+                        RichText::new(format!("{:.0}%", app.canvas.zoom * 100.0))
+                            .monospace()
+                            .size(11.0)
+                            .color(palette.text_primary),
+                    )
+                    .sense(egui::Sense::click()),
+                )
+                .on_hover_text("Click to reset zoom & pan (100%)")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if zoom_resp.clicked() {
+                app.canvas.reset_view();
+            }
+
+            if ui
+                .add(micro_btn("−"))
+                .on_hover_text("Zoom out (Ctrl + -)")
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                let next = app.canvas.target_zoom / 1.15;
+                app.canvas.set_target_zoom(next, None);
+            }
+
+            if ui
+                .add(micro_btn("Fit"))
+                .on_hover_text("Fit L1–L2 width to viewport (or double-click middle mouse button)")
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                let sz = app.canvas.last_viewport_size;
+                app.canvas.fit_width_to_viewport(&app.doc, sz);
+            }
+
+            ui.label(RichText::new("·").size(11.0).color(palette.rung_text_dim));
+
+            // 2. Clickable Mouse Wheel Mode Pill
+            let wheel_pill = egui::Button::new(
+                RichText::new(app.mouse_wheel_mode.short_label())
+                    .size(11.0)
+                    .color(palette.text_primary),
+            )
+            .fill(palette.card_bg)
+            .stroke(egui::Stroke::new(0.8, palette.card_border))
+            .corner_radius(CornerRadius::same(3))
+            .min_size(egui::vec2(0.0, 16.0));
+            let wheel_resp = ui
+                .add(wheel_pill)
+                .on_hover_text(
+                    "Mouse Wheel Mode (click to switch)\n\
+                     • PLC/IDE: Wheel = Scroll, Shift+Wheel = Pan H, Ctrl+Wheel = Zoom\n\
+                     • CAD: Wheel = Zoom, Shift+Wheel = Scroll\n\
+                     • Middle/Right Drag or Space+Drag = Pan\n\
+                     • Middle Double-Click = Fit Width / Reset 100%",
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if wheel_resp.clicked() {
+                let next_mode = app.mouse_wheel_mode.toggle();
+                app.set_mouse_wheel_mode(next_mode);
+            }
+
+            // 3. Active Tool
+            ui.label(RichText::new("·").size(11.0).color(palette.rung_text_dim));
+            ui.label(
+                RichText::new(app.active_tool.name())
+                    .size(11.0)
+                    .color(palette.rung_text_dim),
+            );
+
+            // 4. Selected Network
+            if let Some(r_idx) = app.doc.selected_rung_idx {
+                ui.label(RichText::new("·").size(11.0).color(palette.rung_text_dim));
+                ui.label(
+                    RichText::new(format!("Network #{:02}", r_idx + 1))
+                        .size(11.0)
+                        .color(palette.rung_text_dim),
+                );
+            }
+        });
+    });
+}
