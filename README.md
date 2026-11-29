@@ -1,74 +1,157 @@
 <div align="center">
-  <img src="assets/logo_full_card.png" alt="FXLadder Studio by pksofttech.org" width="560" />
-
-  <h1>FXLadder Studio — IEC 61131-3 Ladder Diagram IDE & RP2040 Micro-VM</h1>
-
+  <img src="assets/logo_full_card.png" alt="FXLadder Studio by pksofttech.org" width="680" />
+  <h1>FXLadder Studio — Mitsubishi FX3U / FX1N Ladder Diagram IDE, Simulator &amp; Factory I/O Bridge</h1>
   <p>
-    <strong>ซอฟต์แวร์ออกแบบและจำลองวงจร PLC มาตรฐาน IEC 61131-3 พร้อมรันไทม์ 32-bit Micro-VM สำหรับบอร์ด Raspberry Pi Pico (RP2040)</strong><br />
-    <em>Fast, modern IEC 61131-3 Ladder Logic & Instruction List (<code>.il</code>) IDE, Real-Time Simulator, and Embedded Microcontroller Runtime written in Rust.</em>
+    ซอฟต์แวร์ออกแบบ คอมไพล์ และจำลองวงจร PLC Ladder Diagram สำหรับ Mitsubishi FX3U-40MT / Pico-PLC-FX1N พร้อมเชื่อมต่อ Factory I/O ผ่าน Modbus TCP
   </p>
-
   <p>
-    <a href="https://pksofttech.github.io/uPLC_STUDIO/">
-      <img src="https://img.shields.io/badge/🌐_Live_Website_&_Interactive_Demo-pksofttech.github.io-000000?style=for-the-badge" alt="Official Website" />
+    <em>Fast, modern Mitsubishi FX3U / FX1N Ladder Logic &amp; Instruction List (.il) IDE, Pure-Rust Compiler/Decompiler, Real-Time Simulator, FX Serial Online Monitor, and Dual-Role Modbus TCP Bridge written in Rust.</em>
+  </p>
+  <p>
+    <a href="https://pksofttech.github.io/FXLadder_Stdio/">
+      <img src="https://img.shields.io/badge/Website-FXLadder%20Studio-0ea5e9?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Website" />
     </a>
-    <a href="https://github.com/pksofttech/uPLC_STUDIO/releases/latest">
-      <img src="https://img.shields.io/badge/⬇_Download_Releases-v0.2.0_(Pre--Release)-10b981?style=for-the-badge" alt="Download Release" />
+    <a href="https://github.com/pksofttech/FXLadder_Stdio/releases">
+      <img src="https://img.shields.io/badge/Releases-Download-22c55e?style=for-the-badge&logo=github&logoColor=white" alt="Releases" />
     </a>
+    <img src="https://img.shields.io/badge/Rust%202021-egui%200.37-f97316?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 2021 / egui 0.37" />
+    <img src="https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-6366f1?style=for-the-badge" alt="License: MIT OR Apache-2.0" />
   </p>
 </div>
 
 ---
 
-## 📦 ดาวน์โหลดเวอร์ชันพร้อมใช้งาน (Pre-Built Downloads — `v0.2.0`)
-
-🌐 **หน้าเว็บไซต์หลัก & ทดลองจำลองวงจรออนไลน์**: **[https://pksofttech.github.io/uPLC_STUDIO](https://pksofttech.github.io/uPLC_STUDIO)**
-
-| แพลตฟอร์ม (Platform) | ลิงก์ดาวน์โหลดตรง (Direct Download) | รายละเอียด (Contents) |
-| :--- | :--- | :--- |
-| 🪟 **Windows 10 / 11 (64-bit)** | [**⬇ ดาวน์โหลด `.zip` สำหรับ Windows**](https://github.com/pksofttech/uPLC_STUDIO/releases/latest/download/fxladder-studio-v0.2.0-x86_64-pc-windows-msvc.zip) | `fxladder-studio.exe` + เฟิร์มแวร์ `.uf2` + 14 ตัวอย่างวงจร `.il` |
-| 🐧 **Linux (x86_64)** | [**⬇ ดาวน์โหลด `.tar.gz` สำหรับ Linux**](https://github.com/pksofttech/uPLC_STUDIO/releases/latest/download/fxladder-studio-v0.2.0-x86_64-unknown-linux-gnu.tar.gz) | ไบนารี `fxladder-studio` + เฟิร์มแวร์ `.uf2` + 14 ตัวอย่างวงจร `.il` |
-| 🍓 **RP2040 Micro-VM (`.uf2`)** | [**⚡ ดาวน์โหลดเฟิร์มแวร์ `.uf2`**](https://github.com/pksofttech/uPLC_STUDIO/releases/latest/download/uplc-rp2040-embassy.uf2) | เฟิร์มแวร์สำหรับลากวางลงไดรฟ์ `RPI-RP2` (USB BOOTSEL) |
-
----
-
 ## ✨ ฟีเจอร์หลัก (Key Capabilities)
 
-- **IEC 61131-3 Ladder & IL Editor**:
-  - วาดวงจรด้วยเมาส์และคีย์ลัดความเร็วสูง รองรับ Contact (`NO`, `NC`, `P-Edge`, `N-Edge`), Coil (`Normal`, `Negated`, `Set`, `Reset`), Parallel Branch, Multi-line Network Comment
-  - แปลงโค้ดไป-กลับระหว่างผังวงจร **Ladder Diagram** และ **Instruction List (`.il`)** มาตรฐาน IEC 61131-3 แบบไร้การสูญเสีย
-- **Industrial Function Blocks**:
-  - **Timers & Counters**: `TON`, `TOF`, `TP`, `CTU`, `CTD`, `CTUD`
-  - **Math, Logic & Data**: `ADD`, `SUB`, `MUL`, `DIV`, `MOD`, `MOV`, `SHL`, `SHR`, `AND`, `OR`, `XOR`
-  - **Process Control**: `PID` Controller, Linear `SCALE`, `LIMIT`, `DRUM` Sequencer, 12-bit `ADC` (`%IW0..%IW3`)
-  - **Industrial Communication**: `MB_MASTER` (**Modbus RTU Master** ผ่าน RS-485 Functions `03`, `04`, `06`) และ `UART`
-- **Real-Time Simulator & Hardware Online Monitor**:
-  - จำลองการทำงานแบบออฟไลน์ได้ทันทีบนคอมพิวเตอร์ (`F5 = Run/Stop`, `F6 = Single Step`)
-  - เชื่อมต่อบอร์ด **Raspberry Pi Pico (RP2040)** ผ่านพอร์ต USB-CDC เพื่อดูสถานะกระแสไหลจริง (`F7 = Online Monitor`), สั่ง **Force I/O** และตรวจสอบโค้ดตรงกันด้วย **CRC16**
-  - รองรับหน่วยความจำจำค่าเมื่อไฟดับ (**RETAIN Flash**: `M64..M95`, `D96..D127` / `%MW96..%MW127`)
-- **1-Click USB BOOTSEL Flasher**:
-  - มีหน้าต่างแฟลชเฟิร์มแวร์ `.uf2` ลงบอร์ด RP2040 ในตัวโดยไม่ต้องติดตั้งเครื่องมือคอมไพล์เสริม
+### 1. Ladder Diagram & Instruction List (`.il`) IDE
+- **องค์ประกอบวงจรครบครัน**: รองรับ Contacts (`NO`, `NC`, Rising Edge `↑` / `LDP`·`ANDP`·`ORP`, Falling Edge `↓` / `LDF`·`ANDF`·`ORF`), Coils (`OUT`, `SET`, `RST`), Timers (`TON`), Counters (`CTU`), Parallel Branches (`ORB`, `ANB`, `MPS`, `MRD`, `MPP`), Multi-line Comments และ Global Symbol Table
+- **Bidirectional Ladder ↔ IL**: แปลงไป-กลับระหว่างผังวงจร **Ladder Diagram** และ **Instruction List (`.il`)** ได้อย่างแม่นยำ
+- **4 Schematic Styles + Theme**: รองรับ 4 รูปแบบสัญลักษณ์ (`IEC 61131-3`, `JIC / NEMA`, `European DIN / JIS`, `Push Button & Pilot Lamp`) พร้อมสลับธีม **Light / Dark** ได้ทันที
+
+### 2. Pure Rust FX3U-40MT / FX1N Compiler & Decompiler
+- **Device Map มาตรฐาน FX3U-40MT**: `X0..X27` (24 Octal Inputs), `Y0..Y17` (16 Octal Outputs), `M0..M511`, `M8000..M8255` (Special Relays), `T0..T255` (100ms), `C0..C199` (16-bit), `D0..D7999` และ `D8000..D8255`
+- **Round-trip Machine Code**: คอมไพล์เป็น FX Machine Code (เริ่มที่แอดเดรส `0x805C`, สูงสุด 4,000 bytes) และดีคอมไพล์กลับจาก PLC เป็น Ladder Diagram ได้ครบถ้วน
+- **รองรับ 75 Applied Instructions (`FNC`) ใน 9 หมวด**:
+
+| หมวด (Category) | จำนวน | คำสั่งที่รองรับ (Instructions) |
+| :--- | :---: | :--- |
+| **Data Move & Block** | 10 | `MOV`, `DMOV`, `MOVP`, `BMOV`, `FMOV`, `XCH`, `ZRST`, `BCD`, `BIN`, `SWAP` |
+| **Compare** | 9 | `CMP`, `DCMP`, `ZCP`, `=`, `>`, `<`, `<>`, `<=`, `>=` |
+| **Arithmetic / Math** | 15 | `ADD`, `SUB`, `MUL`, `DIV`, `INC`, `DEC`, `INCP`, `DECP`, `DADD`, `DSUB`, `DMUL`, `DDIV`, `DINC`, `DDEC`, `NEG` |
+| **Bitwise & Rotate** | 11 | `WAND`, `WOR`, `WXOR`, `ROL`, `ROR`, `ALT`, `ALTP`, `DECO`, `ENCO`, `PLS`, `PLF` |
+| **FIFO & Bit Shift** | 4 | `SFWR`, `SFRD`, `SFTR`, `SFTL` |
+| **Program Flow** | 10 | `CJ`, `CALL`, `SRET`, `FEND`, `FOR`, `NEXT`, `MC`, `MCR`, `STL`, `RET` |
+| **Motion / PWM** | 6 | `PLSY`, `PWM`, `PLSR`, `ZRN`, `DRVI`, `DRVA` |
+| **RTC / Clock** | 2 | `TRD`, `TWR` |
+| **RS-485 / Modbus / Inverter** | 8 | `FROM`, `TO`, `RS`, `ADPRW`, `IVCK`, `IVDR`, `IVRD`, `IVWR` |
+
+### 3. Real-Time Simulator & Hardware Online Monitor
+- **Offline Simulator**: จำลองการทำงานของวงจรแบบเรียลไทม์พร้อมไฮไลต์กระแสไฟไหล (`Run / Stop`, `Single Step`)
+- **FX Serial Online Monitor**: เชื่อมต่อ **Mitsubishi FX3U-40MT** และ **Pico-PLC-FX1N** ผ่านพอร์ต Serial USB-CDC (`38400 7E1`) สำหรับ **Download (Write)**, **Upload (Read)** และ **Online Monitor**
+- **Hardware Utilities**: เครื่องมือจัดการฮาร์ดแวร์ในตัว ได้แก่ **PLC Parameter Header Editor** (`0x8000..0x805B`) และ **PLC Real-Time Clock Sync** (`D8013..D8019`)
+
+### 4. Factory I/O — Dual-Role Modbus TCP Bridge
+- **Pure `std::net` Implementation**: พัฒนาด้วย Rust Standard Library ล้วน (Zero external dependencies) รองรับทั้ง **Modbus TCP Client** และ **Modbus TCP Server** (ค่าเริ่มต้น `127.0.0.1:1502`)
+- **Direct Factory I/O Mapping**: เชื่อมต่อ I/O กับ Factory I/O ได้โดยตรง: `X0..X27` (DI), `Y0..Y17` (DO), `D100..` (AI), `D200..` (AO)
+
+### 5. Built-in Software Updater
+- ระบบอัปเดตอัตโนมัติในตัวพร้อม **Safety Lock** (ป้องกันการอัปเดตระหว่าง Online Monitor, Simulation หรือเมื่อยังมีไฟล์ที่ไม่ได้บันทึก) รองรับทั้ง GitHub Releases และ Private JSON Server (`latest.json`)
 
 ---
 
-## 🛠️ การคอมไพล์จากซอร์สโค้ด (Build from Source)
+## 🔌 ฮาร์ดแวร์ที่รองรับ & การแมปขา (Hardware & Pin Mapping)
+
+### โปรไฟล์มาตรฐาน: `Mitsubishi PLC FX3U-40MT`
+| รายการ (Specification) | ค่ามาตรฐาน (Default) |
+| :--- | :--- |
+| **Digital I/O** | 24 DI (`X0..X27`, Octal) / 16 DO (`Y0..Y17`, Octal) |
+| **Serial Protocol** | FX Serial over USB-CDC / RS-232 (`38400 baud, 7E1`) |
+| **Program Memory** | Start Address `0x805C`, Max `4,000 bytes` |
+| **Parameter Header** | `0x8000..0x805B` |
+
+### การแมปขาเริ่มต้นของ Pico-PLC-FX1N / Pico-FX3U (RP2040)
+| Device | ประเภท (Type) | GPIO Pin | หมายเหตุ (Notes) |
+| :--- | :--- | :---: | :--- |
+| `X0` | Digital Input | `GP10` | Active Low, Internal Pull-up |
+| `X1` | Digital Input | `GP11` | Active Low, Internal Pull-up |
+| `X2` | Digital Input | `GP12` | Active Low, Internal Pull-up |
+| `X3` | Digital Input | `GP13` | Active Low, Internal Pull-up |
+| `Y0` | Digital Output | `GP15` | Active High |
+| `Y1` | Digital Output | `GP14` | Active High |
+| `Y2` | Digital Output | `GP7` | Active High |
+| `Y3` | Digital Output | `GP6` | Active High |
+
+### เอกสารอ้างอิงและเฟิร์มแวร์ (Docs & Firmware)
+- [docs/PICO_FX1N_PROTOCOL_RUST.md](docs/PICO_FX1N_PROTOCOL_RUST.md) — รายละเอียดโปรโตคอลการสื่อสาร Pico-PLC-FX1N และการเขียนเชื่อมต่อด้วย Rust
+- [docs/FX3U_Ladder_Rules_AI_v2.0.md](docs/FX3U_Ladder_Rules_AI_v2.0.md) — กฎและมาตรฐานการออกแบบ Ladder Diagram สำหรับ FX3U
+- [docs/pico_fx1n_v108_tx0_rx1.uf2](docs/pico_fx1n_v108_tx0_rx1.uf2) — ไฟล์เฟิร์มแวร์พร้อมแฟลชสำหรับ Raspberry Pi Pico (FX1N v1.08, TX=GP0 / RX=GP1)
+
+---
+
+## 📂 ตัวอย่างวงจร (Included `.il` Examples)
+
+รวมตัวอย่างโปรแกรม `.il` ทั้งหมด **12 ไฟล์** ในโฟลเดอร์ `example/` พร้อมเปิดใช้งานและจำลองได้ทันที:
+
+| # | ไฟล์ตัวอย่าง (Example File) | คำอธิบาย (Description) |
+| :-: | :--- | :--- |
+| 01 | [example/01_motor_start_stop.il](example/01_motor_start_stop.il) | วงจรควบคุมสตาร์ท-สต็อปมอเตอร์แบบ Latching (Self-Holding) |
+| 02 | [example/02_star_delta_timer.il](example/02_star_delta_timer.il) | วงจรสตาร์ทมอเตอร์แบบ Star-Delta พร้อมหน่วงเวลาด้วย Timer |
+| 03 | [example/03_traffic_light.il](example/03_traffic_light.il) | วงจรควบคุมไฟจราจรอัตโนมัติแบบวนรอบ |
+| 04 | [example/04_counter_batch_pack.il](example/04_counter_batch_pack.il) | วงจรนับจำนวนชิ้นงานและบรรจุหีบห่อด้วย Counter (`CTU`) |
+| 05 | [example/05_auto_door_control.il](example/05_auto_door_control.il) | วงจรควบคุมประตูอัตโนมัติพร้อมเซ็นเซอร์และหน่วงเวลาปิด |
+| 08 | [example/08_fx3u_demo_led_blink.il](example/08_fx3u_demo_led_blink.il) | ตัวอย่างไฟกระพริบสาธิตสำหรับบอร์ด FX3U / Pico-FX1N |
+| 09 | [example/09_fx3u_modbus_rs485.il](example/09_fx3u_modbus_rs485.il) | ตัวอย่างการสื่อสาร Modbus RTU ผ่าน RS-485 บน FX3U |
+| 10 | [example/10_auto_io_test.il](example/10_auto_io_test.il) | วงจรทดสอบอินพุต-เอาต์พุตอัตโนมัติ (Auto I/O Test) |
+| 11 | [example/11_drum_rhythm_demo.il](example/11_drum_rhythm_demo.il) | ตัวอย่างจังหวะไฟวิ่ง/กลองแบบลำดับเวลา (Drum Rhythm Demo) |
+| 12 | [example/12_pico_modbus_rtu_slave.il](example/12_pico_modbus_rtu_slave.il) | ตัวอย่างการตั้งค่า Pico-PLC-FX1N เป็น Modbus RTU Slave |
+| 13 | [example/13_pico_modbus_rtu_master.il](example/13_pico_modbus_rtu_master.il) | ตัวอย่างการตั้งค่า Pico-PLC-FX1N เป็น Modbus RTU Master |
+| 17 | [example/17_factory_io_from_a_to_b.il](example/17_factory_io_from_a_to_b.il) | ตัวอย่างเชื่อมต่อ Factory I/O ฉาก From A to B ผ่าน Modbus TCP |
+
+---
+
+## 🏗️ โครงสร้างโปรเจกต์ (Workspace Architecture)
+
+```text
+FXLadder_Stdio/
+├── apps/
+│   └── desktop/      # Desktop application entrypoint (fxladder-studio), windowing & CLI
+├── crates/
+│   ├── core/         # Ladder AST, IL parser/generator, FX3U/FX1N compiler/decompiler, simulator & FX protocol codec
+│   └── ui/           # egui 0.37 Ladder canvas, 4 schematic styles, FX serial, Modbus TCP bridge, updater & hardware dialogs
+├── example/          # 12 ready-to-run .il ladder example programs
+├── docs/             # Protocol specs, FX3U ladder rules & RP2040 .uf2 firmware
+├── assets/           # Brand logos, desktop icons & .desktop entry
+└── home_page/        # Static product website (GitHub Pages)
+```
+
+---
+
+## 🛠️ การคอมไพล์และทดสอบจากซอร์สโค้ด (Build & Test from Source)
+
+ต้องติดตั้ง [Rust Toolchain](https://rustup.rs/) (Rust 2021 edition ขึ้นไป):
 
 ```bash
-# รันโปรแกรมบนเครื่อง (Desktop IDE)
+# รันโปรแกรม Desktop IDE
 cargo run --release -p fxladder-studio
 
-# รันชุดทดสอบทั้งหมด (Unit + Differential VM Tests)
+# รันชุดทดสอบทั้งหมดใน Workspace
 cargo test --workspace
-
-# สร้างแพ็กเกจ Release ทั้งหมด (Windows + Linux + RP2040 .uf2) ลงโฟลเดอร์ releases/
-bash .agents/skills/uplc-product-release/scripts/package_release.sh
 ```
+
+---
+
+## 📦 ดาวน์โหลด & สัญญาอนุญาต (Releases & License)
+
+- **ดาวน์โหลดเวอร์ชันพร้อมใช้งาน (Pre-built Binaries)**: [GitHub Releases](https://github.com/pksofttech/FXLadder_Stdio/releases)
+- **เว็บไซต์อย่างเป็นทางการ (Official Website)**: [https://pksofttech.github.io/FXLadder_Stdio/](https://pksofttech.github.io/FXLadder_Stdio/)
+- **สัญญาอนุญาต (License)**: เผยแพร่ภายใต้สัญญาอนุญาตคู่ **`MIT OR Apache-2.0`**
 
 ---
 
 ## 💖 ร่วมสนับสนุนการพัฒนา (Support & Donate)
 
-หากโปรแกรม **FXLadder Studio** เป็นประโยชน์ต่อการเรียนการสอนหรือการทำงานของคุณ สามารถร่วมสนับสนุนทีมพัฒนา (**pksofttech.org**) ได้ที่:
+หาก **FXLadder Studio** ช่วยให้งานออกแบบวงจร PLC การเรียนรู้ หรือการทดสอบร่วมกับ Factory I/O ของคุณสะดวกและรวดเร็วขึ้น สามารถร่วมสนับสนุนการพัฒนาต่อยอดได้ที่:
+
 - ☕ **Buy Me a Coffee**: [https://buymeacoffee.com/pksofttech](https://buymeacoffee.com/pksofttech)
-- 💜 **GitHub Sponsors**: [https://github.com/sponsors/pksofttech](https://github.com/sponsors/pksofttech)
-- 🇹🇭 **PromptPay (พร้อมเพย์)**: ดู QR Code ได้ที่หน้าเว็บไซต์ [https://pksofttech.github.io/uPLC_STUDIO/#donate](https://pksofttech.github.io/uPLC_STUDIO/#donate)
+- ❤️ **GitHub Sponsors**: [https://github.com/sponsors/pksofttech](https://github.com/sponsors/pksofttech)
+- 🇹🇭 **PromptPay (QR Code)**: [https://pksofttech.github.io/FXLadder_Stdio/#donate](https://pksofttech.github.io/FXLadder_Stdio/#donate)
