@@ -1,11 +1,11 @@
 <div align="center">
   <img src="assets/logo_full_card.png" alt="FXLadder Studio by pksofttech.org" width="680" />
-  <h1>FXLadder Studio — Mitsubishi FX3U / FX1N Ladder Diagram IDE, Simulator &amp; Factory I/O Bridge</h1>
+  <h1>FXLadder Studio — Mitsubishi FX3U / FX3U Clone Ladder Diagram IDE, Simulator &amp; Modbus TCP Bridge</h1>
   <p>
-    ซอฟต์แวร์ออกแบบ คอมไพล์ และจำลองวงจร PLC Ladder Diagram สำหรับ Mitsubishi FX3U-40MT / Pico-PLC-FX1N พร้อมเชื่อมต่อ Factory I/O ผ่าน Modbus TCP
+    ซอฟต์แวร์ออกแบบ คอมไพล์ และจำลองวงจร PLC Ladder Diagram สำหรับ Mitsubishi FX3U / FX3U Clone และ Pico-PLC-FX1N พร้อมเชื่อมต่อ PKS Factory Simulator, Factory I/O, SCADA และ HMI ผ่าน Modbus TCP
   </p>
   <p>
-    <em>Fast, modern Mitsubishi FX3U / FX1N Ladder Logic &amp; Instruction List (.il) IDE, Pure-Rust Compiler/Decompiler, Real-Time Simulator, FX Serial Online Monitor, and Dual-Role Modbus TCP Bridge written in Rust.</em>
+    <em>Fast, modern Mitsubishi FX3U / FX3U Clone &amp; FX1N Ladder Logic &amp; Instruction List (.il) IDE, Pure-Rust Compiler/Decompiler, Real-Time Simulator with Timing Chart Oscilloscope, Dynamic FX Serial Online Monitor, and Dual-Role Modbus TCP Bridge written in Rust.</em>
   </p>
   <p>
     <a href="https://pksofttech.github.io/FXLadder_Stdio/">
@@ -26,10 +26,11 @@
 ### 1. Ladder Diagram & Instruction List (`.il`) IDE
 - **องค์ประกอบวงจรครบครัน**: รองรับ Contacts (`NO`, `NC`, Rising Edge `↑` / `LDP`·`ANDP`·`ORP`, Falling Edge `↓` / `LDF`·`ANDF`·`ORF`), Coils (`OUT`, `SET`, `RST`), Timers (`TON`), Counters (`CTU`), Parallel Branches (`ORB`, `ANB`, `MPS`, `MRD`, `MPP`), Multi-line Comments และ Global Symbol Table
 - **Bidirectional Ladder ↔ IL**: แปลงไป-กลับระหว่างผังวงจร **Ladder Diagram** และ **Instruction List (`.il`)** ได้อย่างแม่นยำ
-- **4 Schematic Styles + Theme**: รองรับ 4 รูปแบบสัญลักษณ์ (`IEC 61131-3`, `JIC / NEMA`, `European DIN / JIS`, `Push Button & Pilot Lamp`) พร้อมสลับธีม **Light / Dark** ได้ทันที
+- **Cross-Reference (`XRef`) & Auto-Save / Crash Recovery**: ค้นหาตำแหน่งการใช้งานอุปกรณ์ทุกจุดในโปรเจกต์พร้อมแจ้งเตือน **Double-Coil** อัตโนมัติ และระบบบันทึกอัตโนมัติพร้อมกู้คืนโปรเจกต์เมื่อโปรแกรมปิดไม่ปกติ
+- **4 Schematic Styles + Export `.svg` + Theme**: รองรับ 4 รูปแบบสัญลักษณ์ (`IEC 61131-3`, `JIC / NEMA`, `European DIN / JIS`, `Push Button & Pilot Lamp`), ส่งออกผังวงจรเป็นไฟล์เวกเตอร์ **`.svg`** คมชัด และสลับธีม **Light / Dark** ได้ทันที
 
-### 2. Pure Rust FX3U-40MT / FX1N Compiler & Decompiler
-- **Device Map มาตรฐาน FX3U-40MT**: `X0..X27` (24 Octal Inputs), `Y0..Y17` (16 Octal Outputs), `M0..M511`, `M8000..M8255` (Special Relays), `T0..T255` (100ms), `C0..C199` (16-bit), `D0..D7999` และ `D8000..D8255`
+### 2. Pure Rust FX3U / FX3U Clone / FX1N Compiler & Decompiler
+- **Extended FX3U Device Map**: `X0..X27` (24 Octal Inputs), `Y0..Y17` (16 Octal Outputs), `M0..M511`, `M8000..M8255` (Special Relays), `S0..S999` (State Relays), `T0..T199` (100ms), `T200..T245` (10ms), `T246..T255` (Retentive), `C0..C199` (16-bit), `C200..C255` (32-bit), `D0..D7999`, `D8000..D8255` และ `K1..K4` Digit-Specified Bit Devices
 - **Round-trip Machine Code**: คอมไพล์เป็น FX Machine Code (เริ่มที่แอดเดรส `0x805C`, สูงสุด 4,000 bytes) และดีคอมไพล์กลับจาก PLC เป็น Ladder Diagram ได้ครบถ้วน
 - **รองรับ 75 Applied Instructions (`FNC`) ใน 9 หมวด**:
 
@@ -46,13 +47,13 @@
 | **RS-485 / Modbus / Inverter** | 8 | `FROM`, `TO`, `RS`, `ADPRW`, `IVCK`, `IVDR`, `IVRD`, `IVWR` |
 
 ### 3. Real-Time Simulator & Hardware Online Monitor
-- **Offline Simulator**: จำลองการทำงานของวงจรแบบเรียลไทม์พร้อมไฮไลต์กระแสไฟไหล (`Run / Stop`, `Single Step`)
-- **FX Serial Online Monitor**: เชื่อมต่อ **Mitsubishi FX3U-40MT** และ **Pico-PLC-FX1N** ผ่านพอร์ต Serial USB-CDC (`38400 7E1`) สำหรับ **Download (Write)**, **Upload (Read)** และ **Online Monitor**
-- **Hardware Utilities**: เครื่องมือจัดการฮาร์ดแวร์ในตัว ได้แก่ **PLC Parameter Header Editor** (`0x8000..0x805B`) และ **PLC Real-Time Clock Sync** (`D8013..D8019`)
+- **Offline Simulator + Live Timing Chart (Oscilloscope)**: จำลองการทำงานของวงจรแบบเรียลไทม์พร้อมไฮไลต์กระแสไฟไหล (`Run / Stop`, `Single Step`) และ **Live Timing Chart / Signal Waveform Monitor** สำหรับดูกราฟคลื่นสัญญาณสด
+- **FX Serial Dynamic Online Monitor & Live Control**: เชื่อมต่อ **Mitsubishi FX3U / FX3U Clone** และ **Pico-PLC-FX1N** ผ่านพอร์ต Serial USB-CDC / RS-232 (`38400 7E1`) รองรับ **Download (Write)**, **Upload (Read)**, **Dynamic Online Monitor Polling** (`D0..D7999`, `M0..M511`) และ **Live HW Force Bit & Write Register**
+- **FX3U Hardware Diagnostics & Utilities**: แผงตรวจสอบสถานะและรหัส Error ของฮาร์ดแวร์ FX3U (`D8004`, `D8060–D8067`), **PLC Parameter Header Editor** (`0x8000..0x805B`) และ **PLC Real-Time Clock Sync** (`D8013..D8019`)
 
-### 4. Factory I/O — Dual-Role Modbus TCP Bridge
+### 4. PKS Factory Simulator & Dual-Role Modbus TCP Bridge
 - **Pure `std::net` Implementation**: พัฒนาด้วย Rust Standard Library ล้วน (Zero external dependencies) รองรับทั้ง **Modbus TCP Client** และ **Modbus TCP Server** (ค่าเริ่มต้น `127.0.0.1:1502`)
-- **Direct Factory I/O Mapping**: เชื่อมต่อ I/O กับ Factory I/O ได้โดยตรง: `X0..X27` (DI), `Y0..Y17` (DO), `D100..` (AI), `D200..` (AO)
+- **Custom Modbus TCP Register Mapping & Presets**: กำหนดการแมปรีจิสเตอร์และบันทึก Preset ได้อย่างอิสระสำหรับ **PKS Factory Simulator**, **Factory I/O**, **SCADA** และ **HMI** (ค่าเริ่มต้น: `X0..X27` DI, `Y0..Y17` DO, `D100..` AI, `D200..` AO)
 
 ### 5. Built-in Software Updater
 - ระบบอัปเดตอัตโนมัติในตัวพร้อม **Safety Lock** (ป้องกันการอัปเดตระหว่าง Online Monitor, Simulation หรือเมื่อยังมีไฟล์ที่ไม่ได้บันทึก) รองรับทั้ง GitHub Releases และ Private JSON Server (`latest.json`)
@@ -61,7 +62,7 @@
 
 ## 🔌 ฮาร์ดแวร์ที่รองรับ & การแมปขา (Hardware & Pin Mapping)
 
-### โปรไฟล์มาตรฐาน: `Mitsubishi PLC FX3U-40MT`
+### โปรไฟล์มาตรฐาน: `Mitsubishi PLC FX3U / FX3U Clone (FX3U-40MT)`
 | รายการ (Specification) | ค่ามาตรฐาน (Default) |
 | :--- | :--- |
 | **Digital I/O** | 24 DI (`X0..X27`, Octal) / 16 DO (`Y0..Y17`, Octal) |
@@ -150,7 +151,7 @@ cargo test --workspace
 
 ## 💖 ร่วมสนับสนุนการพัฒนา (Support & Donate)
 
-หาก **FXLadder Studio** ช่วยให้งานออกแบบวงจร PLC การเรียนรู้ หรือการทดสอบร่วมกับ Factory I/O ของคุณสะดวกและรวดเร็วขึ้น สามารถร่วมสนับสนุนการพัฒนาต่อยอดได้ที่:
+หาก **FXLadder Studio** ช่วยให้งานออกแบบวงจร PLC การเรียนรู้ หรือการทดสอบร่วมกับ PKS Factory Simulator / Factory I/O ของคุณสะดวกและรวดเร็วขึ้น สามารถร่วมสนับสนุนการพัฒนาต่อยอดได้ที่:
 
 - ☕ **Buy Me a Coffee**: [https://buymeacoffee.com/pksofttech](https://buymeacoffee.com/pksofttech)
 - ❤️ **GitHub Sponsors**: [https://github.com/sponsors/pksofttech](https://github.com/sponsors/pksofttech)
