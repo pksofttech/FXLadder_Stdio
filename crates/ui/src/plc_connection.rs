@@ -5,13 +5,14 @@
 //! RUN/STOP, PLC Parameter Header, and RTC operations all share one connection
 //! with zero port-churn and immediate command wakeup.
 
+use std::collections::BTreeSet;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use fxladder_core::{
-    FxClient, FxError, FxParameterHeader, FxRtcDateTime, FxStatus, FxTransport, PlcStatusSnapshot,
-    FX_MAX_PROGRAM_BYTES,
+    fx_force_bit_address, FxClient, FxDiagnostics, FxError, FxParameterHeader, FxRtcDateTime,
+    FxStatus, FxTransport, PlcStatusSnapshot, FX_MAX_PROGRAM_BYTES,
 };
 
 use crate::serial::{self, FxProbeResult, SerialFxTransport};
@@ -119,10 +120,113 @@ pub enum WriteParamOutcome {
     },
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DynamicPollPlan {
+    pub extra_d_ranges: Vec<(u16, u8)>,
+    pub extra_m_bytes: Vec<(u16, u8)>,
+}
+
+impl DynamicPollPlan {
+    /// Build a compact polling plan for devices outside the default `D0..D31` and `M0..M63` windows.
+    ///
+    /// - Collects unique `D32..=D7999` registers and coalesces gaps of `<= 4` words into chunks of at most 16 words.
+    /// - Collects unique `M64..=M511` byte offsets (`8..=63`) and merges contiguous bytes into chunks of at most 32 bytes.
+    pub fn from_devices<'a>(devices: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut d_nums = BTreeSet::<u16>::new();
+        let mut m_bytes = BTreeSet::<u16>::new();
+
+        for raw in devices {
+            let upper = raw.trim().to_ascii_uppercase();
+            if let Some(rest) = upper.strip_prefix('D') {
+                if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(n) = rest.parse::<u16>() {
+                        if (32..=7999).contains(&n) {
+                            d_nums.insert(n);
+                        }
+                    }
+                }
+            } else if let Some(rest) = upper.strip_prefix('M') {
+                if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(n) = rest.parse::<u16>() {
+                        if (64..=511).contains(&n) {
+                            m_bytes.insert(n / 8);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Coalesce D register ranges (gap <= 4 words, max 16 words per chunk)
+        let mut extra_d_ranges = Vec::new();
+        let mut cur_d: Option<(u16, u16)> = None;
+        for d in d_nums {
+            match cur_d {
+                None => cur_d = Some((d, d)),
+                Some((start, end)) => {
+                    let gap = d.saturating_sub(end);
+                    let new_len = d.saturating_sub(start) + 1;
+                    if gap <= 4 && new_len <= 16 {
+                        cur_d = Some((start, d));
+                    } else {
+                        extra_d_ranges.push((start, (end - start + 1) as u8));
+                        cur_d = Some((d, d));
+                    }
+                }
+            }
+        }
+        if let Some((start, end)) = cur_d {
+            extra_d_ranges.push((start, (end - start + 1) as u8));
+        }
+
+        // Merge contiguous M byte offsets (max 32 bytes per chunk)
+        let mut extra_m_bytes = Vec::new();
+        let mut cur_m: Option<(u16, u16)> = None;
+        for b in m_bytes {
+            match cur_m {
+                None => cur_m = Some((b, b)),
+                Some((start, end)) => {
+                    let new_len = b.saturating_sub(start) + 1;
+                    if b == end + 1 && new_len <= 32 {
+                        cur_m = Some((start, b));
+                    } else {
+                        extra_m_bytes.push((start, (end - start + 1) as u8));
+                        cur_m = Some((b, b));
+                    }
+                }
+            }
+        }
+        if let Some((start, end)) = cur_m {
+            extra_m_bytes.push((start, (end - start + 1) as u8));
+        }
+
+        Self {
+            extra_d_ranges,
+            extra_m_bytes,
+        }
+    }
+}
+
 enum ConnCmd {
     Connect(PlcConnectionConfig),
     Disconnect,
     SetPolling(bool),
+    SetPollPlan(DynamicPollPlan),
+    ForceBit {
+        address: String,
+        state: bool,
+        fallback: PlcConnectionConfig,
+        reply: SyncSender<Result<(), String>>,
+    },
+    WriteWord {
+        address: String,
+        value: i16,
+        fallback: PlcConnectionConfig,
+        reply: SyncSender<Result<(), String>>,
+    },
+    ReadDiagnostics {
+        fallback: PlcConnectionConfig,
+        reply: SyncSender<Result<(FxDiagnostics, String), String>>,
+    },
     TestConnection {
         port: String,
         baud: u32,
@@ -188,6 +292,7 @@ struct WorkerHandle {
 pub struct PlcConnectionManager {
     state: PlcConnectionState,
     worker: Option<WorkerHandle>,
+    pending_poll_plan: DynamicPollPlan,
 }
 
 impl Default for PlcConnectionManager {
@@ -201,6 +306,7 @@ impl PlcConnectionManager {
         Self {
             state: PlcConnectionState::Disconnected,
             worker: None,
+            pending_poll_plan: DynamicPollPlan::default(),
         }
     }
 
@@ -217,6 +323,9 @@ impl PlcConnectionManager {
             let (cmd_tx, cmd_rx) = mpsc::channel::<ConnCmd>();
             let (evt_tx, evt_rx) = mpsc::channel::<PlcConnectionEvent>();
             let join = thread::spawn(move || worker_main(cmd_rx, evt_tx));
+            if self.pending_poll_plan != DynamicPollPlan::default() {
+                let _ = cmd_tx.send(ConnCmd::SetPollPlan(self.pending_poll_plan.clone()));
+            }
             self.worker = Some(WorkerHandle {
                 cmd_tx,
                 evt_rx,
@@ -254,6 +363,63 @@ impl PlcConnectionManager {
         } else if let Some(ref w) = self.worker {
             let _ = w.cmd_tx.send(ConnCmd::SetPolling(false));
         }
+    }
+
+    pub fn set_poll_plan(&mut self, plan: DynamicPollPlan) {
+        self.pending_poll_plan = plan.clone();
+        if let Some(ref w) = self.worker {
+            let _ = w.cmd_tx.send(ConnCmd::SetPollPlan(plan));
+        }
+    }
+
+    pub fn force_bit(
+        &mut self,
+        address: String,
+        state: bool,
+        fallback: PlcConnectionConfig,
+    ) -> Result<(), String> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        let tx = self.ensure_worker();
+        tx.send(ConnCmd::ForceBit {
+            address,
+            state,
+            fallback,
+            reply,
+        })
+        .map_err(|_| "Connection worker stopped".to_string())?;
+        rx.recv()
+            .map_err(|_| "Connection worker closed before replying".to_string())?
+    }
+
+    pub fn write_word(
+        &mut self,
+        address: String,
+        value: i16,
+        fallback: PlcConnectionConfig,
+    ) -> Result<(), String> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        let tx = self.ensure_worker();
+        tx.send(ConnCmd::WriteWord {
+            address,
+            value,
+            fallback,
+            reply,
+        })
+        .map_err(|_| "Connection worker stopped".to_string())?;
+        rx.recv()
+            .map_err(|_| "Connection worker closed before replying".to_string())?
+    }
+
+    pub fn read_diagnostics(
+        &mut self,
+        fallback: PlcConnectionConfig,
+    ) -> Result<(FxDiagnostics, String), String> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        let tx = self.ensure_worker();
+        tx.send(ConnCmd::ReadDiagnostics { fallback, reply })
+            .map_err(|_| "Connection worker stopped".to_string())?;
+        rx.recv()
+            .map_err(|_| "Connection worker closed before replying".to_string())?
     }
 
     pub fn poll_events(&mut self) -> Vec<PlcConnectionEvent> {
@@ -474,6 +640,7 @@ struct WorkerState {
     active_info: Option<PlcConnectionInfo>,
     desired_config: Option<PlcConnectionConfig>,
     polling_enabled: bool,
+    poll_plan: DynamicPollPlan,
     reconnect_attempt: u32,
     poll_count: u32,
     consecutive_poll_errors: u32,
@@ -576,6 +743,7 @@ impl WorkerState {
         let Some(client) = self.client.as_mut() else {
             return;
         };
+        let poll_plan = &self.poll_plan;
         let port = self
             .active_info
             .as_ref()
@@ -621,6 +789,25 @@ impl WorkerState {
             }
             for i in 0..11 {
                 snap.special_comm_reg[i] = i32::from(special_comm[i]);
+            }
+            for &(start_d, count) in &poll_plan.extra_d_ranges {
+                if let Ok(vals) = client.poll_data_register_range(start_d, count) {
+                    for (i, v) in vals.into_iter().enumerate() {
+                        snap.extra_words
+                            .insert(format!("D{}", start_d + i as u16), i32::from(v));
+                    }
+                }
+            }
+            for &(start_byte, byte_count) in &poll_plan.extra_m_bytes {
+                if let Ok(bytes) = client.poll_marker_range(start_byte, byte_count) {
+                    for (idx, byte) in bytes.into_iter().enumerate() {
+                        for bit in 0..8u16 {
+                            let m_num = (start_byte + idx as u16) * 8 + bit;
+                            snap.extra_bits
+                                .insert(format!("M{}", m_num), ((byte >> bit) & 1) != 0);
+                        }
+                    }
+                }
             }
             Ok((snap, status))
         })();
@@ -672,6 +859,60 @@ impl WorkerState {
             ConnCmd::SetPolling(enabled) => {
                 self.polling_enabled = enabled;
                 self.consecutive_poll_errors = 0;
+            }
+            ConnCmd::SetPollPlan(plan) => {
+                self.poll_plan = plan;
+            }
+            ConnCmd::ForceBit {
+                address,
+                state,
+                fallback,
+                reply,
+            } => {
+                let res = match fx_force_bit_address(&address) {
+                    Some(bit_addr) => self.with_session(&fallback, |c, _, _| {
+                        if state {
+                            c.force_bit_on(bit_addr)
+                        } else {
+                            c.force_bit_off(bit_addr)
+                        }
+                    }),
+                    None => Err(format!(
+                        "Unsupported force bit device '{}' (supported: Y0–Y17, M0–M511, S0–S999, T0–T255, C0–C199)",
+                        address
+                    )),
+                };
+                let _ = reply.send(res);
+            }
+            ConnCmd::WriteWord {
+                address,
+                value,
+                fallback,
+                reply,
+            } => {
+                let upper = address.trim().to_ascii_uppercase();
+                let parsed_d = upper
+                    .strip_prefix('D')
+                    .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+                    .and_then(|s| s.parse::<u16>().ok())
+                    .filter(|&n| n <= 7999);
+                let res = match parsed_d {
+                    Some(d_num) => self.with_session(&fallback, |c, _, _| {
+                        c.write_data_register(d_num, value)
+                    }),
+                    None => Err(format!(
+                        "Unsupported word write device '{}' (supported: D0–D7999)",
+                        address
+                    )),
+                };
+                let _ = reply.send(res);
+            }
+            ConnCmd::ReadDiagnostics { fallback, reply } => {
+                let res = self.with_session(&fallback, |c, port, _| {
+                    let diag = c.read_diagnostics()?;
+                    Ok((diag, port.to_string()))
+                });
+                let _ = reply.send(res);
             }
             ConnCmd::Connect(cfg) => {
                 // Close any existing handle first so we can cleanly reopen on new port/baud
@@ -947,6 +1188,7 @@ fn worker_main(cmd_rx: Receiver<ConnCmd>, evt_tx: Sender<PlcConnectionEvent>) {
         active_info: None,
         desired_config: None,
         polling_enabled: false,
+        poll_plan: DynamicPollPlan::default(),
         reconnect_attempt: 0,
         poll_count: 0,
         consecutive_poll_errors: 0,
@@ -1071,5 +1313,24 @@ mod tests {
 
         // Drop shuts down cleanly with zero leaked threads
         drop(mgr);
+    }
+
+    #[test]
+    fn dynamic_poll_plan_coalesces_d_and_m_ranges_without_spawning_worker() {
+        let plan = DynamicPollPlan::from_devices([
+            "D0", "D31", "D32", "D35", "D100", "D101", "D120", "D8000", "M0", "M63", "M64",
+            "M71", "M72", "M200", "M512", "X0", "Y0",
+        ]);
+        // D32 and D35 gap = 3 <= 4 -> (32, 4)
+        // D100, D101 -> (100, 2)
+        // D120 -> (120, 1)
+        assert_eq!(plan.extra_d_ranges, vec![(32, 4), (100, 2), (120, 1)]);
+        // M64..M71 -> byte 8, M72 -> byte 9 (contiguous -> (8, 2)); M200 -> byte 25 -> (25, 1)
+        assert_eq!(plan.extra_m_bytes, vec![(8, 2), (25, 1)]);
+
+        let mut mgr = PlcConnectionManager::new();
+        mgr.set_poll_plan(plan.clone());
+        assert!(mgr.worker.is_none());
+        assert_eq!(mgr.pending_poll_plan, plan);
     }
 }

@@ -33,6 +33,8 @@ pub struct PlcStatusSnapshot {
     pub special_comm_reg: [i32; 11],
     pub prog_len: u16,
     pub prog_crc: u16,
+    pub extra_bits: std::collections::BTreeMap<String, bool>,
+    pub extra_words: std::collections::BTreeMap<String, i32>,
 }
 
 impl Default for PlcStatusSnapshot {
@@ -49,6 +51,8 @@ impl Default for PlcStatusSnapshot {
             special_comm_reg: [0; 11],
             prog_len: 0,
             prog_crc: 0,
+            extra_bits: std::collections::BTreeMap::new(),
+            extra_words: std::collections::BTreeMap::new(),
         }
     }
 }

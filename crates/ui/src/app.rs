@@ -430,6 +430,19 @@ pub struct CanvasApp {
     pub factory_io_bridge: crate::modbus_tcp::ModbusTcpBridgeHandle,
     pub show_factory_io_dialog: bool,
     pub updater: crate::updater::AppUpdater,
+    pub autosave_enabled: bool,
+    pub last_autosave_time: Instant,
+    pub pending_recovery_path: Option<PathBuf>,
+    pub show_recovery_dialog: bool,
+    pub xref_filter: String,
+    pub xref_category: u8,
+    pub show_plc_diagnostics: bool,
+    pub plc_diagnostics: Option<fxladder_core::FxDiagnostics>,
+    pub plc_diagnostics_status: String,
+    pub timing_chart: crate::panels::timing_chart::TimingChartState,
+    last_timing_sample: Instant,
+    last_poll_plan: crate::plc_connection::DynamicPollPlan,
+    last_ui_time: f64,
 }
 
 impl Default for CanvasApp {
@@ -548,7 +561,29 @@ impl Default for CanvasApp {
                 },
                 settings.update_custom_manifest_url,
             ),
+            autosave_enabled: true,
+            last_autosave_time: Instant::now(),
+            pending_recovery_path: None,
+            show_recovery_dialog: false,
+            xref_filter: String::new(),
+            xref_category: 0,
+            show_plc_diagnostics: false,
+            plc_diagnostics: None,
+            plc_diagnostics_status: String::new(),
+            timing_chart: crate::panels::timing_chart::TimingChartState::default(),
+            last_timing_sample: Instant::now(),
+            last_poll_plan: crate::plc_connection::DynamicPollPlan::default(),
+            last_ui_time: 0.0,
         };
+        #[cfg(not(test))]
+        if let Some(recovery_path) = Self::autosave_recovery_path() {
+            if let Ok(meta) = std::fs::metadata(&recovery_path) {
+                if meta.is_file() && meta.len() > 0 {
+                    app.pending_recovery_path = Some(recovery_path);
+                    app.show_recovery_dialog = true;
+                }
+            }
+        }
         app.sync_doc_io_mappings_from_hw_config();
         app
     }
@@ -639,25 +674,28 @@ impl CanvasApp {
     /// (`D[ai_reg_base..]`) into the local Simulator, preserving any manually forced `X` bits.
     pub fn sync_factory_io_inputs(&mut self) {
         let cfg = self.factory_io_cfg.normalized();
-        let (di_bits, ai_regs) = {
+        let snap = {
             let shared = self.factory_io_bridge.shared();
-            let snap = match shared.lock() {
-                Ok(guard) => (guard.discrete_inputs, guard.input_regs),
+            let cloned = match shared.lock() {
+                Ok(guard) => guard.clone(),
                 Err(_) => return,
             };
-            snap
+            cloned
         };
 
-        for (i, &val) in di_bits.iter().take(cfg.di_count).enumerate() {
+        for (i, &val) in snap.discrete_inputs.iter().take(cfg.di_count).enumerate() {
             if self.doc.simulator.is_bit_forced(i as u8).is_some() {
                 continue;
             }
             self.doc.simulator.set_var_value(&format!("X{:o}", i), val);
         }
-        for (i, &val) in ai_regs.iter().take(cfg.ai_count).enumerate() {
+        for (i, &val) in snap.input_regs.iter().take(cfg.ai_count).enumerate() {
             self.doc
                 .simulator
                 .write_word(&format!("D{}", cfg.ai_reg_base as usize + i), val);
+        }
+        if !cfg.custom_mappings.is_empty() {
+            crate::modbus_tcp::apply_custom_mappings_to_simulator(&snap, &mut self.doc.simulator);
         }
     }
 
@@ -684,6 +722,13 @@ impl CanvasApp {
                 } else {
                     0
                 };
+            }
+            if !cfg.custom_mappings.is_empty() {
+                crate::modbus_tcp::collect_custom_mappings_from_simulator(
+                    &cfg,
+                    &self.doc.simulator,
+                    &mut guard,
+                );
             }
         };
     }
@@ -959,6 +1004,89 @@ impl CanvasApp {
             Err(e) => {
                 self.plc_rtc_is_error = true;
                 self.plc_rtc_status = format!("Failed to write PLC RTC: {}", e);
+            }
+        }
+    }
+
+    pub fn sync_online_poll_plan(&mut self) {
+        let xref = fxladder_core::build_cross_reference(&self.doc.program);
+        let plan = crate::plc_connection::DynamicPollPlan::from_devices(
+            xref.entries
+                .iter()
+                .map(|e| e.address.as_str())
+                .chain(self.watch_rows.iter().map(|r| r.address.as_str())),
+        );
+        if plan != self.last_poll_plan {
+            self.last_poll_plan = plan.clone();
+            self.plc_conn.set_poll_plan(plan);
+        }
+    }
+
+    pub fn open_plc_diagnostics_dialog(&mut self) {
+        self.show_plc_diagnostics = true;
+        self.plc_diagnostics_status.clear();
+        if self.plc_conn.is_connected() {
+            self.refresh_plc_diagnostics();
+        }
+    }
+
+    pub fn refresh_plc_diagnostics(&mut self) {
+        let cfg = self.plc_connection_config();
+        match self.plc_conn.read_diagnostics(cfg) {
+            Ok((diag, port)) => {
+                let err_count = diag.active_errors().len();
+                self.plc_diagnostics = Some(diag);
+                self.plc_diagnostics_status = if err_count == 0 {
+                    format!("Read diagnostics from {}: OK (No active errors)", port)
+                } else {
+                    format!(
+                        "Read diagnostics from {}: {} active error register(s)",
+                        port, err_count
+                    )
+                };
+            }
+            Err(e) => {
+                self.plc_diagnostics_status = format!("Failed to read PLC diagnostics: {}", e);
+            }
+        }
+    }
+
+    pub fn online_force_bit(&mut self, addr: &str, state: bool) {
+        let clean = addr.trim().to_ascii_uppercase();
+        let cfg = self.plc_connection_config();
+        match self.plc_conn.force_bit(clean.clone(), state, cfg) {
+            Ok(()) => {
+                self.doc.simulator.set_var_value(&clean, state);
+                let msg = format!(
+                    "Forced {} {} on hardware PLC",
+                    clean,
+                    if state { "ON" } else { "OFF" }
+                );
+                self.online_status_text = msg.clone();
+                self.canvas.rejection_toast = Some((msg, self.last_ui_time));
+            }
+            Err(e) => {
+                let msg = format!("Force {} failed: {}", clean, e);
+                self.online_status_text = msg.clone();
+                self.canvas.rejection_toast = Some((msg, self.last_ui_time));
+            }
+        }
+    }
+
+    pub fn online_write_word(&mut self, addr: &str, value: i16) {
+        let clean = addr.trim().to_ascii_uppercase();
+        let cfg = self.plc_connection_config();
+        match self.plc_conn.write_word(clean.clone(), value, cfg) {
+            Ok(()) => {
+                self.doc.simulator.write_word(&clean, i32::from(value));
+                let msg = format!("Wrote {} = {} to hardware PLC", clean, value);
+                self.online_status_text = msg.clone();
+                self.canvas.rejection_toast = Some((msg, self.last_ui_time));
+            }
+            Err(e) => {
+                let msg = format!("Write {} failed: {}", clean, e);
+                self.online_status_text = msg.clone();
+                self.canvas.rejection_toast = Some((msg, self.last_ui_time));
             }
         }
     }
@@ -1362,6 +1490,7 @@ impl CanvasApp {
         self.doc.file_path = Some(path.display().to_string());
         self.doc.is_dirty = false;
         self.is_example_template = false;
+        self.clear_autosave_recovery();
         self.add_recent_file(&path.display().to_string());
         Ok(())
     }
@@ -1483,8 +1612,150 @@ impl CanvasApp {
     /// Select the element of Find result `i` and scroll the canvas to its network.
     pub fn goto_find_result(&mut self, i: usize) {
         if let Some(hit) = self.find.results.get(i).cloned() {
-            self.doc.set_single_selection(Some(hit.rung_idx), hit.elem_id);
-            self.canvas.scroll_to_rung(&self.doc, hit.rung_idx);
+            self.jump_to_element(hit.rung_idx, hit.elem_id);
+        }
+    }
+
+    /// Select an element by `(rung_idx, elem_id)` and scroll the canvas to its network.
+    pub fn jump_to_element(&mut self, rung_idx: usize, elem_id: u64) {
+        self.doc.set_single_selection(Some(rung_idx), elem_id);
+        self.canvas.scroll_to_rung(&self.doc, rung_idx);
+    }
+
+    /// Path to the auto-save crash recovery file in the same directory as `settings.json`.
+    pub fn autosave_recovery_path() -> Option<PathBuf> {
+        let cfg = AppSettings::config_path();
+        cfg.parent().map(|dir| dir.join("autosave_recovery.json"))
+    }
+
+    /// Periodically auto-save the active program when dirty (>= 60 s since last autosave).
+    pub fn maybe_autosave(&mut self) {
+        if !self.autosave_enabled
+            || !self.doc.is_dirty
+            || self.last_autosave_time.elapsed().as_secs() < 60
+        {
+            return;
+        }
+        if let Some(path) = Self::autosave_recovery_path() {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(json) = serde_json::to_string_pretty(&self.doc.program) {
+                if std::fs::write(&path, json).is_ok() {
+                    self.last_autosave_time = Instant::now();
+                }
+            }
+        }
+    }
+
+    /// Remove the crash-recovery autosave file (if present) and reset recovery state.
+    pub fn clear_autosave_recovery(&mut self) {
+        if let Some(path) = self
+            .pending_recovery_path
+            .take()
+            .or_else(Self::autosave_recovery_path)
+        {
+            if let Err(e) = std::fs::remove_file(&path) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    let _ = e;
+                }
+            }
+        }
+        self.show_recovery_dialog = false;
+    }
+
+    /// Render the crash-recovery modal window when an autosave recovery file is pending.
+    pub fn render_recovery_modal(&mut self, ctx: &egui::Context) {
+        if !self.show_recovery_dialog {
+            return;
+        }
+        let palette = self.theme.palette();
+        let mut do_restore = false;
+        let mut do_discard = false;
+
+        Window::new("Crash Recovery — Unsaved Program Found")
+            .order(egui::Order::Foreground)
+            .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Orange))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .min_width(440.0)
+            .max_width(480.0)
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 10.0);
+
+                dialog_style::draw_dialog_header(
+                    ui,
+                    palette,
+                    DialogAccent::Orange,
+                    "AUTO-SAVE",
+                    "Recover Unsaved Program",
+                    Some("An auto-saved backup from a previous session was found."),
+                );
+
+                dialog_style::dialog_status_banner(
+                    ui,
+                    palette,
+                    DialogAccent::Orange,
+                    "Previous session closed unexpectedly",
+                    Some(
+                        "You can restore the auto-saved ladder program or discard the backup and start fresh.",
+                    ),
+                );
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(dialog_style::primary_button(
+                                "Restore Unsaved Program",
+                                palette,
+                                DialogAccent::Orange,
+                                185.0,
+                            ))
+                            .clicked()
+                        {
+                            do_restore = true;
+                        }
+                        if ui
+                            .add(dialog_style::secondary_button("Discard", palette, 90.0))
+                            .clicked()
+                        {
+                            do_discard = true;
+                        }
+                    });
+                });
+            });
+
+        if do_restore {
+            if let Some(path) = self.pending_recovery_path.clone() {
+                match std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|s| serde_json::from_str::<fxladder_core::LadderProgram>(&s).ok())
+                {
+                    Some(program) => {
+                        self.doc.program = program;
+                        self.doc.clear_element_selection();
+                        self.doc.selected_rung_idx = None;
+                        self.sync_doc_io_mappings_from_hw_config();
+                        self.doc.is_dirty = true;
+                        self.is_example_template = false;
+                        self.canvas.rejection_toast = Some((
+                            "Restored auto-saved program from previous session".to_string(),
+                            ctx.input(|i| i.time),
+                        ));
+                    }
+                    None => {
+                        self.canvas.rejection_toast = Some((
+                            "Failed to parse auto-save recovery file".to_string(),
+                            ctx.input(|i| i.time),
+                        ));
+                    }
+                }
+            }
+            self.clear_autosave_recovery();
+        } else if do_discard {
+            self.clear_autosave_recovery();
         }
     }
 
@@ -1510,6 +1781,7 @@ impl CanvasApp {
                 self.doc.file_path = Some(path.display().to_string());
                 self.doc.is_dirty = false;
                 self.is_example_template = false;
+                self.clear_autosave_recovery();
                 self.add_recent_file(&path.display().to_string());
                 return true;
             }
@@ -1535,6 +1807,7 @@ impl CanvasApp {
                     self.doc.file_path = Some(path.display().to_string());
                     self.doc.is_dirty = false;
                     self.is_example_template = false;
+                    self.clear_autosave_recovery();
                     self.add_recent_file(&path.display().to_string());
                     return true;
                 }
@@ -1557,6 +1830,7 @@ impl CanvasApp {
                     if std::fs::write(path, json).is_ok() {
                         self.doc.is_dirty = false;
                         self.is_example_template = false;
+                        self.clear_autosave_recovery();
                         self.add_recent_file(&current_path);
                         return true;
                     }
@@ -1566,6 +1840,7 @@ impl CanvasApp {
                 if std::fs::write(path, il_text).is_ok() {
                     self.doc.is_dirty = false;
                     self.is_example_template = false;
+                    self.clear_autosave_recovery();
                     self.add_recent_file(&current_path);
                     return true;
                 }
@@ -1606,6 +1881,54 @@ impl CanvasApp {
             self.set_last_folder_from_path(&path);
             let il_text = self.doc.export_to_il_str();
             let _ = std::fs::write(&path, il_text);
+        }
+    }
+
+    /// Export the current ladder program as a standalone vector SVG schematic.
+    pub fn export_svg_dialog(&mut self) {
+        let dialog = rfd::FileDialog::new()
+            .set_directory(self.dialog_directory())
+            .add_filter("SVG Schematic", &["svg"])
+            .set_file_name("ladder_schematic.svg");
+        if let Some(path) = dialog.save_file() {
+            self.set_last_folder_from_path(&path);
+            let title = self
+                .doc
+                .file_path
+                .as_ref()
+                .and_then(|p| std::path::Path::new(p).file_name())
+                .and_then(|n| n.to_str())
+                .map(|s| format!("FXLadder Studio — {}", s))
+                .unwrap_or_else(|| {
+                    if self.doc.program.title.trim().is_empty() {
+                        "FXLadder Studio Schematic".to_string()
+                    } else {
+                        self.doc.program.title.clone()
+                    }
+                });
+            let svg = fxladder_core::export_program_to_svg(
+                &self.doc.program,
+                &fxladder_core::SvgExportOptions {
+                    title,
+                    include_symbol_table: true,
+                    dark_theme: false,
+                },
+            );
+            match std::fs::write(&path, svg) {
+                Ok(()) => {
+                    let msg = format!(
+                        "Exported SVG schematic to {}",
+                        path.file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("ladder_schematic.svg")
+                    );
+                    self.canvas.rejection_toast = Some((msg, self.last_ui_time));
+                }
+                Err(e) => {
+                    let msg = format!("SVG export failed: {}", e);
+                    self.canvas.rejection_toast = Some((msg, self.last_ui_time));
+                }
+            }
         }
     }
 
@@ -1941,6 +2264,7 @@ impl CanvasApp {
         }
 
         if self.online_target_hw {
+            self.sync_online_poll_plan();
             if !self.plc_conn.is_connected()
                 && !self.plc_conn.state().is_connecting_or_reconnecting()
             {
@@ -2243,6 +2567,7 @@ impl CanvasApp {
 
         self.doc.clear();
         self.sync_doc_io_mappings_from_hw_config();
+        self.clear_autosave_recovery();
 
         self.is_example_template = false;
         self.elem_modal.close();
@@ -2290,7 +2615,12 @@ impl CanvasApp {
 
 impl eframe::App for CanvasApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.last_ui_time = ui.input(|i| i.time);
         self.ensure_fonts_and_theme(ui.ctx());
+        self.maybe_autosave();
+        if self.online_mode && self.online_target_hw {
+            self.sync_online_poll_plan();
+        }
         let palette = self.theme.palette();
 
         // Intercept window close request when unsaved changes exist
@@ -2420,6 +2750,23 @@ impl eframe::App for CanvasApp {
         if factory_io_sim_active {
             self.sync_factory_io_outputs();
             ui.ctx().request_repaint_after(Duration::from_millis(50));
+        }
+
+        // Live Timing Chart / Waveform sampling when running Simulator or Online Debug
+        let timing_active = self.timing_chart.open
+            && ((self.work_mode == WorkMode::Simulator && self.doc.simulator.is_running())
+                || (self.work_mode == WorkMode::OnlineDebug && self.online_mode));
+        if timing_active && self.timing_chart.recording && !self.timing_chart.paused {
+            let now = Instant::now();
+            let elapsed = now.duration_since(self.last_timing_sample);
+            if elapsed >= Duration::from_millis(40) {
+                let dt = elapsed.as_secs_f64().min(0.1);
+                self.timing_chart.sample_from_simulator(&self.doc.simulator, dt);
+                self.last_timing_sample = now;
+            }
+            if !self.timing_chart.channels.is_empty() {
+                ui.ctx().request_repaint_after(Duration::from_millis(50));
+            }
         }
 
         // Poll background Auto-Scan (FX3U-40MT port/baud scanner)
@@ -4029,6 +4376,12 @@ impl eframe::App for CanvasApp {
         // PLC Real-Time Clock (RTC D8013–D8019) Modal
         crate::panels::plc_rtc_dialog::render_plc_rtc_dialog(&ui.ctx().clone(), self);
 
+        // PLC Diagnostics (D8004 / D8060–D8067) Modal
+        crate::panels::plc_diagnostics_dialog::render(&ui.ctx().clone(), self);
+
+        // Live Timing Chart / Signal Waveform Monitor
+        crate::panels::timing_chart::render(&ui.ctx().clone(), self);
+
         // PLC Connection Setup Modal
         crate::panels::plc_connection_dialog::render_plc_connection_dialog(&ui.ctx().clone(), self);
 
@@ -4110,10 +4463,14 @@ impl eframe::App for CanvasApp {
 
         // Floating (non-modal) Find / Replace window
         find_dialog::render(&ui.ctx().clone(), self);
+
+        // Auto-save crash recovery modal
+        self.render_recovery_modal(&ui.ctx().clone());
     }
 
     fn on_exit(&mut self) {
         self.stop_factory_io_bridge();
+        self.clear_autosave_recovery();
         if self.window_state_dirty {
             self.window_state_dirty = false;
             self.save_settings();
@@ -4167,6 +4524,7 @@ mod tests {
                             ao_count: 4,
                             ai_reg_base: 120,
                             ao_reg_base: 220,
+                            custom_mappings: Vec::new(),
                         },
                     };
                     let json = serde_json::to_string_pretty(&settings).unwrap();

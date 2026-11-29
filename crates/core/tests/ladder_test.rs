@@ -521,7 +521,16 @@ END
 #[test]
 fn test_load_all_example_il_files() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let example_dir = manifest_dir.parent().unwrap().parent().unwrap().join("example");
+    let example_dir = manifest_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.join("example"))
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(|| {
+            std::env::current_dir()
+                .expect("Failed to read current_dir")
+                .join("example")
+        });
 
     let files = [
         "01_motor_start_stop",
@@ -535,6 +544,7 @@ fn test_load_all_example_il_files() {
         "11_drum_rhythm_demo",
         "12_pico_modbus_rtu_slave",
         "13_pico_modbus_rtu_master",
+        "17_factory_io_from_a_to_b",
     ];
 
     for base in files {
@@ -948,6 +958,7 @@ fn test_data_registers_and_cpu_temperature_snapshot() {
         special_comm_reg: [0i32; 11],
         prog_len: 10,
         prog_crc: 0x1234,
+        ..Default::default()
     };
     snap.data_reg[0] = 1000;
     snap.data_reg[1] = 2048;

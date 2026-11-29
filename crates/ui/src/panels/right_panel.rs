@@ -42,7 +42,7 @@ pub fn render_collapsed_rail(ui: &mut Ui, app: &mut CanvasApp) {
 
         ui.separator();
 
-        let quick_tabs: [(&str, u8, Color32, &str); 4] = [
+        let quick_tabs: [(&str, u8, Color32, &str); 5] = [
             ("Prp", 0, palette.accent_heading, "Open Properties Inspector"),
             (
                 "I/O",
@@ -61,6 +61,12 @@ pub fn render_collapsed_rail(ui: &mut Ui, app: &mut CanvasApp) {
                 "Open Special Relays & Registers",
             ),
             ("Wch", 4, palette.accent_heading, "Open Watch Table"),
+            (
+                "XRef",
+                5,
+                palette.accent_heading,
+                "Open Cross-Reference & Used Devices",
+            ),
         ];
 
         for (label, tab_id, accent, tooltip) in quick_tabs {
@@ -226,6 +232,17 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                     "Real-time Data Watch Table",
                 ) {
                     app.right_panel_tab = 4;
+                }
+
+                if tab_btn(
+                    ui,
+                    "XRef",
+                    app.right_panel_tab == 5,
+                    palette.accent_heading,
+                    None,
+                    "Cross-Reference & Used Devices (Double-Coil Check)",
+                ) {
+                    app.right_panel_tab = 5;
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -398,6 +415,7 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
         2 => render_io_ports(ui, app, palette, sim_active),
         3 => render_special_registers(ui, app, palette, sim_active),
         4 => render_watch_table(ui, app, palette, sim_active),
+        5 => render_cross_reference(ui, app, palette),
         _ => render_element_inspector(ui, app, palette, sim_active),
     }
 }
@@ -2465,8 +2483,11 @@ fn render_watch_table(
     palette: ThemePalette,
     sim_active: bool,
 ) {
+    let live_hw_write = app.work_mode == WorkMode::OnlineDebug && app.plc_conn.is_connected();
     let mut remove_idx: Option<usize> = None;
     let mut write_action: Option<(usize, String)> = None;
+    let mut hw_force_action: Option<(String, bool)> = None;
+    let mut hw_word_action: Option<(String, String)> = None;
     let mut add_preset_kind: Option<u8> = None;
     let mut clear_all_watch = false;
 
@@ -2477,6 +2498,31 @@ fn render_watch_table(
             // Compact 1-row Toolbar: Find + Clear + Presets
             rp_card(palette).show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                if live_hw_write {
+                    ui.horizontal(|ui| {
+                        let amber = Color32::from_rgb(245, 158, 11);
+                        egui::Frame::NONE
+                            .fill(amber.gamma_multiply(0.18))
+                            .stroke(Stroke::new(1.0, amber.gamma_multiply(0.65)))
+                            .corner_radius(CornerRadius::same(3))
+                            .inner_margin(egui::Margin::symmetric(6, 2))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("LIVE HW WRITE")
+                                        .monospace()
+                                        .strong()
+                                        .size(9.5)
+                                        .color(amber),
+                                );
+                            });
+                        ui.label(
+                            RichText::new("M/Y Force ON/OFF & D-register writes target hardware PLC")
+                                .size(10.0)
+                                .color(palette.rung_text_dim),
+                        );
+                    });
+                    ui.add_space(4.0);
+                }
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Find:").small().color(palette.rung_text_dim));
                     let has_filter = !app.watch_filter_text.is_empty();
@@ -2628,18 +2674,79 @@ fn render_watch_table(
                                     }
 
                                     // Col 5: Write / Modify field & button
+                                    let upper_addr = addr.trim().to_ascii_uppercase();
+                                    let is_hw_forceable_bit = live_hw_write
+                                        && (upper_addr.starts_with('M')
+                                            || upper_addr.starts_with('Y'))
+                                        && fxladder_core::fx_force_bit_address(&upper_addr)
+                                            .is_some();
+                                    let is_hw_writable_d = live_hw_write
+                                        && upper_addr.strip_prefix('D').is_some_and(|s| {
+                                            !s.is_empty()
+                                                && s.chars().all(|c| c.is_ascii_digit())
+                                                && s.parse::<u16>().is_ok_and(|n| n <= 7999)
+                                        });
+
                                     ui.horizontal(|ui| {
-                                        let mut buf = edit_buf;
-                                        let edit_res = ui.add_sized(
-                                            egui::vec2(50.0, 18.0),
-                                            egui::TextEdit::singleline(&mut buf).desired_width(50.0),
-                                        );
-                                        if edit_res.changed() {
-                                            app.watch_rows[idx].edit_buffer = buf.clone();
-                                        }
-                                        let enter_pressed = edit_res.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                        if ui.small_button(RichText::new("Set").color(palette.accent_ok)).clicked() || enter_pressed {
-                                            write_action = Some((idx, buf));
+                                        if is_hw_forceable_bit {
+                                            if ui
+                                                .small_button(
+                                                    RichText::new("ON")
+                                                        .strong()
+                                                        .size(10.0)
+                                                        .color(palette.accent_ok),
+                                                )
+                                                .on_hover_text(format!(
+                                                    "Force {} ON on connected FX3U PLC",
+                                                    upper_addr
+                                                ))
+                                                .clicked()
+                                            {
+                                                hw_force_action = Some((upper_addr.clone(), true));
+                                            }
+                                            if ui
+                                                .small_button(
+                                                    RichText::new("OFF")
+                                                        .strong()
+                                                        .size(10.0)
+                                                        .color(palette.accent_danger),
+                                                )
+                                                .on_hover_text(format!(
+                                                    "Force {} OFF on connected FX3U PLC",
+                                                    upper_addr
+                                                ))
+                                                .clicked()
+                                            {
+                                                hw_force_action = Some((upper_addr.clone(), false));
+                                            }
+                                        } else {
+                                            let mut buf = edit_buf;
+                                            let edit_res = ui.add_sized(
+                                                egui::vec2(50.0, 18.0),
+                                                egui::TextEdit::singleline(&mut buf)
+                                                    .desired_width(50.0),
+                                            );
+                                            if edit_res.changed() {
+                                                app.watch_rows[idx].edit_buffer = buf.clone();
+                                            }
+                                            let enter_pressed = edit_res.lost_focus()
+                                                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                            let btn_color = if is_hw_writable_d {
+                                                Color32::from_rgb(245, 158, 11)
+                                            } else {
+                                                palette.accent_ok
+                                            };
+                                            if ui
+                                                .small_button(RichText::new("Set").color(btn_color))
+                                                .clicked()
+                                                || enter_pressed
+                                            {
+                                                if is_hw_writable_d {
+                                                    hw_word_action = Some((upper_addr, buf));
+                                                } else {
+                                                    write_action = Some((idx, buf));
+                                                }
+                                            }
                                         }
                                     });
 
@@ -2705,6 +2812,29 @@ fn render_watch_table(
     if let Some((idx, val_str)) = write_action {
         let _ = app.write_watch_row(idx, &val_str);
     }
+    if let Some((addr, state)) = hw_force_action {
+        app.online_force_bit(&addr, state);
+    }
+    if let Some((addr, val_str)) = hw_word_action {
+        let trimmed = val_str.trim();
+        let parsed = if let Some(hex) = trimmed
+            .strip_prefix("0x")
+            .or_else(|| trimmed.strip_prefix("0X"))
+        {
+            i32::from_str_radix(hex, 16).ok()
+        } else if let Some(bin) = trimmed
+            .strip_prefix("0b")
+            .or_else(|| trimmed.strip_prefix("0B"))
+        {
+            i32::from_str_radix(bin, 2).ok()
+        } else {
+            trimmed.parse::<i32>().ok()
+        };
+        if let Some(n) = parsed {
+            let clamped = n.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+            app.online_write_word(&addr, clamped);
+        }
+    }
     if clear_all_watch {
         app.watch_rows.clear();
         app.save_settings();
@@ -2741,6 +2871,314 @@ fn render_watch_table(
             }
             _ => {}
         }
+    }
+}
+
+// =============================================================================
+// TAB 5: CROSS-REFERENCE & USED DEVICES
+// =============================================================================
+fn render_cross_reference(ui: &mut Ui, app: &mut CanvasApp, palette: ThemePalette) {
+    let report = fxladder_core::build_cross_reference(&app.doc.program);
+    let total_devices = report.entries.len();
+
+    // Header summary
+    rp_card(palette).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("Cross-Reference")
+                    .strong()
+                    .size(12.0)
+                    .color(palette.accent_heading),
+            );
+            ui.label(
+                RichText::new(format!("{} devices", total_devices))
+                    .monospace()
+                    .size(10.5)
+                    .color(palette.rung_text_dim),
+            );
+            if report.double_coil_count > 0 {
+                egui::Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(220, 38, 38, 36))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(220, 38, 38)))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(egui::Margin::symmetric(5, 1))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("⚠ {} Double Coil", report.double_coil_count))
+                                .strong()
+                                .size(10.0)
+                                .color(Color32::from_rgb(239, 68, 68)),
+                        );
+                    });
+            }
+        });
+    });
+
+    ui.add_space(4.0);
+
+    // Search box
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut app.xref_filter)
+                .desired_width(ui.available_width() - 28.0)
+                .hint_text("Filter address or symbol…"),
+        );
+        if !app.xref_filter.is_empty() && ui.small_button("✕").on_hover_text("Clear filter").clicked()
+        {
+            app.xref_filter.clear();
+        }
+    });
+
+    ui.add_space(4.0);
+
+    // Category filter chips
+    let categories: [(&str, u8); 8] = [
+        ("All", 0),
+        ("X", 1),
+        ("Y", 2),
+        ("M", 3),
+        ("T", 4),
+        ("C", 5),
+        ("D", 6),
+        ("⚠ Double", 7),
+    ];
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
+        for (label, cat_id) in categories {
+            let active = app.xref_category == cat_id;
+            let is_double_chip = cat_id == 7;
+            let accent = if is_double_chip && report.double_coil_count > 0 {
+                Color32::from_rgb(239, 68, 68)
+            } else {
+                palette.accent_heading
+            };
+            let fill = if active {
+                palette.tab_selected_bg
+            } else {
+                palette.pill_bg
+            };
+            let stroke = if active {
+                Stroke::new(1.0, accent)
+            } else {
+                Stroke::new(1.0, palette.card_border)
+            };
+            let text_col = if active {
+                palette.text_primary
+            } else if is_double_chip && report.double_coil_count > 0 {
+                Color32::from_rgb(239, 68, 68)
+            } else {
+                palette.rung_text_dim
+            };
+            let btn = egui::Button::new(RichText::new(label).size(10.0).strong().color(text_col))
+                .fill(fill)
+                .stroke(stroke)
+                .corner_radius(CornerRadius::same(4));
+            if ui.add(btn).clicked() {
+                app.xref_category = cat_id;
+            }
+        }
+    });
+
+    ui.add_space(4.0);
+
+    let filter_q = app.xref_filter.trim().to_ascii_lowercase();
+    let mut jump_target: Option<(usize, u64)> = None;
+
+    egui::ScrollArea::vertical()
+        .id_salt("cross_ref_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let mut shown = 0usize;
+            for entry in &report.entries {
+                // Category filter
+                let cat_match = match app.xref_category {
+                    1 => entry.device_class == "X",
+                    2 => entry.device_class == "Y",
+                    3 => entry.device_class == "M",
+                    4 => entry.device_class == "T",
+                    5 => entry.device_class == "C",
+                    6 => entry.device_class == "D",
+                    7 => entry.has_double_coil,
+                    _ => true,
+                };
+                if !cat_match {
+                    continue;
+                }
+
+                // Text filter
+                if !filter_q.is_empty() {
+                    let addr_hit = entry.address.to_ascii_lowercase().contains(&filter_q);
+                    let sym_hit = entry.symbol.to_ascii_lowercase().contains(&filter_q);
+                    if !addr_hit && !sym_hit {
+                        continue;
+                    }
+                }
+
+                shown += 1;
+                let mut card = rp_card(palette);
+                if entry.has_double_coil {
+                    card = card.stroke(Stroke::new(1.2, Color32::from_rgb(220, 38, 38)));
+                }
+
+                card.show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+
+                    // Top row: Address, Symbol, R/W counts, DOUBLE COIL badge
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(&entry.address)
+                                .monospace()
+                                .strong()
+                                .size(12.0)
+                                .color(palette.text_primary),
+                        );
+
+                        if !entry.symbol.is_empty() {
+                            ui.label(
+                                RichText::new(&entry.symbol)
+                                    .size(10.5)
+                                    .color(palette.accent_heading),
+                            );
+                        }
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if entry.has_double_coil {
+                                egui::Frame::new()
+                                    .fill(Color32::from_rgb(185, 28, 28))
+                                    .corner_radius(CornerRadius::same(3))
+                                    .inner_margin(egui::Margin::symmetric(4, 1))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new("DOUBLE COIL")
+                                                .strong()
+                                                .size(9.0)
+                                                .color(Color32::WHITE),
+                                        );
+                                    });
+                            }
+
+                            egui::Frame::new()
+                                .fill(palette.pill_bg)
+                                .stroke(Stroke::new(1.0, palette.card_border))
+                                .corner_radius(CornerRadius::same(3))
+                                .inner_margin(egui::Margin::symmetric(4, 1))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "R:{} W:{}",
+                                            entry.read_count, entry.write_count
+                                        ))
+                                        .monospace()
+                                        .size(9.5)
+                                        .color(palette.rung_text_dim),
+                                    );
+                                });
+                        });
+                    });
+
+                    ui.add_space(3.0);
+
+                    // Bottom row: clickable usage badges
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+                        for usage in &entry.usages {
+                            let (bg, border, fg) = match usage.access {
+                                fxladder_core::AccessKind::Read => {
+                                    if palette.is_light() {
+                                        (
+                                            Color32::from_rgb(219, 234, 254),
+                                            Color32::from_rgb(59, 130, 246),
+                                            Color32::from_rgb(30, 64, 175),
+                                        )
+                                    } else {
+                                        (
+                                            Color32::from_rgba_unmultiplied(59, 130, 246, 35),
+                                            Color32::from_rgb(96, 165, 250),
+                                            Color32::from_rgb(147, 197, 253),
+                                        )
+                                    }
+                                }
+                                fxladder_core::AccessKind::Write => {
+                                    if palette.is_light() {
+                                        (
+                                            Color32::from_rgb(254, 226, 226),
+                                            Color32::from_rgb(220, 38, 38),
+                                            Color32::from_rgb(153, 27, 27),
+                                        )
+                                    } else {
+                                        (
+                                            Color32::from_rgba_unmultiplied(239, 68, 68, 35),
+                                            Color32::from_rgb(248, 113, 113),
+                                            Color32::from_rgb(252, 165, 165),
+                                        )
+                                    }
+                                }
+                                fxladder_core::AccessKind::ReadWrite => {
+                                    if palette.is_light() {
+                                        (
+                                            Color32::from_rgb(254, 243, 199),
+                                            Color32::from_rgb(217, 119, 6),
+                                            Color32::from_rgb(146, 64, 14),
+                                        )
+                                    } else {
+                                        (
+                                            Color32::from_rgba_unmultiplied(245, 158, 11, 35),
+                                            Color32::from_rgb(251, 191, 36),
+                                            Color32::from_rgb(253, 230, 138),
+                                        )
+                                    }
+                                }
+                            };
+
+                            let badge_text =
+                                format!("R{} · {}", usage.rung_index + 1, usage.kind_label);
+                            let btn = egui::Button::new(
+                                RichText::new(badge_text)
+                                    .monospace()
+                                    .size(9.5)
+                                    .strong()
+                                    .color(fg),
+                            )
+                            .fill(bg)
+                            .stroke(Stroke::new(1.0, border))
+                            .corner_radius(CornerRadius::same(4));
+
+                            if ui
+                                .add(btn)
+                                .on_hover_text(format!(
+                                    "Jump to Network {} ({})",
+                                    usage.rung_index + 1,
+                                    usage.kind_label
+                                ))
+                                .clicked()
+                            {
+                                jump_target = Some((usage.rung_index, usage.element_id));
+                            }
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+            }
+
+            if shown == 0 {
+                ui.add_space(12.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new(if total_devices == 0 {
+                            "No devices used in program yet."
+                        } else {
+                            "No devices match the current filter."
+                        })
+                        .size(11.0)
+                        .color(palette.rung_text_dim),
+                    );
+                });
+            }
+        });
+
+    if let Some((rung_idx, elem_id)) = jump_target {
+        app.jump_to_element(rung_idx, elem_id);
     }
 }
 

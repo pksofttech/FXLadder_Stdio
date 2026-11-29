@@ -38,9 +38,70 @@ fn classify_word(name: &str) -> Option<WordKey> {
         return parse_digits(r).filter(|&n| n <= 255).map(WordKey::Timer);
     }
     if let Some(r) = s.strip_prefix('C') {
-        return parse_digits(r).filter(|&n| n <= 199).map(WordKey::Counter);
+        return parse_digits(r).filter(|&n| n <= 255).map(WordKey::Counter);
     }
     None
+}
+
+/// Parses FX3U digit-specified bit devices: `K1..K4` + `X|Y|M|S` + address
+/// (octal for `X`/`Y`, decimal for `M`/`S`), e.g. `K4M0`, `K2X0`, `K4Y0`, `K1S0`.
+pub fn parse_kn_bit_device(addr: &str) -> Option<(u8, char, usize)> {
+    let u = addr.trim().to_ascii_uppercase();
+    let rest = u.strip_prefix('K')?;
+    let mut chars = rest.chars();
+    let digits = match chars.next()? {
+        '1' => 1u8,
+        '2' => 2u8,
+        '3' => 3u8,
+        '4' => 4u8,
+        _ => return None,
+    };
+    let pfx = chars.next()?;
+    let num_str = chars.as_str();
+    if num_str.is_empty() || !num_str.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    match pfx {
+        'X' => {
+            if num_str.chars().any(|c| c == '8' || c == '9') {
+                return None;
+            }
+            let start = usize::from_str_radix(num_str, 8).ok()?;
+            if start <= 0o27 {
+                Some((digits, 'X', start))
+            } else {
+                None
+            }
+        }
+        'Y' => {
+            if num_str.chars().any(|c| c == '8' || c == '9') {
+                return None;
+            }
+            let start = usize::from_str_radix(num_str, 8).ok()?;
+            if start <= 0o17 {
+                Some((digits, 'Y', start))
+            } else {
+                None
+            }
+        }
+        'M' => {
+            let start = num_str.parse::<usize>().ok()?;
+            if start <= 511 || (8000..=8255).contains(&start) {
+                Some((digits, 'M', start))
+            } else {
+                None
+            }
+        }
+        'S' => {
+            let start = num_str.parse::<usize>().ok()?;
+            if start <= 999 {
+                Some((digits, 'S', start))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 fn word_aliases(key: WordKey) -> Vec<String> {
@@ -101,6 +162,14 @@ fn get_fx_channel_info(name: &str) -> Option<(char, usize)> {
                 Some(('S', idx - 8000))
             } else if idx <= 511 {
                 Some(('M', idx))
+            } else {
+                None
+            }
+        }
+        'S' => {
+            let idx = rest.parse::<usize>().ok()?;
+            if idx <= 999 {
+                Some(('R', idx))
             } else {
                 None
             }
@@ -246,6 +315,27 @@ impl PlcSimulator {
         if let Some(v) = parse_int_literal(t) {
             return v.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
         }
+        if let Some((digits, pfx, start)) = parse_kn_bit_device(t) {
+            let bit_count = usize::from(digits) * 4;
+            let mut raw: u16 = 0;
+            for bit in 0..bit_count {
+                let bit_addr = match pfx {
+                    'X' => format!("X{:o}", start + bit),
+                    'Y' => format!("Y{:o}", start + bit),
+                    'M' => format!("M{}", start + bit),
+                    'S' => format!("S{}", start + bit),
+                    _ => continue,
+                };
+                if self.get_var_value(&bit_addr) {
+                    raw |= 1u16 << bit;
+                }
+            }
+            return if digits == 4 {
+                i32::from(raw as i16)
+            } else {
+                i32::from(raw)
+            };
+        }
         match classify_word(t) {
             Some(WordKey::Timer(n)) => {
                 return self
@@ -288,6 +378,23 @@ impl PlcSimulator {
     pub fn write_word(&mut self, operand: &str, val: i32) {
         let t = operand.trim();
         if t.is_empty() || parse_int_literal(t).is_some() {
+            return;
+        }
+        if let Some((digits, pfx, start)) = parse_kn_bit_device(t) {
+            if matches!(pfx, 'Y' | 'M' | 'S') {
+                let bit_count = usize::from(digits) * 4;
+                let raw = val as u32;
+                for bit in 0..bit_count {
+                    let bit_val = ((raw >> bit) & 1) != 0;
+                    let bit_addr = match pfx {
+                        'Y' => format!("Y{:o}", start + bit),
+                        'M' => format!("M{}", start + bit),
+                        'S' => format!("S{}", start + bit),
+                        _ => continue,
+                    };
+                    self.set_var_value(&bit_addr, bit_val);
+                }
+            }
             return;
         }
         match classify_word(t) {
@@ -473,6 +580,16 @@ impl PlcSimulator {
                         return v;
                     }
                 }
+                'R' => {
+                    if let Some(&v) = self.markers.get(&format!("S{}", idx)) {
+                        return v;
+                    }
+                    if idx < 10 {
+                        if let Some(&v) = self.markers.get(&format!("S{:02}", idx)) {
+                            return v;
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -503,6 +620,13 @@ impl PlcSimulator {
                 }
                 'S' => {
                     self.markers.insert(format!("M{}", 8000 + idx), val);
+                    self.markers.insert(upper, val);
+                }
+                'R' => {
+                    self.markers.insert(format!("S{}", idx), val);
+                    if idx < 10 {
+                        self.markers.insert(format!("S{:02}", idx), val);
+                    }
                     self.markers.insert(upper, val);
                 }
                 _ => {}
@@ -743,9 +867,37 @@ impl PlcSimulator {
             }
         }
 
+        let mut active_stl_state: Option<String> = None;
         for rung in &mut program.rungs {
-            let mut power_flow = true;
-            self.acc_bool = true;
+            use crate::ladder::FxFuncOp;
+            // Check if this rung enters a new STL state or exits STL via RET
+            let mut rung_stl_target: Option<String> = None;
+            let mut rung_has_ret = false;
+            for elem in &rung.elements {
+                if elem.element_type == TypeTag::FxFunc {
+                    if let Some(ref fx) = elem.fx_func {
+                        if fx.op == FxFuncOp::Stl {
+                            rung_stl_target = Some(fx.args[0].trim().to_string());
+                        } else if fx.op == FxFuncOp::Ret {
+                            rung_has_ret = true;
+                        }
+                    }
+                }
+            }
+            if rung_has_ret {
+                active_stl_state = None;
+            } else if let Some(ref target) = rung_stl_target {
+                active_stl_state = Some(target.clone());
+            }
+
+            let mut power_flow = if rung_stl_target.is_some() || rung_has_ret {
+                true
+            } else if let Some(ref s_addr) = active_stl_state {
+                self.get_var_value(s_addr)
+            } else {
+                true
+            };
+            self.acc_bool = power_flow;
             for elem in &mut rung.elements {
                 power_flow = self.eval_element(elem, power_flow, scaled_dt);
                 self.acc_bool = power_flow;
@@ -830,29 +982,46 @@ impl PlcSimulator {
                 power_in
             }
             TypeTag::Ton => {
-                let entry = self.timers.entry(elem.name.to_uppercase()).or_insert((0, false));
+                let key = elem.name.to_uppercase();
+                let is_retentive = matches!(classify_word(&key), Some(WordKey::Timer(n)) if (246..=255).contains(&n));
+                let entry = self.timers.entry(key).or_insert((0, false));
                 if power_in {
                     entry.0 = entry.0.saturating_add(dt_ms);
                     if entry.0 as i32 >= elem.preset_value {
                         entry.0 = elem.preset_value.max(0) as u32;
                         entry.1 = true;
                     }
-                } else {
+                } else if !is_retentive {
                     entry.0 = 0;
                     entry.1 = false;
                 }
                 elem.current_accum = entry.0 as i32;
                 elem.is_done = entry.1;
                 self.acc_word = elem.current_accum;
-                power_in && entry.1
+                if is_retentive {
+                    entry.1
+                } else {
+                    power_in && entry.1
+                }
             }
             TypeTag::Ctu => {
                 let last_edge = *self.edge_states.get(&elem.id).unwrap_or(&false);
                 self.edge_states.insert(elem.id, power_in);
-                let entry = self.counters.entry(elem.name.to_uppercase()).or_insert((0, false, false));
+                let key = elem.name.to_uppercase();
+                let count_down = match classify_word(&key) {
+                    Some(WordKey::Counter(n)) if (200..=255).contains(&n) => {
+                        self.get_var_value(&format!("M{}", 8200 + (n - 200)))
+                    }
+                    _ => false,
+                };
+                let entry = self.counters.entry(key).or_insert((0, false, false));
                 entry.2 = power_in;
                 if power_in && !last_edge {
-                    entry.0 += 1;
+                    if count_down {
+                        entry.0 = entry.0.saturating_sub(1);
+                    } else {
+                        entry.0 = entry.0.saturating_add(1);
+                    }
                 }
                 entry.1 = entry.0 >= elem.preset_value;
                 elem.current_accum = entry.0;
@@ -954,6 +1123,8 @@ impl PlcSimulator {
             special_comm_reg,
             prog_len: 0,
             prog_crc: 0,
+            extra_bits: std::collections::BTreeMap::new(),
+            extra_words: std::collections::BTreeMap::new(),
         }
     }
 
@@ -1072,6 +1243,14 @@ impl PlcSimulator {
             }
         }
         self.registers.insert("D8007".to_string(), sd7 as i32);
+
+        // 6c. Dynamic extra polled bits (e.g. M64..M511) and words (e.g. D32..D7999)
+        for (name, &val) in &snapshot.extra_bits {
+            self.set_var_value(name, val);
+        }
+        for (name, &val) in &snapshot.extra_words {
+            self.write_word(name, val);
+        }
 
         // 7. Re-apply any local force overrides (in case snapshot packet was in flight before force command arrived)
         if !self.forced_bits.is_empty() {
@@ -1283,7 +1462,7 @@ impl PlcSimulator {
             return None;
         }
         match pfx {
-            'D' | 'M' | 'T' | 'C' => rest.parse::<usize>().ok().map(|n| (pfx, n)),
+            'D' | 'M' | 'T' | 'C' | 'S' => rest.parse::<usize>().ok().map(|n| (pfx, n)),
             'Y' => usize::from_str_radix(rest, 8).ok().map(|n| ('Y', n)),
             _ => None,
         }
@@ -1337,6 +1516,7 @@ impl PlcSimulator {
             let addr = match pfx {
                 'Y' => format!("Y{:o}", idx + offset),
                 'M' => format!("M{}", idx + offset),
+                'S' => format!("S{}", idx + offset),
                 'T' => format!("T{}", idx + offset),
                 'C' => format!("C{}", idx + offset),
                 _ => return false,
@@ -1354,6 +1534,7 @@ impl PlcSimulator {
             let addr = match pfx {
                 'Y' => format!("Y{:o}", idx + offset),
                 'M' => format!("M{}", idx + offset),
+                'S' => format!("S{}", idx + offset),
                 _ => return,
             };
             self.set_var_value(&addr, val);
@@ -1416,6 +1597,13 @@ impl PlcSimulator {
                 elem.current_accum = i32::from(power_in);
                 elem.is_done = power_in;
                 return power_in;
+            }
+            FxFuncOp::Stl => {
+                let state_on = self.get_var_value(fx.args[0].trim());
+                let out = power_in && state_on;
+                elem.current_accum = i32::from(state_on);
+                elem.is_done = out;
+                return out;
             }
             _ => {}
         }
@@ -1491,6 +1679,7 @@ impl PlcSimulator {
                                 match p1 {
                                     'D' => self.write_word(&format!("D{}", idx), 0),
                                     'M' => self.set_var_value(&format!("M{}", idx), false),
+                                    'S' => self.set_var_value(&format!("S{}", idx), false),
                                     'Y' => self.set_var_value(&format!("Y{:o}", idx), false),
                                     'T' => {
                                         self.timers.insert(format!("T{}", idx), (0, false));
@@ -2826,5 +3015,262 @@ mod cpu_temp_tests {
         sim.evaluate_conduction_only_with_dt(&mut prog, 250);
         assert_eq!(prog.rungs[0].elements[1].current_accum, 1200);
         assert!(!prog.rungs[0].elements[1].is_done);
+    }
+}
+
+#[cfg(test)]
+mod phase4_tests {
+    use super::*;
+
+    #[test]
+    fn phase4_state_relays_stl_ret_simulation() {
+        use crate::ladder::{FxFuncOp, FxFuncParams, Rung};
+
+        let mut stl_s0 = LadderElement::new_fx_func(4, FxFuncOp::Stl);
+        stl_s0.fx_func = Some(FxFuncParams {
+            op: FxFuncOp::Stl,
+            args: ["S0".to_string(), String::new(), String::new(), String::new(), String::new()],
+        });
+        let ret_el = LadderElement::new_fx_func(7, FxFuncOp::Ret);
+
+        let mut prog = LadderProgram::new_empty();
+        prog.rungs = vec![
+            // Rung 0: X0 -> SET S0
+            Rung::with_elements(
+                0,
+                vec![
+                    LadderElement::new_contact(1, "X0", "START", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(2, "S0", "S0", CoilMode::SetLatch),
+                ],
+            ),
+            // Rung 1: M8000 -> STL S0 -> OUT Y0
+            Rung::with_elements(
+                1,
+                vec![
+                    LadderElement::new_contact(3, "M8000", "RUN", ContactMode::NormallyOpen),
+                    stl_s0,
+                    LadderElement::new_coil(5, "Y0", "Y0", CoilMode::Normal),
+                ],
+            ),
+            // Rung 2 (inside STL S0 block): M8000 -> OUT Y1
+            Rung::with_elements(
+                2,
+                vec![
+                    LadderElement::new_contact(6, "M8000", "RUN", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(8, "Y1", "Y1", CoilMode::Normal),
+                ],
+            ),
+            // Rung 3: RET
+            Rung::with_elements(3, vec![ret_el]),
+            // Rung 4 (outside STL): X1 -> OUT Y2
+            Rung::with_elements(
+                4,
+                vec![
+                    LadderElement::new_contact(9, "X1", "X1", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(10, "Y2", "Y2", CoilMode::Normal),
+                ],
+            ),
+        ];
+
+        let mut sim = PlcSimulator::new();
+        sim.set_var_value("X1", true);
+        sim.step_scan(&mut prog, 10);
+        // S0 is OFF -> Y0 and Y1 stay OFF, Y2 (after RET) is ON
+        assert!(!sim.get_var_value("S0"));
+        assert!(!sim.get_var_value("Y0"));
+        assert!(!sim.get_var_value("Y1"));
+        assert!(sim.get_var_value("Y2"));
+
+        // Pulse X0 -> SET S0
+        sim.set_var_value("X0", true);
+        sim.step_scan(&mut prog, 10);
+        assert!(sim.get_var_value("S0"));
+        assert!(sim.get_var_value("Y0"));
+        assert!(sim.get_var_value("Y1"));
+
+        // Release X0 -> S0 stays latched, Y0 and Y1 remain ON
+        sim.set_var_value("X0", false);
+        sim.step_scan(&mut prog, 10);
+        assert!(sim.get_var_value("S0"));
+        assert!(sim.get_var_value("Y0"));
+        assert!(sim.get_var_value("Y1"));
+    }
+
+    #[test]
+    fn phase4_retentive_timer_t246_retains_and_clears_on_rst() {
+        use crate::ladder::Rung;
+
+        let mut prog = LadderProgram::new_empty();
+        prog.rungs = vec![
+            Rung::with_elements(
+                0,
+                vec![
+                    LadderElement::new_contact(1, "X0", "IN", ContactMode::NormallyOpen),
+                    LadderElement::new_ton(2, "T246", "T246", 500),
+                ],
+            ),
+            Rung::with_elements(
+                1,
+                vec![
+                    LadderElement::new_contact(3, "T246", "T246", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(4, "Y0", "Y0", CoilMode::Normal),
+                ],
+            ),
+            Rung::with_elements(
+                2,
+                vec![
+                    LadderElement::new_contact(5, "X1", "RST", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(6, "T246", "T246", CoilMode::ResetUnlatch),
+                ],
+            ),
+        ];
+
+        let mut sim = PlcSimulator::new();
+        // Accumulate 300 ms while X0 is ON
+        sim.set_var_value("X0", true);
+        sim.step_scan(&mut prog, 300);
+        assert_eq!(sim.read_word("T246"), 300);
+        assert!(!sim.get_var_value("T246"));
+
+        // Drop X0 -> T246 must RETAIN 300 ms
+        sim.set_var_value("X0", false);
+        sim.step_scan(&mut prog, 200);
+        assert_eq!(sim.read_word("T246"), 300);
+        assert!(!sim.get_var_value("T246"));
+
+        // Re-energize X0 for 200 ms -> reaches 500 ms -> Done!
+        sim.set_var_value("X0", true);
+        sim.step_scan(&mut prog, 200);
+        assert_eq!(sim.read_word("T246"), 500);
+        assert!(sim.get_var_value("T246"));
+        assert!(sim.get_var_value("Y0"));
+
+        // Drop X0 again -> Done bit and 500 ms are still retained
+        sim.set_var_value("X0", false);
+        sim.step_scan(&mut prog, 100);
+        assert_eq!(sim.read_word("T246"), 500);
+        assert!(sim.get_var_value("T246"));
+        assert!(sim.get_var_value("Y0"));
+
+        // Assert X1 -> RST T246 clears accumulated time and done bit
+        sim.set_var_value("X1", true);
+        sim.step_scan(&mut prog, 10);
+        assert_eq!(sim.read_word("T246"), 0);
+        assert!(!sim.get_var_value("T246"));
+    }
+
+    #[test]
+    fn phase4_32bit_counter_c200_bidirectional_m8200() {
+        use crate::ladder::Rung;
+
+        let mut prog = LadderProgram::new_empty();
+        prog.rungs = vec![Rung::with_elements(
+            0,
+            vec![
+                LadderElement::new_contact(1, "X0", "PULSE", ContactMode::NormallyOpen),
+                LadderElement::new_ctu(2, "C200", "C200", 2),
+            ],
+        )];
+
+        let mut sim = PlcSimulator::new();
+        let pulse = |sim: &mut PlcSimulator, prog: &mut LadderProgram| {
+            sim.set_var_value("X0", true);
+            sim.step_scan(prog, 10);
+            sim.set_var_value("X0", false);
+            sim.step_scan(prog, 10);
+        };
+
+        // M8200 = false -> count UP
+        sim.set_var_value("M8200", false);
+        pulse(&mut sim, &mut prog);
+        assert_eq!(sim.read_word("C200"), 1);
+        assert!(!sim.get_var_value("C200"));
+
+        pulse(&mut sim, &mut prog);
+        assert_eq!(sim.read_word("C200"), 2);
+        assert!(sim.get_var_value("C200"));
+
+        // M8200 = true -> count DOWN
+        sim.set_var_value("M8200", true);
+        pulse(&mut sim, &mut prog);
+        assert_eq!(sim.read_word("C200"), 1);
+        assert!(!sim.get_var_value("C200"));
+
+        pulse(&mut sim, &mut prog);
+        assert_eq!(sim.read_word("C200"), 0);
+
+        pulse(&mut sim, &mut prog);
+        assert_eq!(sim.read_word("C200"), -1);
+    }
+
+    #[test]
+    fn phase4_digit_specified_bit_devices_k4m0_and_k1y0() {
+        use crate::ladder::{FxFuncOp, FxFuncParams, Rung};
+
+        assert_eq!(parse_kn_bit_device("K4M0"), Some((4, 'M', 0)));
+        assert_eq!(parse_kn_bit_device("K2X10"), Some((2, 'X', 8)));
+        assert_eq!(parse_kn_bit_device("K1Y0"), Some((1, 'Y', 0)));
+        assert_eq!(parse_kn_bit_device("K1S10"), Some((1, 'S', 10)));
+        assert_eq!(parse_kn_bit_device("K5M0"), None);
+        assert_eq!(parse_kn_bit_device("K4X8"), None);
+
+        let mut mov_pack = LadderElement::new_fx_func(2, FxFuncOp::Mov);
+        mov_pack.fx_func = Some(FxFuncParams {
+            op: FxFuncOp::Mov,
+            args: [
+                "K4M0".to_string(),
+                "D0".to_string(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ],
+        });
+
+        let mut mov_unpack = LadderElement::new_fx_func(4, FxFuncOp::Mov);
+        mov_unpack.fx_func = Some(FxFuncParams {
+            op: FxFuncOp::Mov,
+            args: [
+                "K5".to_string(),
+                "K1Y0".to_string(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ],
+        });
+
+        let mut prog = LadderProgram::new_empty();
+        prog.rungs = vec![
+            Rung::with_elements(
+                0,
+                vec![
+                    LadderElement::new_contact(1, "M8000", "RUN", ContactMode::NormallyOpen),
+                    mov_pack,
+                ],
+            ),
+            Rung::with_elements(
+                1,
+                vec![
+                    LadderElement::new_contact(3, "M8000", "RUN", ContactMode::NormallyOpen),
+                    mov_unpack,
+                ],
+            ),
+        ];
+
+        let mut sim = PlcSimulator::new();
+        // Set M0=1, M2=1, M4=1 => 0b0001_0101 = 21
+        sim.set_var_value("M0", true);
+        sim.set_var_value("M2", true);
+        sim.set_var_value("M4", true);
+
+        sim.step_scan(&mut prog, 10);
+
+        // MOV K4M0 D0 -> D0 == 21
+        assert_eq!(sim.read_word("D0"), 21);
+
+        // MOV K5 K1Y0 -> K5 = 0b0101 -> Y0=true, Y1=false, Y2=true, Y3=false
+        assert!(sim.get_var_value("Y0"));
+        assert!(!sim.get_var_value("Y1"));
+        assert!(sim.get_var_value("Y2"));
+        assert!(!sim.get_var_value("Y3"));
     }
 }

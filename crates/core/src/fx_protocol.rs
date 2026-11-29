@@ -614,6 +614,122 @@ pub struct FxProgramBackup {
     pub checksum: u16,
 }
 
+/// Mitsubishi FX3U PLC diagnostics & error code registers (`D8004`, `D8060..D8067`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FxDiagnostics {
+    pub error_flag_d8004: u16,
+    pub io_error_d8060: u16,
+    pub hw_error_d8061: u16,
+    pub comm_error_d8063: u16,
+    pub param_error_d8064: u16,
+    pub syntax_error_d8065: u16,
+    pub circuit_error_d8066: u16,
+    pub op_error_d8067: u16,
+}
+
+impl FxDiagnostics {
+    pub fn has_any_error(&self) -> bool {
+        self.error_flag_d8004 != 0
+            || self.io_error_d8060 != 0
+            || self.hw_error_d8061 != 0
+            || self.comm_error_d8063 != 0
+            || self.param_error_d8064 != 0
+            || self.syntax_error_d8065 != 0
+            || self.circuit_error_d8066 != 0
+            || self.op_error_d8067 != 0
+    }
+
+    pub fn decode_error_code(code: u16) -> &'static str {
+        match code {
+            0 => "Normal (No error)",
+            1000..=1099 => "I/O configuration error",
+            6101..=6106 => "Hardware / Watchdog / RAM error",
+            6301..=6309 => "Serial / RS-485 / Modbus communication error",
+            6401..=6409 => "Parameter error",
+            6501..=6510 => "Syntax error",
+            6601..=6632 => "Circuit / Ladder error",
+            6701..=6770 => "Operation error",
+            _ => "Unknown FX3U error code",
+        }
+    }
+
+    pub fn active_errors(&self) -> Vec<(&'static str, u16, &'static str)> {
+        let regs = [
+            ("D8004", self.error_flag_d8004),
+            ("D8060", self.io_error_d8060),
+            ("D8061", self.hw_error_d8061),
+            ("D8063", self.comm_error_d8063),
+            ("D8064", self.param_error_d8064),
+            ("D8065", self.syntax_error_d8065),
+            ("D8066", self.circuit_error_d8066),
+            ("D8067", self.op_error_d8067),
+        ];
+        regs.into_iter()
+            .filter(|&(_, code)| code != 0)
+            .map(|(name, code)| (name, code, Self::decode_error_code(code)))
+            .collect()
+    }
+}
+
+/// Map a canonical Mitsubishi FX device name (`Y0..Y17`, `M0..M511`, `S0..S999`, `T0..T255`,
+/// `C0..C199`) to its 16-bit FX Force ON/OFF (`'7'`/`'8'`) protocol bit address.
+pub fn fx_force_bit_address(device: &str) -> Option<u16> {
+    let upper = device.trim().to_ascii_uppercase();
+    let mut chars = upper.chars();
+    let prefix = chars.next()?;
+    let rest = chars.as_str();
+    if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+
+    match prefix {
+        'Y' => {
+            if rest.chars().any(|c| c == '8' || c == '9') {
+                return None;
+            }
+            let n = u16::from_str_radix(rest, 8).ok()?;
+            if n <= 0o17 {
+                Some(0x0500 + n)
+            } else {
+                None
+            }
+        }
+        'M' => {
+            let n = rest.parse::<u16>().ok()?;
+            if n <= 511 {
+                Some(0x0800 + n)
+            } else {
+                None
+            }
+        }
+        'S' => {
+            let n = rest.parse::<u16>().ok()?;
+            if n <= 999 {
+                Some(n)
+            } else {
+                None
+            }
+        }
+        'T' => {
+            let n = rest.parse::<u16>().ok()?;
+            if n <= 255 {
+                Some(0x0600 + n)
+            } else {
+                None
+            }
+        }
+        'C' => {
+            let n = rest.parse::<u16>().ok()?;
+            if n <= 199 {
+                Some(0x0E00 + n)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Result returned by [`FxClient::write_program_checked`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FxWriteReport {
@@ -1377,6 +1493,109 @@ impl<T: FxTransport> FxClient<T> {
     pub fn request_stop(&mut self) -> Result<FxStatus, FxError> {
         self.send_framed_control(b"E7250E")?;
         self.read_status()
+    }
+
+    /// Poll a contiguous range of `count` (`1..=16`) 16-bit data registers starting at `D<start_d>`
+    /// (`D0..=D7999`) via FX2N extended read (`E00<addr><byte_len>`).
+    pub fn poll_data_register_range(
+        &mut self,
+        start_d: u16,
+        count: u8,
+    ) -> Result<Vec<i16>, FxError> {
+        if count == 0 || count > 16 || start_d > 7999 {
+            return Err(FxError::AddressOutOfRange);
+        }
+        let end_d = u32::from(start_d) + u32::from(count);
+        if end_d > 8000 {
+            return Err(FxError::AddressOutOfRange);
+        }
+        let byte_offset = start_d.checked_mul(2).ok_or(FxError::AddressOutOfRange)?;
+        let addr = 0x4000u16
+            .checked_add(byte_offset)
+            .ok_or(FxError::AddressOutOfRange)?;
+        let byte_len = count * 2;
+        let body = format!("E00{:04X}{:02X}", addr, byte_len);
+        let bytes = self.send_framed_read(body.as_bytes(), usize::from(byte_len))?;
+        let mut out = Vec::with_capacity(usize::from(count));
+        for chunk in bytes.chunks_exact(2) {
+            out.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+        }
+        Ok(out)
+    }
+
+    /// Poll a contiguous range of `byte_count` (`1..=32`) auxiliary relay marker bytes starting at
+    /// `0x0100 + start_byte_offset` (covering `M0..M511`, i.e., `start_byte_offset + byte_count <= 64`).
+    pub fn poll_marker_range(
+        &mut self,
+        start_byte_offset: u16,
+        byte_count: u8,
+    ) -> Result<Vec<u8>, FxError> {
+        if byte_count == 0 || byte_count > 32 {
+            return Err(FxError::AddressOutOfRange);
+        }
+        let end = start_byte_offset
+            .checked_add(u16::from(byte_count))
+            .ok_or(FxError::AddressOutOfRange)?;
+        if end > 64 {
+            return Err(FxError::AddressOutOfRange);
+        }
+        let addr = 0x0100u16
+            .checked_add(start_byte_offset)
+            .ok_or(FxError::AddressOutOfRange)?;
+        let body = format!("0{:04X}{:02X}", addr, byte_count);
+        self.send_framed_read(body.as_bytes(), usize::from(byte_count))
+    }
+
+    /// Force a bit device ON using FX Force ON command `'7'` with little-endian 16-bit bit address.
+    pub fn force_bit_on(&mut self, bit_addr: u16) -> Result<(), FxError> {
+        let body = format!(
+            "7{:02X}{:02X}",
+            (bit_addr & 0xFF) as u8,
+            (bit_addr >> 8) as u8
+        );
+        self.send_framed_control(body.as_bytes())
+    }
+
+    /// Force a bit device OFF using FX Force OFF command `'8'` with little-endian 16-bit bit address.
+    pub fn force_bit_off(&mut self, bit_addr: u16) -> Result<(), FxError> {
+        let body = format!(
+            "8{:02X}{:02X}",
+            (bit_addr & 0xFF) as u8,
+            (bit_addr >> 8) as u8
+        );
+        self.send_framed_control(body.as_bytes())
+    }
+
+    /// Write a signed 16-bit value to data register `D<d_num>` (`D0..=D7999`) via FX2N extended write.
+    pub fn write_data_register(&mut self, d_num: u16, value: i16) -> Result<(), FxError> {
+        if d_num > 7999 {
+            return Err(FxError::AddressOutOfRange);
+        }
+        let byte_offset = d_num.checked_mul(2).ok_or(FxError::AddressOutOfRange)?;
+        let addr = 0x4000u16
+            .checked_add(byte_offset)
+            .ok_or(FxError::AddressOutOfRange)?;
+        let [lo, hi] = value.to_le_bytes();
+        let body = format!("E10{:04X}02{:02X}{:02X}", addr, lo, hi);
+        self.send_framed_control(body.as_bytes())
+    }
+
+    /// Read FX3U diagnostics and error code registers (`D8004`, `D8060..D8067`).
+    pub fn read_diagnostics(&mut self) -> Result<FxDiagnostics, FxError> {
+        let d8004_bytes = self.send_framed_read(b"E000E0802", 2)?;
+        let err_bytes = self.send_framed_read(b"E000E7810", 16)?;
+        let u16_at = |buf: &[u8], idx: usize| u16::from_le_bytes([buf[idx], buf[idx + 1]]);
+        Ok(FxDiagnostics {
+            error_flag_d8004: u16_at(&d8004_bytes, 0),
+            io_error_d8060: u16_at(&err_bytes, 0),
+            hw_error_d8061: u16_at(&err_bytes, 2),
+            // offset 4..6 is D8062 (reserved/unused)
+            comm_error_d8063: u16_at(&err_bytes, 6),
+            param_error_d8064: u16_at(&err_bytes, 8),
+            syntax_error_d8065: u16_at(&err_bytes, 10),
+            circuit_error_d8066: u16_at(&err_bytes, 12),
+            op_error_d8067: u16_at(&err_bytes, 14),
+        })
     }
 }
 
@@ -2233,5 +2452,152 @@ mod tests {
         assert_eq!(reqs[3], encode_frame(b"E00402020"));
         assert_eq!(reqs[4], vec![FX_ENQ]);
         assert_eq!(reqs[5], encode_frame(b"E000EF016"));
+    }
+
+    #[test]
+    fn fx_force_bit_address_mapping_and_validation() {
+        assert_eq!(fx_force_bit_address("Y0"), Some(0x0500));
+        assert_eq!(fx_force_bit_address(" y10 "), Some(0x0508));
+        assert_eq!(fx_force_bit_address("Y17"), Some(0x050F));
+        assert_eq!(fx_force_bit_address("Y8"), None);
+        assert_eq!(fx_force_bit_address("Y20"), None);
+
+        assert_eq!(fx_force_bit_address("M0"), Some(0x0800));
+        assert_eq!(fx_force_bit_address("M100"), Some(0x0864));
+        assert_eq!(fx_force_bit_address("M511"), Some(0x09FF));
+        assert_eq!(fx_force_bit_address("M512"), None);
+
+        assert_eq!(fx_force_bit_address("S0"), Some(0x0000));
+        assert_eq!(fx_force_bit_address("S999"), Some(999));
+        assert_eq!(fx_force_bit_address("S1000"), None);
+
+        assert_eq!(fx_force_bit_address("T0"), Some(0x0600));
+        assert_eq!(fx_force_bit_address("T255"), Some(0x06FF));
+        assert_eq!(fx_force_bit_address("T256"), None);
+
+        assert_eq!(fx_force_bit_address("C0"), Some(0x0E00));
+        assert_eq!(fx_force_bit_address("C199"), Some(0x0EC7));
+        assert_eq!(fx_force_bit_address("C200"), None);
+
+        assert_eq!(fx_force_bit_address("X0"), None);
+        assert_eq!(fx_force_bit_address("D0"), None);
+        assert_eq!(fx_force_bit_address(""), None);
+    }
+
+    #[test]
+    fn poll_data_register_range_and_bounds() {
+        // D100..D102 (3 words = 6 bytes) -> addr = 0x4000 + 200 = 0x40C8 -> body "E0040C806"
+        let vals: [i16; 3] = [100, -250, 32767];
+        let mut raw = Vec::new();
+        for v in vals {
+            raw.extend_from_slice(&v.to_le_bytes());
+        }
+        let reply = encode_frame(encode_hex_upper(&raw).as_bytes());
+        let transport = ScriptedTransport::new(vec![Ok(vec![FX_ACK]), Ok(reply)]);
+        let mut client = FxClient::new(transport);
+
+        let res = client.poll_data_register_range(100, 3).unwrap();
+        assert_eq!(res, vec![100, -250, 32767]);
+        assert_eq!(client.transport().written[0], vec![FX_ENQ]);
+        assert_eq!(client.transport().written[1], encode_frame(b"E0040C806"));
+
+        // Bounds checks
+        assert_eq!(client.poll_data_register_range(0, 0), Err(FxError::AddressOutOfRange));
+        assert_eq!(client.poll_data_register_range(0, 17), Err(FxError::AddressOutOfRange));
+        assert_eq!(client.poll_data_register_range(8000, 1), Err(FxError::AddressOutOfRange));
+        assert_eq!(client.poll_data_register_range(7990, 11), Err(FxError::AddressOutOfRange));
+    }
+
+    #[test]
+    fn poll_marker_range_and_bounds() {
+        // start_byte_offset = 8 (M64..), count = 4 bytes -> addr = 0x0108 -> body "0010804"
+        let raw = [0xAAu8, 0x55, 0x01, 0x80];
+        let reply = encode_frame(encode_hex_upper(&raw).as_bytes());
+        let transport = ScriptedTransport::new(vec![Ok(vec![FX_ACK]), Ok(reply)]);
+        let mut client = FxClient::new(transport);
+
+        let res = client.poll_marker_range(8, 4).unwrap();
+        assert_eq!(res, raw);
+        assert_eq!(client.transport().written[0], vec![FX_ENQ]);
+        assert_eq!(client.transport().written[1], encode_frame(b"0010804"));
+
+        // Bounds checks
+        assert_eq!(client.poll_marker_range(0, 0), Err(FxError::AddressOutOfRange));
+        assert_eq!(client.poll_marker_range(0, 33), Err(FxError::AddressOutOfRange));
+        assert_eq!(client.poll_marker_range(60, 5), Err(FxError::AddressOutOfRange));
+    }
+
+    #[test]
+    fn force_bit_on_off_and_write_data_register_frames() {
+        let transport = ScriptedTransport::new(vec![
+            // force_bit_on(M100 = 0x0864) -> "76408"
+            Ok(vec![FX_ACK]),
+            Ok(vec![FX_ACK]),
+            // force_bit_off(Y2 = 0x0502) -> "80205"
+            Ok(vec![FX_ACK]),
+            Ok(vec![FX_ACK]),
+            // write_data_register(D100, -500 = 0xFE0C LE -> 0C FE) -> "E1040C8020CFE"
+            Ok(vec![FX_ACK]),
+            Ok(vec![FX_ACK]),
+        ]);
+        let mut client = FxClient::new(transport);
+
+        client.force_bit_on(fx_force_bit_address("M100").unwrap()).unwrap();
+        client.force_bit_off(fx_force_bit_address("Y2").unwrap()).unwrap();
+        client.write_data_register(100, -500).unwrap();
+
+        let w = &client.transport().written;
+        assert_eq!(w[1], encode_frame(b"76408"));
+        assert_eq!(w[3], encode_frame(b"80205"));
+        assert_eq!(w[5], encode_frame(b"E1040C8020CFE"));
+
+        assert_eq!(client.write_data_register(8000, 1), Err(FxError::AddressOutOfRange));
+    }
+
+    #[test]
+    fn read_diagnostics_and_error_decoding() {
+        // D8004 = 8065 (error flag), D8060..D8067 = [0, 6102, 0, 6301, 0, 6505, 0, 6706]
+        let d8004 = 8065u16.to_le_bytes();
+        let d8060_67: [u16; 8] = [0, 6102, 0, 6301, 0, 6505, 0, 6706];
+        let mut block = Vec::with_capacity(16);
+        for v in d8060_67 {
+            block.extend_from_slice(&v.to_le_bytes());
+        }
+        let transport = ScriptedTransport::new(vec![
+            Ok(vec![FX_ACK]),
+            Ok(encode_frame(encode_hex_upper(&d8004).as_bytes())),
+            Ok(vec![FX_ACK]),
+            Ok(encode_frame(encode_hex_upper(&block).as_bytes())),
+        ]);
+        let mut client = FxClient::new(transport);
+
+        let diag = client.read_diagnostics().unwrap();
+        assert_eq!(client.transport().written[1], encode_frame(b"E000E0802"));
+        assert_eq!(client.transport().written[3], encode_frame(b"E000E7810"));
+
+        assert!(diag.has_any_error());
+        assert_eq!(diag.error_flag_d8004, 8065);
+        assert_eq!(diag.io_error_d8060, 0);
+        assert_eq!(diag.hw_error_d8061, 6102);
+        assert_eq!(diag.comm_error_d8063, 6301);
+        assert_eq!(diag.param_error_d8064, 0);
+        assert_eq!(diag.syntax_error_d8065, 6505);
+        assert_eq!(diag.circuit_error_d8066, 0);
+        assert_eq!(diag.op_error_d8067, 6706);
+
+        let active = diag.active_errors();
+        assert_eq!(active.len(), 5);
+        assert_eq!(active[1].0, "D8061");
+        assert_eq!(active[1].1, 6102);
+        assert!(active[1].2.contains("Hardware"));
+        assert_eq!(FxDiagnostics::decode_error_code(0), "Normal (No error)");
+        assert!(FxDiagnostics::decode_error_code(1010).contains("I/O"));
+        assert!(FxDiagnostics::decode_error_code(6401).contains("Parameter"));
+        assert!(FxDiagnostics::decode_error_code(6605).contains("Circuit"));
+        assert_eq!(FxDiagnostics::decode_error_code(9999), "Unknown FX3U error code");
+
+        let clean = FxDiagnostics::default();
+        assert!(!clean.has_any_error());
+        assert!(clean.active_errors().is_empty());
     }
 }

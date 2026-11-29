@@ -406,13 +406,25 @@ fn validate_fx3u_device_range(raw: &str) -> Option<(String, String)> {
         }
         'C' => {
             let val = rest.parse::<u32>().ok();
-            if val.map_or(true, |v| v > 199) {
+            if val.map_or(true, |v| v > 255) {
                 return Some((
                     format!(
                         "Invalid FX3U-40MT counter address '{}': out of supported range",
                         raw.trim()
                     ),
-                    "Use valid FX3U-40MT counter addresses: C0–C199".to_string(),
+                    "Use valid FX3U-40MT counter addresses: C0–C255".to_string(),
+                ));
+            }
+        }
+        'S' => {
+            let val = rest.parse::<u32>().ok();
+            if val.map_or(true, |v| v > 999) {
+                return Some((
+                    format!(
+                        "Invalid FX3U-40MT state relay address '{}': out of supported range",
+                        raw.trim()
+                    ),
+                    "Use valid FX3U-40MT state relay addresses: S0–S999".to_string(),
                 ));
             }
         }
@@ -727,31 +739,52 @@ fn validate_element_semantics(
                     suggestion,
                 });
             }
-            if el.preset_value <= 0 || el.preset_value > 3_276_700 {
+            let timer_num = el
+                .name
+                .trim()
+                .to_ascii_uppercase()
+                .strip_prefix('T')
+                .and_then(|r| r.parse::<u32>().ok());
+            let tick_ms: i32 = if timer_num.is_some_and(|n| (200..=245).contains(&n)) {
+                10
+            } else {
+                100
+            };
+            let max_preset = 32_767 * tick_ms;
+            if el.preset_value <= 0 || el.preset_value > max_preset {
                 issues.push(ValidationIssue {
                     rule_id: "R32",
                     severity: ValidationSeverity::Error,
                     rung_idx,
                     element_ids: vec![el.id],
                     message: format!(
-                        "FX3U Timer '{}' preset ({} ms) must be in 1..=3276700 ms (K1..K32767)",
+                        "FX3U Timer '{}' preset ({} ms) must be in 1..={} ms (K1..K32767)",
                         el.name.trim(),
-                        el.preset_value
+                        el.preset_value,
+                        max_preset
                     ),
-                    suggestion: "Set timer preset to a multiple of 100 ms between 100 and 3276700 ms (K1..K32767)".to_string(),
+                    suggestion: format!(
+                        "Set timer preset to a multiple of {} ms between {} and {} ms (K1..K32767)",
+                        tick_ms, tick_ms, max_preset
+                    ),
                 });
-            } else if el.preset_value % 100 != 0 {
+            } else if el.preset_value % tick_ms != 0 {
                 issues.push(ValidationIssue {
                     rule_id: "R32",
                     severity: ValidationSeverity::Warning,
                     rung_idx,
                     element_ids: vec![el.id],
                     message: format!(
-                        "FX3U Timer '{}' preset ({} ms) is not a multiple of 100 ms; FX3U T0–T255 uses 100 ms K-tick resolution",
+                        "FX3U Timer '{}' preset ({} ms) is not a multiple of {} ms; timer uses {} ms K-tick resolution",
                         el.name.trim(),
-                        el.preset_value
+                        el.preset_value,
+                        tick_ms,
+                        tick_ms
                     ),
-                    suggestion: "Round timer preset to a multiple of 100 ms (e.g. 500 ms = K5, 1000 ms = K10)".to_string(),
+                    suggestion: format!(
+                        "Round timer preset to a multiple of {} ms",
+                        tick_ms
+                    ),
                 });
             }
         }
@@ -763,7 +796,7 @@ fn validate_element_semantics(
                     rung_idx,
                     element_ids: vec![el.id],
                     message: "Counter block missing required name".to_string(),
-                    suggestion: "Provide a valid FX3U counter address (C0..C199)".to_string(),
+                    suggestion: "Provide a valid FX3U counter address (C0..C255)".to_string(),
                 });
             } else if let Some((msg, suggestion)) = validate_fx3u_device_range(&el.name) {
                 issues.push(ValidationIssue {
@@ -829,13 +862,25 @@ fn parse_fx_func_device(raw: &str) -> Option<(char, u32)> {
             }
             u32::from_str_radix(rest, 8).ok().map(|v| (pfx, v))
         }
-        'D' | 'M' | 'T' | 'C' | 'P' => rest.parse::<u32>().ok().map(|v| (pfx, v)),
+        'D' | 'M' | 'T' | 'C' | 'P' | 'S' => rest.parse::<u32>().ok().map(|v| (pfx, v)),
         _ => None,
     }
 }
 
 fn validate_fx_func_device_range(raw: &str) -> Option<String> {
     let u = raw.trim().to_ascii_uppercase();
+    // Accept valid digit-specified bit devices (K1..K4 + X/Y/M/S), reject invalid K-prefixed bit devices
+    if let Some(after_k) = u.strip_prefix('K') {
+        if after_k.chars().any(|c| c.is_ascii_alphabetic()) {
+            if crate::simulation::parse_kn_bit_device(&u).is_some() {
+                return None;
+            }
+            return Some(format!(
+                "Invalid FX3U digit-specified bit device '{}': use K1..K4 with X0..X27, Y0..Y17, M0..M511, or S0..S999",
+                raw.trim()
+            ));
+        }
+    }
     let mut chars = u.chars();
     let pfx = chars.next()?;
     let rest = chars.as_str();
@@ -868,14 +913,22 @@ fn validate_fx_func_device_range(raw: &str) -> Option<String> {
                 ));
             }
         }
+        'S' => {
+            if rest.parse::<u32>().map_or(true, |v| v > 999) {
+                return Some(format!(
+                    "Invalid FX3U state relay '{}': use S0..S999",
+                    raw.trim()
+                ));
+            }
+        }
         'T' => {
             if rest.parse::<u32>().map_or(true, |v| v > 255) {
                 return Some(format!("Invalid FX3U timer '{}': use T0..T255", raw.trim()));
             }
         }
         'C' => {
-            if rest.parse::<u32>().map_or(true, |v| v > 199) {
-                return Some(format!("Invalid FX3U counter '{}': use C0..C199", raw.trim()));
+            if rest.parse::<u32>().map_or(true, |v| v > 255) {
+                return Some(format!("Invalid FX3U counter '{}': use C0..C255", raw.trim()));
             }
         }
         'D' => {
@@ -1031,7 +1084,11 @@ fn validate_fx_func_element(
                 });
                 continue;
             }
-            if is_physical_input_address(trimmed) || is_readonly_special_relay(trimmed) {
+            let is_kn_input = matches!(
+                crate::simulation::parse_kn_bit_device(trimmed),
+                Some((_, 'X', _))
+            );
+            if is_physical_input_address(trimmed) || is_readonly_special_relay(trimmed) || is_kn_input {
                 issues.push(ValidationIssue {
                     rule_id: "R26",
                     severity: ValidationSeverity::Error,
@@ -2925,11 +2982,11 @@ mod tests {
             .iter()
             .any(|i| i.rule_id == "R27" && i.severity == ValidationSeverity::Error));
 
-        // Valid C199 vs Invalid C200
+        // Valid C255 vs Invalid C256
         let mut c_ok = LadderElement::default();
         c_ok.id = 2;
         c_ok.element_type = TypeTag::Ctu;
-        c_ok.name = "C199".to_string();
+        c_ok.name = "C255".to_string();
         c_ok.preset_value = 5;
         let p_c_ok = prog_with_rungs(vec![rung_with(
             0,
@@ -2943,7 +3000,7 @@ mod tests {
         let mut c_bad = LadderElement::default();
         c_bad.id = 2;
         c_bad.element_type = TypeTag::Ctu;
-        c_bad.name = "C200".to_string();
+        c_bad.name = "C256".to_string();
         c_bad.preset_value = 5;
         let p_c_bad = prog_with_rungs(vec![rung_with(
             0,
@@ -3285,5 +3342,92 @@ mod tests {
             "TO K9999 K0 D20 K1 should fail with R27 Error, got: {:?}",
             rep_bad_m1.issues
         );
+    }
+
+    #[test]
+    fn phase4_validates_state_relays_c200_c255_and_kn_bit_devices() {
+        use crate::ladder::{ContactMode, FxFuncOp, FxFuncParams};
+
+        // Valid S0 contact & S999 coil
+        let p_s_ok = prog_with_rungs(vec![rung_with(
+            0,
+            vec![
+                LadderElement::new_contact(1, "S0", "S0", ContactMode::NormallyOpen),
+                LadderElement::new_coil(2, "S999", "S999", CoilMode::SetLatch),
+            ],
+        )]);
+        assert!(validate_program(&p_s_ok).can_compile());
+
+        // Invalid S1000 -> R27 Error
+        let p_s_bad = prog_with_rungs(vec![rung_with(
+            0,
+            vec![
+                LadderElement::new_contact(1, "S1000", "S1000", ContactMode::NormallyOpen),
+                LadderElement::new_coil(2, "Y0", "Y0", CoilMode::Normal),
+            ],
+        )]);
+        assert!(validate_program(&p_s_bad)
+            .issues
+            .iter()
+            .any(|i| i.rule_id == "R27" && i.severity == ValidationSeverity::Error));
+
+        // Valid MOV K4X0 D0, MOV K15 K4Y0, MOV K4M0 D10, MOV K1S0 D20
+        for (src, dst) in [
+            ("K4X0", "D0"),
+            ("K15", "K4Y0"),
+            ("K4M0", "D10"),
+            ("K1S0", "D20"),
+        ] {
+            let mut mov = LadderElement::new_fx_func(2, FxFuncOp::Mov);
+            mov.fx_func = Some(FxFuncParams {
+                op: FxFuncOp::Mov,
+                args: [
+                    src.to_string(),
+                    dst.to_string(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                ],
+            });
+            let p = prog_with_rungs(vec![rung_with(
+                0,
+                vec![
+                    LadderElement::new_contact(1, "M8000", "RUN", ContactMode::NormallyOpen),
+                    mov,
+                ],
+            )]);
+            let rep = validate_program(&p);
+            assert!(
+                rep.can_compile(),
+                "MOV {} {} should be valid, got: {:?}",
+                src,
+                dst,
+                rep.issues
+            );
+        }
+
+        // Invalid MOV K1 K4X0 (writing to read-only input) -> R26 Error
+        let mut bad_mov = LadderElement::new_fx_func(2, FxFuncOp::Mov);
+        bad_mov.fx_func = Some(FxFuncParams {
+            op: FxFuncOp::Mov,
+            args: [
+                "K1".to_string(),
+                "K4X0".to_string(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ],
+        });
+        let p_bad = prog_with_rungs(vec![rung_with(
+            0,
+            vec![
+                LadderElement::new_contact(1, "M8000", "RUN", ContactMode::NormallyOpen),
+                bad_mov,
+            ],
+        )]);
+        assert!(validate_program(&p_bad)
+            .issues
+            .iter()
+            .any(|i| i.rule_id == "R26" && i.severity == ValidationSeverity::Error));
     }
 }

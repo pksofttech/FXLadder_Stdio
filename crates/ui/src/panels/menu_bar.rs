@@ -75,6 +75,10 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                 app.export_il_dialog();
                 ui.close();
             }
+            if ui.button("Export Schematic (.svg)...").clicked() {
+                app.export_svg_dialog();
+                ui.close();
+            }
             ui.separator();
             if ui.button("Settings...").clicked() {
                 app.settings_tab = 0;
@@ -403,6 +407,14 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             }
             if ui.button("PLC Clock / RTC (D8013–D8019)...").clicked() {
                 app.open_plc_rtc_dialog();
+                ui.close();
+            }
+            if ui.button("PLC Diagnostics (D8004 / D8060–D8067)...").clicked() {
+                app.open_plc_diagnostics_dialog();
+                ui.close();
+            }
+            if ui.button("Timing Chart / Waveform Monitor...").clicked() {
+                app.timing_chart.open = true;
                 ui.close();
             }
             if ui.button("Modbus Mode (Modbus TCP)...").clicked() {

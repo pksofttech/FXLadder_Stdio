@@ -9,6 +9,7 @@
 //!   functions (`FC 0x02`, `FC 0x04`) and accepting sensor writes (`X0..X27`, `D[ai_reg_base..]`)
 //!   on write functions (`FC 0x05`, `FC 0x06`, `FC 0x0F`, `FC 0x10`) and readback (`FC 0x01`, `FC 0x03`).
 
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -69,6 +70,42 @@ impl ModbusTcpRole {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ModbusMapKind {
+    DiscreteInput,
+    Coil,
+    InputRegister,
+    HoldingRegister,
+}
+
+impl ModbusMapKind {
+    pub const ALL: [Self; 4] = [
+        Self::DiscreteInput,
+        Self::Coil,
+        Self::InputRegister,
+        Self::HoldingRegister,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DiscreteInput => "Discrete Input (FC02)",
+            Self::Coil => "Coil (FC01/05/0F)",
+            Self::InputRegister => "Input Reg (FC04)",
+            Self::HoldingRegister => "Holding Reg (FC03/06/10)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModbusMappingRule {
+    pub enabled: bool,
+    pub kind: ModbusMapKind,
+    pub modbus_addr: u16,
+    pub count: u16,
+    pub plc_device: String,
+    pub label: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FactoryIoConfig {
@@ -83,6 +120,8 @@ pub struct FactoryIoConfig {
     pub ao_count: usize,
     pub ai_reg_base: u16,
     pub ao_reg_base: u16,
+    #[serde(default)]
+    pub custom_mappings: Vec<ModbusMappingRule>,
 }
 
 impl Default for FactoryIoConfig {
@@ -99,6 +138,7 @@ impl Default for FactoryIoConfig {
             ao_count: 8,
             ai_reg_base: 100,
             ao_reg_base: 200,
+            custom_mappings: Vec::new(),
         }
     }
 }
@@ -123,7 +163,42 @@ impl FactoryIoConfig {
             ao_count: self.ao_count.min(MAX_FACTORY_IO_AO),
             ai_reg_base: self.ai_reg_base.min(7990),
             ao_reg_base: self.ao_reg_base.min(7990),
+            custom_mappings: self.custom_mappings.clone(),
         }
+    }
+
+    /// Apply preset for PKS Factory Simulator (standard 16 DI / 16 DO, 8 AI @ D100, 8 AO @ D200, port 1502).
+    pub fn apply_preset_pks_factory_sim(&mut self) {
+        self.port = DEFAULT_FACTORY_IO_PORT;
+        self.di_count = 16;
+        self.do_count = 16;
+        self.ai_count = 8;
+        self.ao_count = 8;
+        self.ai_reg_base = 100;
+        self.ao_reg_base = 200;
+        self.custom_mappings.clear();
+    }
+
+    /// Apply preset for SCADA / HMI: maps Coils `0..16 <-> M0..M15` and Holding Registers `0..16 <-> D0..D15`.
+    pub fn apply_preset_scada_hmi(&mut self) {
+        self.custom_mappings = vec![
+            ModbusMappingRule {
+                enabled: true,
+                kind: ModbusMapKind::Coil,
+                modbus_addr: 0,
+                count: 16,
+                plc_device: "M0".to_string(),
+                label: "HMI Coils (M0..M15)".to_string(),
+            },
+            ModbusMappingRule {
+                enabled: true,
+                kind: ModbusMapKind::HoldingRegister,
+                modbus_addr: 0,
+                count: 16,
+                plc_device: "D0".to_string(),
+                label: "HMI Registers (D0..D15)".to_string(),
+            },
+        ];
     }
 }
 
@@ -133,6 +208,10 @@ pub struct FactoryIoShared {
     pub coils: [bool; MAX_FACTORY_IO_DO],
     pub input_regs: [i32; MAX_FACTORY_IO_AI],
     pub holding_regs: [i32; MAX_FACTORY_IO_AO],
+    pub custom_bits_in: BTreeMap<String, bool>,
+    pub custom_bits_out: BTreeMap<String, bool>,
+    pub custom_words_in: BTreeMap<String, i16>,
+    pub custom_words_out: BTreeMap<String, i16>,
     pub connected: bool,
     pub listening: bool,
     pub peer_addr: Option<String>,
@@ -150,6 +229,10 @@ impl Default for FactoryIoShared {
             coils: [false; MAX_FACTORY_IO_DO],
             input_regs: [0; MAX_FACTORY_IO_AI],
             holding_regs: [0; MAX_FACTORY_IO_AO],
+            custom_bits_in: BTreeMap::new(),
+            custom_bits_out: BTreeMap::new(),
+            custom_words_in: BTreeMap::new(),
+            custom_words_out: BTreeMap::new(),
             connected: false,
             listening: false,
             peer_addr: None,
@@ -158,6 +241,76 @@ impl Default for FactoryIoShared {
             tx_count: 0,
             rx_count: 0,
             latency_ms: 0,
+        }
+    }
+}
+
+/// Expand a base FX3U device address + linear offset into a canonical FX3U device string
+/// (octal for `X`/`Y`, decimal for `M`/`S`/`D`/`T`/`C`).
+pub fn offset_plc_device(base: &str, offset: usize) -> Option<String> {
+    let u = base.trim().to_ascii_uppercase();
+    let mut chars = u.chars();
+    let pfx = chars.next()?;
+    let rest = chars.as_str();
+    if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    match pfx {
+        'X' | 'Y' => {
+            if rest.chars().any(|c| c == '8' || c == '9') {
+                return None;
+            }
+            let start = usize::from_str_radix(rest, 8).ok()?;
+            Some(format!("{}{:o}", pfx, start + offset))
+        }
+        'M' | 'S' | 'D' | 'T' | 'C' => {
+            let start = rest.parse::<usize>().ok()?;
+            Some(format!("{}{}", pfx, start + offset))
+        }
+        _ => None,
+    }
+}
+
+/// Apply incoming custom Modbus bits & words from `FactoryIoShared` into the local `PlcSimulator`.
+pub fn apply_custom_mappings_to_simulator(
+    shared: &FactoryIoShared,
+    sim: &mut fxladder_core::PlcSimulator,
+) {
+    for (dev, &val) in &shared.custom_bits_in {
+        sim.set_var_value(dev, val);
+    }
+    for (dev, &val) in &shared.custom_words_in {
+        sim.write_word(dev, i32::from(val));
+    }
+}
+
+/// Collect outgoing custom Modbus bits & words from the local `PlcSimulator` into `FactoryIoShared`.
+pub fn collect_custom_mappings_from_simulator(
+    cfg: &FactoryIoConfig,
+    sim: &fxladder_core::PlcSimulator,
+    shared: &mut FactoryIoShared,
+) {
+    for rule in &cfg.custom_mappings {
+        if !rule.enabled || rule.count == 0 {
+            continue;
+        }
+        for i in 0..rule.count as usize {
+            let Some(dev) = offset_plc_device(&rule.plc_device, i) else {
+                continue;
+            };
+            match rule.kind {
+                ModbusMapKind::Coil | ModbusMapKind::DiscreteInput => {
+                    shared
+                        .custom_bits_out
+                        .insert(dev.clone(), sim.get_var_value(&dev));
+                }
+                ModbusMapKind::HoldingRegister | ModbusMapKind::InputRegister => {
+                    let w = sim
+                        .read_word(&dev)
+                        .clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                    shared.custom_words_out.insert(dev, w);
+                }
+            }
         }
     }
 }
@@ -315,15 +468,34 @@ pub fn encode_write_regs_pdu(start_addr: u16, regs: &[i32]) -> Vec<u8> {
     pdu
 }
 
+fn find_custom_rule(
+    cfg: &FactoryIoConfig,
+    kind: ModbusMapKind,
+    start: usize,
+    count: usize,
+) -> Option<(&ModbusMappingRule, usize)> {
+    for rule in &cfg.custom_mappings {
+        if !rule.enabled || rule.count == 0 || rule.kind != kind {
+            continue;
+        }
+        let r_start = rule.modbus_addr as usize;
+        let r_end = r_start.saturating_add(rule.count as usize);
+        if start >= r_start && start.checked_add(count).is_some_and(|end| end <= r_end) {
+            return Some((rule, start - r_start));
+        }
+    }
+    None
+}
+
 /// Handle a single Modbus request PDU in Server mode against `FactoryIoShared`.
 ///
 /// Register/bit perspective for Factory I/O Modbus TCP/IP Client driver:
-/// - `FC 0x01` (Read Coils) -> reads `discrete_inputs` (`0..di_count`, PLC `X`)
-/// - `FC 0x02` (Read Discrete Inputs) -> reads `coils` (`0..do_count`, PLC `Y`)
-/// - `FC 0x03` (Read Holding Registers) -> reads `input_regs` (`0..ai_count`, PLC `D[ai_base..]`)
-/// - `FC 0x04` (Read Input Registers) -> reads `holding_regs` (`0..ao_count`, PLC `D[ao_base..]`)
-/// - `FC 0x05` / `FC 0x0F` (Write Coil(s)) -> writes `discrete_inputs` (`X`)
-/// - `FC 0x06` / `FC 0x10` (Write Register(s)) -> writes `input_regs` (`D[ai_base..]`)
+/// - `FC 0x01` (Read Coils) -> custom `Coil` rule if matched, else `discrete_inputs` (`0..di_count`, PLC `X`)
+/// - `FC 0x02` (Read Discrete Inputs) -> custom `DiscreteInput` rule if matched, else `coils` (`0..do_count`, PLC `Y`)
+/// - `FC 0x03` (Read Holding Registers) -> custom `HoldingRegister` rule if matched, else `input_regs` (`0..ai_count`, PLC `D[ai_base..]`)
+/// - `FC 0x04` (Read Input Registers) -> custom `InputRegister` rule if matched, else `holding_regs` (`0..ao_count`, PLC `D[ao_base..]`)
+/// - `FC 0x05` / `FC 0x0F` (Write Coil(s)) -> custom `Coil` rule if matched, else `discrete_inputs` (`X`)
+/// - `FC 0x06` / `FC 0x10` (Write Register(s)) -> custom `HoldingRegister` rule if matched, else `input_regs` (`D[ai_base..]`)
 pub fn handle_server_pdu(
     pdu: &[u8],
     cfg: &FactoryIoConfig,
@@ -342,7 +514,32 @@ pub fn handle_server_pdu(
             }
             let start = u16::from_be_bytes([pdu[1], pdu[2]]) as usize;
             let count = u16::from_be_bytes([pdu[3], pdu[4]]) as usize;
-            if count == 0 || start.checked_add(count).is_none_or(|end| end > cfg.di_count) {
+            if count == 0 {
+                return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
+            }
+            if let Some((rule, base_off)) = find_custom_rule(&cfg, ModbusMapKind::Coil, start, count) {
+                let byte_count = count.div_ceil(8);
+                let mut resp = vec![0u8; 2 + byte_count];
+                resp[0] = fc;
+                resp[1] = byte_count as u8;
+                if let Ok(guard) = shared.lock() {
+                    for i in 0..count {
+                        if let Some(dev) = offset_plc_device(&rule.plc_device, base_off + i) {
+                            let val = guard
+                                .custom_bits_out
+                                .get(&dev)
+                                .or_else(|| guard.custom_bits_in.get(&dev))
+                                .copied()
+                                .unwrap_or(false);
+                            if val {
+                                resp[2 + (i / 8)] |= 1u8 << (i % 8);
+                            }
+                        }
+                    }
+                }
+                return resp;
+            }
+            if start.checked_add(count).is_none_or(|end| end > cfg.di_count) {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
             }
             let byte_count = count.div_ceil(8);
@@ -364,7 +561,28 @@ pub fn handle_server_pdu(
             }
             let start = u16::from_be_bytes([pdu[1], pdu[2]]) as usize;
             let count = u16::from_be_bytes([pdu[3], pdu[4]]) as usize;
-            if count == 0 || start.checked_add(count).is_none_or(|end| end > cfg.do_count) {
+            if count == 0 {
+                return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
+            }
+            if let Some((rule, base_off)) =
+                find_custom_rule(&cfg, ModbusMapKind::DiscreteInput, start, count)
+            {
+                let byte_count = count.div_ceil(8);
+                let mut resp = vec![0u8; 2 + byte_count];
+                resp[0] = fc;
+                resp[1] = byte_count as u8;
+                if let Ok(guard) = shared.lock() {
+                    for i in 0..count {
+                        if let Some(dev) = offset_plc_device(&rule.plc_device, base_off + i) {
+                            if guard.custom_bits_out.get(&dev).copied().unwrap_or(false) {
+                                resp[2 + (i / 8)] |= 1u8 << (i % 8);
+                            }
+                        }
+                    }
+                }
+                return resp;
+            }
+            if start.checked_add(count).is_none_or(|end| end > cfg.do_count) {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
             }
             let byte_count = count.div_ceil(8);
@@ -386,7 +604,32 @@ pub fn handle_server_pdu(
             }
             let start = u16::from_be_bytes([pdu[1], pdu[2]]) as usize;
             let count = u16::from_be_bytes([pdu[3], pdu[4]]) as usize;
-            if count == 0 || start.checked_add(count).is_none_or(|end| end > cfg.ai_count) {
+            if count == 0 {
+                return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
+            }
+            if let Some((rule, base_off)) =
+                find_custom_rule(&cfg, ModbusMapKind::HoldingRegister, start, count)
+            {
+                let mut resp = Vec::with_capacity(2 + count * 2);
+                resp.push(fc);
+                resp.push((count * 2) as u8);
+                if let Ok(guard) = shared.lock() {
+                    for i in 0..count {
+                        let w = offset_plc_device(&rule.plc_device, base_off + i)
+                            .and_then(|dev| {
+                                guard
+                                    .custom_words_out
+                                    .get(&dev)
+                                    .or_else(|| guard.custom_words_in.get(&dev))
+                                    .copied()
+                            })
+                            .unwrap_or(0);
+                        resp.extend_from_slice(&w.to_be_bytes());
+                    }
+                }
+                return resp;
+            }
+            if start.checked_add(count).is_none_or(|end| end > cfg.ai_count) {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
             }
             let mut resp = Vec::with_capacity(2 + count * 2);
@@ -406,7 +649,26 @@ pub fn handle_server_pdu(
             }
             let start = u16::from_be_bytes([pdu[1], pdu[2]]) as usize;
             let count = u16::from_be_bytes([pdu[3], pdu[4]]) as usize;
-            if count == 0 || start.checked_add(count).is_none_or(|end| end > cfg.ao_count) {
+            if count == 0 {
+                return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
+            }
+            if let Some((rule, base_off)) =
+                find_custom_rule(&cfg, ModbusMapKind::InputRegister, start, count)
+            {
+                let mut resp = Vec::with_capacity(2 + count * 2);
+                resp.push(fc);
+                resp.push((count * 2) as u8);
+                if let Ok(guard) = shared.lock() {
+                    for i in 0..count {
+                        let w = offset_plc_device(&rule.plc_device, base_off + i)
+                            .and_then(|dev| guard.custom_words_out.get(&dev).copied())
+                            .unwrap_or(0);
+                        resp.extend_from_slice(&w.to_be_bytes());
+                    }
+                }
+                return resp;
+            }
+            if start.checked_add(count).is_none_or(|end| end > cfg.ao_count) {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
             }
             let mut resp = Vec::with_capacity(2 + count * 2);
@@ -426,14 +688,23 @@ pub fn handle_server_pdu(
             }
             let addr = u16::from_be_bytes([pdu[1], pdu[2]]) as usize;
             let raw_val = u16::from_be_bytes([pdu[3], pdu[4]]);
-            if addr >= cfg.di_count {
-                return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
-            }
             let state = match raw_val {
                 0xFF00 => true,
                 0x0000 => false,
                 _ => return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_VALUE],
             };
+            if let Some((rule, base_off)) = find_custom_rule(&cfg, ModbusMapKind::Coil, addr, 1) {
+                if let Some(dev) = offset_plc_device(&rule.plc_device, base_off) {
+                    if let Ok(mut guard) = shared.lock() {
+                        guard.custom_bits_in.insert(dev.clone(), state);
+                        guard.custom_bits_out.insert(dev, state);
+                    }
+                }
+                return vec![fc, pdu[1], pdu[2], pdu[3], pdu[4]];
+            }
+            if addr >= cfg.di_count {
+                return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
+            }
             if let Ok(mut guard) = shared.lock() {
                 guard.discrete_inputs[addr] = state;
             }
@@ -444,12 +715,23 @@ pub fn handle_server_pdu(
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_VALUE];
             }
             let addr = u16::from_be_bytes([pdu[1], pdu[2]]) as usize;
-            let val = i16::from_be_bytes([pdu[3], pdu[4]]) as i32;
+            let val_i16 = i16::from_be_bytes([pdu[3], pdu[4]]);
+            if let Some((rule, base_off)) =
+                find_custom_rule(&cfg, ModbusMapKind::HoldingRegister, addr, 1)
+            {
+                if let Some(dev) = offset_plc_device(&rule.plc_device, base_off) {
+                    if let Ok(mut guard) = shared.lock() {
+                        guard.custom_words_in.insert(dev.clone(), val_i16);
+                        guard.custom_words_out.insert(dev, val_i16);
+                    }
+                }
+                return vec![fc, pdu[1], pdu[2], pdu[3], pdu[4]];
+            }
             if addr >= cfg.ai_count {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
             }
             if let Ok(mut guard) = shared.lock() {
-                guard.input_regs[addr] = val;
+                guard.input_regs[addr] = val_i16 as i32;
             }
             vec![fc, pdu[1], pdu[2], pdu[3], pdu[4]]
         }
@@ -460,12 +742,27 @@ pub fn handle_server_pdu(
             let start = u16::from_be_bytes([pdu[1], pdu[2]]) as usize;
             let count = u16::from_be_bytes([pdu[3], pdu[4]]) as usize;
             let byte_count = pdu[5] as usize;
-            if count == 0 || start.checked_add(count).is_none_or(|end| end > cfg.di_count) {
+            if count == 0 {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
             }
             let expected_bytes = count.div_ceil(8);
             if byte_count != expected_bytes || pdu.len() < 6 + byte_count {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_VALUE];
+            }
+            if let Some((rule, base_off)) = find_custom_rule(&cfg, ModbusMapKind::Coil, start, count) {
+                if let Ok(mut guard) = shared.lock() {
+                    for i in 0..count {
+                        let bit = (pdu[6 + (i / 8)] & (1u8 << (i % 8))) != 0;
+                        if let Some(dev) = offset_plc_device(&rule.plc_device, base_off + i) {
+                            guard.custom_bits_in.insert(dev.clone(), bit);
+                            guard.custom_bits_out.insert(dev, bit);
+                        }
+                    }
+                }
+                return vec![fc, pdu[1], pdu[2], pdu[3], pdu[4]];
+            }
+            if start.checked_add(count).is_none_or(|end| end > cfg.di_count) {
+                return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
             }
             if let Ok(mut guard) = shared.lock() {
                 for i in 0..count {
@@ -482,11 +779,29 @@ pub fn handle_server_pdu(
             let start = u16::from_be_bytes([pdu[1], pdu[2]]) as usize;
             let count = u16::from_be_bytes([pdu[3], pdu[4]]) as usize;
             let byte_count = pdu[5] as usize;
-            if count == 0 || start.checked_add(count).is_none_or(|end| end > cfg.ai_count) {
+            if count == 0 {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
             }
             if byte_count != count * 2 || pdu.len() < 6 + byte_count {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_VALUE];
+            }
+            if let Some((rule, base_off)) =
+                find_custom_rule(&cfg, ModbusMapKind::HoldingRegister, start, count)
+            {
+                if let Ok(mut guard) = shared.lock() {
+                    for i in 0..count {
+                        let off = 6 + i * 2;
+                        let val_i16 = i16::from_be_bytes([pdu[off], pdu[off + 1]]);
+                        if let Some(dev) = offset_plc_device(&rule.plc_device, base_off + i) {
+                            guard.custom_words_in.insert(dev.clone(), val_i16);
+                            guard.custom_words_out.insert(dev, val_i16);
+                        }
+                    }
+                }
+                return vec![fc, pdu[1], pdu[2], pdu[3], pdu[4]];
+            }
+            if start.checked_add(count).is_none_or(|end| end > cfg.ai_count) {
+                return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
             }
             if let Ok(mut guard) = shared.lock() {
                 for i in 0..count {
@@ -785,6 +1100,104 @@ fn client_poll_cycle(
         }
     }
 
+    // 5. Custom Register Mapping Rules (HMI / SCADA)
+    for rule in &cfg.custom_mappings {
+        if !rule.enabled || rule.count == 0 {
+            continue;
+        }
+        let cnt = rule.count as usize;
+        match rule.kind {
+            ModbusMapKind::DiscreteInput => {
+                let req = encode_read_pdu(MB_FC_READ_DISCRETE_INPUTS, rule.modbus_addr, rule.count);
+                let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
+                let expected_bytes = cnt.div_ceil(8);
+                if resp[0] != MB_FC_READ_DISCRETE_INPUTS
+                    || resp.len() < 2 + expected_bytes
+                    || (resp[1] as usize) < expected_bytes
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Malformed custom FC 0x02 response",
+                    ));
+                }
+                if let Ok(mut guard) = shared.lock() {
+                    for i in 0..cnt {
+                        let bit = (resp[2 + (i / 8)] & (1u8 << (i % 8))) != 0;
+                        if let Some(dev) = offset_plc_device(&rule.plc_device, i) {
+                            guard.custom_bits_in.insert(dev, bit);
+                        }
+                    }
+                }
+            }
+            ModbusMapKind::InputRegister => {
+                let req = encode_read_pdu(MB_FC_READ_INPUT_REGISTERS, rule.modbus_addr, rule.count);
+                let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
+                let expected_bytes = cnt * 2;
+                if resp[0] != MB_FC_READ_INPUT_REGISTERS
+                    || resp.len() < 2 + expected_bytes
+                    || (resp[1] as usize) < expected_bytes
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Malformed custom FC 0x04 response",
+                    ));
+                }
+                if let Ok(mut guard) = shared.lock() {
+                    for i in 0..cnt {
+                        let off = 2 + i * 2;
+                        let w = i16::from_be_bytes([resp[off], resp[off + 1]]);
+                        if let Some(dev) = offset_plc_device(&rule.plc_device, i) {
+                            guard.custom_words_in.insert(dev, w);
+                        }
+                    }
+                }
+            }
+            ModbusMapKind::Coil => {
+                let bits: Vec<bool> = if let Ok(guard) = shared.lock() {
+                    (0..cnt)
+                        .map(|i| {
+                            offset_plc_device(&rule.plc_device, i)
+                                .and_then(|dev| guard.custom_bits_out.get(&dev).copied())
+                                .unwrap_or(false)
+                        })
+                        .collect()
+                } else {
+                    vec![false; cnt]
+                };
+                let req = encode_write_coils_pdu(rule.modbus_addr, &bits);
+                let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
+                if resp[0] != MB_FC_WRITE_MULTIPLE_COILS {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Malformed custom FC 0x0F response",
+                    ));
+                }
+            }
+            ModbusMapKind::HoldingRegister => {
+                let regs: Vec<i32> = if let Ok(guard) = shared.lock() {
+                    (0..cnt)
+                        .map(|i| {
+                            offset_plc_device(&rule.plc_device, i)
+                                .and_then(|dev| guard.custom_words_out.get(&dev).copied())
+                                .map(i32::from)
+                                .unwrap_or(0)
+                        })
+                        .collect()
+                } else {
+                    vec![0; cnt]
+                };
+                let req = encode_write_regs_pdu(rule.modbus_addr, &regs);
+                let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
+                if resp[0] != MB_FC_WRITE_MULTIPLE_REGISTERS {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Malformed custom FC 0x10 response",
+                    ));
+                }
+            }
+        }
+    }
+
     Ok(())
 }
 
@@ -1019,6 +1432,7 @@ mod tests {
             ao_count: 2,
             ai_reg_base: 100,
             ao_reg_base: 200,
+            custom_mappings: Vec::new(),
         };
         bridge.start(cfg);
 
@@ -1091,6 +1505,7 @@ mod tests {
             ao_count: 4,
             ai_reg_base: 100,
             ao_reg_base: 200,
+            custom_mappings: Vec::new(),
         };
         bridge.start(cfg);
 
@@ -1167,5 +1582,101 @@ mod tests {
         drop(client);
         bridge.stop();
         assert!(!bridge.is_running());
+    }
+
+    #[test]
+    fn test_custom_mapping_rule_serde_and_presets() {
+        let mut cfg = FactoryIoConfig::default();
+        cfg.apply_preset_scada_hmi();
+        assert_eq!(cfg.custom_mappings.len(), 2);
+        assert_eq!(cfg.custom_mappings[0].kind, ModbusMapKind::Coil);
+        assert_eq!(cfg.custom_mappings[0].plc_device, "M0");
+        assert_eq!(cfg.custom_mappings[0].count, 16);
+        assert_eq!(cfg.custom_mappings[1].kind, ModbusMapKind::HoldingRegister);
+        assert_eq!(cfg.custom_mappings[1].plc_device, "D0");
+        assert_eq!(cfg.custom_mappings[1].count, 16);
+
+        let json = serde_json::to_string_pretty(&cfg).expect("serialize FactoryIoConfig");
+        let loaded: FactoryIoConfig = serde_json::from_str(&json).expect("deserialize FactoryIoConfig");
+        assert_eq!(loaded, cfg);
+
+        cfg.apply_preset_pks_factory_sim();
+        assert_eq!(cfg.port, 1502);
+        assert_eq!(cfg.di_count, 16);
+        assert_eq!(cfg.do_count, 16);
+        assert_eq!(cfg.ai_count, 8);
+        assert_eq!(cfg.ao_count, 8);
+        assert_eq!(cfg.ai_reg_base, 100);
+        assert_eq!(cfg.ao_reg_base, 200);
+        assert!(cfg.custom_mappings.is_empty());
+    }
+
+    #[test]
+    fn test_custom_mappings_simulator_sync_and_server_pdu() {
+        let mut cfg = FactoryIoConfig::default();
+        cfg.apply_preset_scada_hmi();
+
+        let shared = Arc::new(Mutex::new(FactoryIoShared::default()));
+        let mut sim = fxladder_core::PlcSimulator::new();
+
+        // 1. Server receives FC 0x05 Write Single Coil (addr 2 = ON) -> M2 in custom_bits_in
+        let r = handle_server_pdu(
+            &[MB_FC_WRITE_SINGLE_COIL, 0x00, 0x02, 0xFF, 0x00],
+            &cfg,
+            &shared,
+        );
+        assert_eq!(r, vec![MB_FC_WRITE_SINGLE_COIL, 0x00, 0x02, 0xFF, 0x00]);
+
+        // 2. Server receives FC 0x06 Write Single Register (addr 3 = -1234) -> D3 in custom_words_in
+        let b = (-1234i16).to_be_bytes();
+        let r = handle_server_pdu(
+            &[MB_FC_WRITE_SINGLE_REGISTER, 0x00, 0x03, b[0], b[1]],
+            &cfg,
+            &shared,
+        );
+        assert_eq!(r, vec![MB_FC_WRITE_SINGLE_REGISTER, 0x00, 0x03, b[0], b[1]]);
+
+        // 3. Apply incoming custom mappings to simulator
+        {
+            let guard = shared.lock().unwrap();
+            apply_custom_mappings_to_simulator(&guard, &mut sim);
+        }
+        assert!(sim.get_var_value("M2"));
+        assert_eq!(sim.read_word("D3"), -1234);
+
+        // 4. Simulator modifies M5 and D1, then collect into shared
+        sim.set_var_value("M5", true);
+        sim.write_word("D1", 4321);
+        {
+            let mut guard = shared.lock().unwrap();
+            collect_custom_mappings_from_simulator(&cfg, &sim, &mut guard);
+        }
+
+        // 5. Server FC 0x01 Read Coils (0..8) reflects M2 & M5
+        let r = handle_server_pdu(&encode_read_pdu(MB_FC_READ_COILS, 0, 8), &cfg, &shared);
+        assert_eq!(r, vec![MB_FC_READ_COILS, 1, (1 << 2) | (1 << 5)]);
+
+        // 6. Server FC 0x03 Read Holding Registers (1..3) reflects D1=4321, D2=0, D3=-1234
+        let r = handle_server_pdu(
+            &encode_read_pdu(MB_FC_READ_HOLDING_REGISTERS, 1, 3),
+            &cfg,
+            &shared,
+        );
+        let d1 = 4321i16.to_be_bytes();
+        let d2 = 0i16.to_be_bytes();
+        let d3 = (-1234i16).to_be_bytes();
+        assert_eq!(
+            r,
+            vec![
+                MB_FC_READ_HOLDING_REGISTERS,
+                6,
+                d1[0],
+                d1[1],
+                d2[0],
+                d2[1],
+                d3[0],
+                d3[1],
+            ]
+        );
     }
 }

@@ -6,8 +6,8 @@ use egui::{Color32, CornerRadius, Margin, RichText, Stroke, Ui, Vec2, Window};
 
 use crate::app::CanvasApp;
 use crate::modbus_tcp::{
-    FactoryIoShared, ModbusTcpRole, MAX_FACTORY_IO_AI, MAX_FACTORY_IO_AO, MAX_FACTORY_IO_DI,
-    MAX_FACTORY_IO_DO,
+    FactoryIoShared, ModbusMapKind, ModbusMappingRule, ModbusTcpRole, MAX_FACTORY_IO_AI,
+    MAX_FACTORY_IO_AO, MAX_FACTORY_IO_DI, MAX_FACTORY_IO_DO,
 };
 use crate::panels::dialog_style::{
     dialog_section_card, dialog_status_banner, dialog_window_frame, draw_dialog_header,
@@ -103,8 +103,8 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
     let mut toggle_bridge = false;
     let mut config_changed = false;
 
-    let max_w = (ctx.content_rect().width() - 32.0).max(480.0);
-    let target_w = 560.0_f32.min(max_w);
+    let max_w = (ctx.content_rect().width() - 32.0).max(540.0);
+    let target_w = 640.0_f32.min(max_w);
 
     Window::new("Modbus TCP — Simulator Bridge")
         .order(egui::Order::Foreground)
@@ -378,21 +378,31 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
             dialog_section_card(ui, palette, Some("FX3U-40MT I/O Mapping & Presets"), |ui| {
                 ui.add_enabled_ui(!is_running, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        let std_btn = egui::Button::new(
-                            RichText::new("Standard (16 DI / 16 DO)")
+                        let pks_btn = egui::Button::new(
+                            RichText::new("PKS Factory Sim")
                                 .size(10.5)
+                                .strong()
+                                .color(palette.accent_heading),
+                        )
+                        .fill(palette.tab_selected_bg)
+                        .stroke(Stroke::new(1.0, palette.accent_heading))
+                        .corner_radius(CornerRadius::same(4));
+                        if ui.add(pks_btn).clicked() {
+                            app.factory_io_cfg.apply_preset_pks_factory_sim();
+                            config_changed = true;
+                        }
+
+                        let scada_btn = egui::Button::new(
+                            RichText::new("SCADA / HMI (M0 + D0)")
+                                .size(10.5)
+                                .strong()
                                 .color(palette.text_primary),
                         )
                         .fill(palette.card_bg)
                         .stroke(Stroke::new(1.0, palette.card_border))
                         .corner_radius(CornerRadius::same(4));
-                        if ui.add(std_btn).clicked() {
-                            app.factory_io_cfg.di_count = 16;
-                            app.factory_io_cfg.do_count = 16;
-                            app.factory_io_cfg.ai_count = 8;
-                            app.factory_io_cfg.ao_count = 8;
-                            app.factory_io_cfg.ai_reg_base = 100;
-                            app.factory_io_cfg.ao_reg_base = 200;
+                        if ui.add(scada_btn).clicked() {
+                            app.factory_io_cfg.apply_preset_scada_hmi();
                             config_changed = true;
                         }
 
@@ -591,6 +601,150 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
                         Color32::from_rgb(2, 132, 199),
                     );
                 }
+            });
+
+            // Card 3: Custom Register Mapping (HMI / SCADA)
+            egui::CollapsingHeader::new(
+                RichText::new(format!(
+                    "Custom Register Mapping (HMI / SCADA) ({})",
+                    app.factory_io_cfg.custom_mappings.len()
+                ))
+                .size(11.5)
+                .strong()
+                .color(palette.text_primary),
+            )
+            .id_salt("factory_io_custom_mapping_header")
+            .default_open(!app.factory_io_cfg.custom_mappings.is_empty())
+            .show(ui, |ui| {
+                ui.add_enabled_ui(!is_running, |ui| {
+                    let mut remove_idx: Option<usize> = None;
+                    if app.factory_io_cfg.custom_mappings.is_empty() {
+                        ui.label(
+                            RichText::new("No custom rules. Click '+ Add Rule' or 'SCADA / HMI (M0 + D0)' preset above.")
+                                .size(10.5)
+                                .italics()
+                                .color(palette.rung_text_dim),
+                        );
+                    } else {
+                        egui::Grid::new("factory_io_custom_rules_grid")
+                            .num_columns(7)
+                            .spacing([6.0, 4.0])
+                            .show(ui, |ui| {
+                                for hdr in ["On", "Kind", "MB Addr", "Count", "PLC Dev", "Label", ""] {
+                                    ui.label(
+                                        RichText::new(hdr)
+                                            .size(10.0)
+                                            .strong()
+                                            .color(palette.rung_text_dim),
+                                    );
+                                }
+                                ui.end_row();
+
+                                for (idx, rule) in
+                                    app.factory_io_cfg.custom_mappings.iter_mut().enumerate()
+                                {
+                                    if ui.checkbox(&mut rule.enabled, "").changed() {
+                                        config_changed = true;
+                                    }
+                                    egui::ComboBox::from_id_salt(("custom_mb_kind", idx))
+                                        .selected_text(rule.kind.label())
+                                        .width(142.0)
+                                        .show_ui(ui, |ui| {
+                                            for kind in ModbusMapKind::ALL {
+                                                if ui
+                                                    .selectable_value(&mut rule.kind, kind, kind.label())
+                                                    .changed()
+                                                {
+                                                    config_changed = true;
+                                                }
+                                            }
+                                        });
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut rule.modbus_addr)
+                                                .range(0..=65535)
+                                                .speed(1),
+                                        )
+                                        .changed()
+                                    {
+                                        config_changed = true;
+                                    }
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut rule.count)
+                                                .range(1..=125)
+                                                .speed(1),
+                                        )
+                                        .changed()
+                                    {
+                                        config_changed = true;
+                                    }
+                                    if ui
+                                        .add(
+                                            egui::TextEdit::singleline(&mut rule.plc_device)
+                                                .font(egui::TextStyle::Monospace)
+                                                .hint_text("M0 / D0")
+                                                .desired_width(58.0),
+                                        )
+                                        .changed()
+                                    {
+                                        config_changed = true;
+                                    }
+                                    if ui
+                                        .add(
+                                            egui::TextEdit::singleline(&mut rule.label)
+                                                .hint_text("Description")
+                                                .desired_width(120.0),
+                                        )
+                                        .changed()
+                                    {
+                                        config_changed = true;
+                                    }
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("×")
+                                                    .strong()
+                                                    .color(Color32::from_rgb(239, 68, 68)),
+                                            )
+                                            .fill(palette.card_bg)
+                                            .stroke(Stroke::new(1.0, palette.card_border)),
+                                        )
+                                        .on_hover_text("Delete mapping rule")
+                                        .clicked()
+                                    {
+                                        remove_idx = Some(idx);
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                    }
+                    if let Some(idx) = remove_idx {
+                        app.factory_io_cfg.custom_mappings.remove(idx);
+                        config_changed = true;
+                    }
+                    ui.add_space(4.0);
+                    let add_btn = egui::Button::new(
+                        RichText::new("+ Add Rule")
+                            .size(10.5)
+                            .strong()
+                            .color(palette.accent_heading),
+                    )
+                    .fill(palette.card_bg)
+                    .stroke(Stroke::new(1.0, palette.accent_heading))
+                    .corner_radius(CornerRadius::same(4));
+                    if ui.add(add_btn).clicked() {
+                        app.factory_io_cfg.custom_mappings.push(ModbusMappingRule {
+                            enabled: true,
+                            kind: ModbusMapKind::HoldingRegister,
+                            modbus_addr: 0,
+                            count: 8,
+                            plc_device: "D0".to_string(),
+                            label: "Custom Regs".to_string(),
+                        });
+                        config_changed = true;
+                    }
+                });
             });
 
             ui.separator();

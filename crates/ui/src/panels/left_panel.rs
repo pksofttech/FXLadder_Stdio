@@ -855,8 +855,8 @@ fn component_accordion_item(
 }
 
 const CATEGORIES: &[(&str, &str, u8, bool)] = &[
-    ("Bit Logic", "Bit Logic", 2, true),
-    ("Timers & Counters", "Timers & Counters", 0, true),
+    ("Bit Logic", "Bit Logic", 2, false),
+    ("Timers & Counters", "Timers & Counters", 0, false),
     ("Data Move & Block", "Data Move & Block", 2, false),
     ("Compare", "Compare", 0, false),
     ("Arithmetic (Math)", "Arithmetic (Math)", 3, false),
