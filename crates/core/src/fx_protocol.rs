@@ -86,7 +86,7 @@ impl FxMemoryCapacity {
     }
 }
 
-/// Mitsubishi FX1N / FX3U-40MT 92-byte PLC Parameter Header (`0x8000..0x805B`).
+/// Mitsubishi FX1N / FX3U 92-byte PLC Parameter Header (`0x8000..0x805B`).
 ///
 /// Stores the raw 92-byte buffer verbatim so unknown/reserved bytes are preserved
 /// intact while structured getters/setters edit only their exact offsets.
@@ -349,7 +349,7 @@ impl FxParameterHeader {
     }
 }
 
-/// Mitsubishi FX3U-40MT Real-Time Clock registers (`D8013..D8019`, 14 bytes at `0x0E1A`).
+/// Mitsubishi FX1N / FX3U Real-Time Clock registers (`D8013..D8019`, 14 bytes at `0x0E1A`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FxRtcDateTime {
     /// `D8013`: Seconds (`0..=59`).
@@ -570,11 +570,11 @@ impl fmt::Display for FxError {
 
 impl std::error::Error for FxError {}
 
-/// Firmware status reported by `E0001C001`.
+/// Firmware status reported by `E0001C001` / `E0001C002` (`M8000..M8007`).
 ///
-/// - `0x09`: RUN (hardware-verified on Pico-PLC-FX1N V1.08 after `E8250E` + `E7240E`).
-/// - `0x00`: STOP (hardware-verified on Pico-PLC-FX1N V1.08 after `E7250E`).
-/// - `0x0A`: STOP (documented by standard FX community traces).
+/// - Bit 0 (`M8000` RUN monitor bit) set: RUN (e.g., `0x09` on Pico-PLC-FX1N V1.08,
+///   `0x0B` on STM32 FX1N Clone).
+/// - `0x00 | 0x02 | 0x08 | 0x0A`: STOP.
 /// - All other values are represented as `Unknown(u8)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FxStatus {
@@ -585,10 +585,12 @@ pub enum FxStatus {
 
 impl FxStatus {
     pub fn from_byte(b: u8) -> Self {
-        match b {
-            0x09 => FxStatus::Run,
-            0x00 | 0x0A => FxStatus::Stop,
-            other => FxStatus::Unknown(other),
+        if (b & 0x01) != 0 {
+            FxStatus::Run
+        } else if matches!(b, 0x00 | 0x02 | 0x08 | 0x0A) {
+            FxStatus::Stop
+        } else {
+            FxStatus::Unknown(b)
         }
     }
 
@@ -671,8 +673,8 @@ impl FxDiagnostics {
     }
 }
 
-/// Map a canonical Mitsubishi FX device name (`Y0..Y17`, `M0..M511`, `S0..S999`, `T0..T255`,
-/// `C0..C199`) to its 16-bit FX Force ON/OFF (`'7'`/`'8'`) protocol bit address.
+/// Map a canonical Mitsubishi FX device name (`Y0..Y377`, `M0..M511`, `S0..S999`, `T0..T255`,
+/// `C0..C255`) to its 16-bit FX Force ON/OFF (`'7'`/`'8'`) protocol bit address.
 pub fn fx_force_bit_address(device: &str) -> Option<u16> {
     let upper = device.trim().to_ascii_uppercase();
     let mut chars = upper.chars();
@@ -688,7 +690,7 @@ pub fn fx_force_bit_address(device: &str) -> Option<u16> {
                 return None;
             }
             let n = u16::from_str_radix(rest, 8).ok()?;
-            if n <= 0o17 {
+            if n <= 0o377 {
                 Some(0x0500 + n)
             } else {
                 None
@@ -720,7 +722,7 @@ pub fn fx_force_bit_address(device: &str) -> Option<u16> {
         }
         'C' => {
             let n = rest.parse::<u16>().ok()?;
-            if n <= 199 {
+            if n <= 255 {
                 Some(0x0E00 + n)
             } else {
                 None
@@ -736,6 +738,15 @@ pub struct FxWriteReport {
     pub bytes_written: usize,
     pub backup: Option<FxProgramBackup>,
     pub warnings: Vec<String>,
+}
+
+/// Real-time progress update emitted during chunked FX program upload or download.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FxTransferProgress {
+    pub stage: String,
+    pub bytes_done: usize,
+    pub bytes_total: usize,
+    pub fraction: f32,
 }
 
 /// Compute simple 16-bit wrapping sum checksum for backup integrity metadata.
@@ -852,6 +863,7 @@ pub trait FxTransport {
 pub struct FxClient<T: FxTransport> {
     transport: T,
     max_empty_reads: usize,
+    skip_enq_on_reads: bool,
 }
 
 impl<T: FxTransport> FxClient<T> {
@@ -859,6 +871,7 @@ impl<T: FxTransport> FxClient<T> {
         Self {
             transport,
             max_empty_reads: DEFAULT_MAX_EMPTY_READS,
+            skip_enq_on_reads: false,
         }
     }
 
@@ -866,7 +879,16 @@ impl<T: FxTransport> FxClient<T> {
         Self {
             transport,
             max_empty_reads: max_empty_reads.max(1),
+            skip_enq_on_reads: false,
         }
+    }
+
+    pub fn set_fast_reads(&mut self, enabled: bool) {
+        self.skip_enq_on_reads = enabled;
+    }
+
+    pub fn fast_reads(&self) -> bool {
+        self.skip_enq_on_reads
     }
 
     pub fn transport(&self) -> &T {
@@ -981,13 +1003,11 @@ impl<T: FxTransport> FxClient<T> {
         self.read_ack()
     }
 
-    /// Execute a framed read command (`ENQ/ACK` -> framed request -> framed ASCII hex reply).
-    pub fn send_framed_read(
+    fn send_framed_read_inner(
         &mut self,
         body: &[u8],
         expected_data_bytes: usize,
     ) -> Result<Vec<u8>, FxError> {
-        self.handshake()?;
         let request = encode_frame(body);
         self.transport.write_all(&request)?;
         // Allow slightly more than expected_data_bytes * 2 so oversized replies produce
@@ -1002,6 +1022,31 @@ impl<T: FxTransport> FxClient<T> {
             });
         }
         Ok(decoded)
+    }
+
+    /// Execute a framed read command (`ENQ/ACK` -> framed request -> framed ASCII hex reply).
+    ///
+    /// When [`Self::fast_reads`] is enabled, sends the framed read directly without a preceding
+    /// `ENQ/ACK` handshake and falls back once to `ENQ/ACK` + retry on non-fatal errors.
+    pub fn send_framed_read(
+        &mut self,
+        body: &[u8],
+        expected_data_bytes: usize,
+    ) -> Result<Vec<u8>, FxError> {
+        if self.skip_enq_on_reads {
+            match self.send_framed_read_inner(body, expected_data_bytes) {
+                Ok(v) => Ok(v),
+                Err(e @ FxError::Disconnected) | Err(e @ FxError::Io(_)) => Err(e),
+                Err(_) => {
+                    self.transport.drain();
+                    self.handshake()?;
+                    self.send_framed_read_inner(body, expected_data_bytes)
+                }
+            }
+        } else {
+            self.handshake()?;
+            self.send_framed_read_inner(body, expected_data_bytes)
+        }
     }
 
     /// Execute a framed write/control command (`ENQ/ACK` -> framed request -> `ACK`).
@@ -1061,42 +1106,44 @@ impl<T: FxTransport> FxClient<T> {
         Ok(out)
     }
 
-    /// Poll X input bytes (`0024003`, protocol byte address `0x0240`, 3 bytes little-endian).
+    /// Poll X input bytes (`E00024003`, protocol byte address `0x0240`, 3 bytes little-endian).
     ///
     /// Bits `0..7` = `X0..X7`, bits `8..15` = `X10..X17`, bits `16..23` = `X20..X27` (24 octal inputs).
-    /// Hardware-verified on Pico-PLC-FX1N V1.08.
+    /// Hardware-verified on Pico-PLC-FX1N V1.08 and STM32 FX1N Clone.
     pub fn poll_inputs(&mut self) -> Result<u32, FxError> {
-        let bytes = self.send_framed_read(b"0024003", 3)?;
+        let bytes = self.send_framed_read(b"E00024003", 3)?;
         Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]))
     }
 
-    /// Poll Y output bytes (`0018002`, protocol byte address `0x0180`, little-endian 16-bit word, Y0..Y17).
-    /// Hardware-verified on Pico-PLC-FX1N V1.08.
+    /// Poll Y output bytes (`E00018002`, protocol byte address `0x0180`, little-endian 16-bit word, Y0..Y17).
+    /// Hardware-verified on Pico-PLC-FX1N V1.08 and STM32 FX1N Clone.
     pub fn poll_outputs(&mut self) -> Result<u16, FxError> {
-        let bytes = self.send_framed_read(b"0018002", 2)?;
+        let bytes = self.send_framed_read(b"E00018002", 2)?;
         Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
     }
 
-    /// Poll internal relay M0..M63 bytes (`0010008`, protocol byte address `0x0100`, 8 bytes).
+    /// Poll internal relay M0..M63 bytes (`E00010008`, protocol byte address `0x0100`, 8 bytes).
     /// Bit `k` of byte `i` corresponds to `M(i*8 + k)`.
     pub fn poll_markers(&mut self) -> Result<[u8; 8], FxError> {
-        let bytes = self.send_framed_read(b"0010008", 8)?;
+        let bytes = self.send_framed_read(b"E00010008", 8)?;
         let mut out = [0u8; 8];
         out.copy_from_slice(&bytes);
         Ok(out)
     }
 
-    /// Poll timer T0..T15 contact (done) bits (`0020002`, protocol byte address `0x0200`, 2 bytes LE).
-    /// Hardware-verified on Pico-PLC-FX1N V1.08.
+    /// Poll timer T0..T15 contact (done) bits (`E00020002`, protocol byte address `0x0200`, 2 bytes LE).
+    /// Hardware-verified on Pico-PLC-FX1N V1.08 and STM32 FX1N Clone.
     pub fn poll_timer_contacts(&mut self) -> Result<u16, FxError> {
-        let bytes = self.send_framed_read(b"0020002", 2)?;
+        let bytes = self.send_framed_read(b"E00020002", 2)?;
         Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
     }
 
-    /// Poll timer T0..T15 current values (`0100020`, protocol byte address `0x1000`, 32 bytes = 16 × little-endian `u16` K-ticks).
-    /// Hardware-verified on Pico-PLC-FX1N V1.08.
-    pub fn poll_timer_values(&mut self) -> Result<[u16; 16], FxError> {
-        let bytes = self.send_framed_read(b"0100020", 32)?;
+    /// Poll timer `T0..T(count-1)` current values (`01000<len>`, protocol byte address `0x1000`,
+    /// `count.clamp(1, 16) * 2` bytes = little-endian `u16` K-ticks), leaving remaining entries `0`.
+    pub fn poll_timer_values_count(&mut self, count: usize) -> Result<[u16; 16], FxError> {
+        let n = count.clamp(1, 16);
+        let body = format!("01000{:02X}", n * 2);
+        let bytes = self.send_framed_read(body.as_bytes(), n * 2)?;
         let mut out = [0u16; 16];
         for (i, chunk) in bytes.chunks_exact(2).enumerate() {
             out[i] = u16::from_le_bytes([chunk[0], chunk[1]]);
@@ -1104,9 +1151,15 @@ impl<T: FxTransport> FxClient<T> {
         Ok(out)
     }
 
-    /// Poll counter C0..C15 contact (done) bits (`001E002`, protocol byte address `0x01E0`, 2 bytes LE).
+    /// Poll timer T0..T15 current values (`0100020`, protocol byte address `0x1000`, 32 bytes = 16 × little-endian `u16` K-ticks).
+    /// Hardware-verified on Pico-PLC-FX1N V1.08.
+    pub fn poll_timer_values(&mut self) -> Result<[u16; 16], FxError> {
+        self.poll_timer_values_count(16)
+    }
+
+    /// Poll counter C0..C15 contact (done) bits (`E0001E002`, protocol byte address `0x01E0`, 2 bytes LE).
     pub fn poll_counter_contacts(&mut self) -> Result<u16, FxError> {
-        let bytes = self.send_framed_read(b"001E002", 2)?;
+        let bytes = self.send_framed_read(b"E0001E002", 2)?;
         Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
     }
 
@@ -1124,17 +1177,26 @@ impl<T: FxTransport> FxClient<T> {
     ///
     /// **UNVERIFIED:** On tested Pico-PLC-FX1N V1.08 firmware, `000A001` returned `0x00`
     /// even when `M8013 -> Y0` physically toggled GPIO15. Prefer [`Self::poll_outputs`]
-    /// (`0018002`).
+    /// (`E00018002`).
     pub fn poll_outputs_unverified(&mut self) -> Result<u8, FxError> {
         let bytes = self.send_framed_read(b"000A001", 1)?;
         Ok(bytes[0])
     }
 
-    /// Poll candidate special relay byte M8008–M8015 (`001C101`).
+    /// Poll special relay byte M8008–M8015 by reading 2 bytes from even address `0x01C0`
+    /// (`E0001C002`) and returning `bytes[1]` (avoids odd-address `001C101` bug on FX1N clones).
     /// Bit 4 = M8012 (100 ms clock), Bit 5 = M8013 (1 s clock).
     pub fn poll_special_m8008_m8015(&mut self) -> Result<u8, FxError> {
-        let bytes = self.send_framed_read(b"001C101", 1)?;
-        Ok(bytes[0])
+        let bytes = self.send_framed_read(b"E0001C002", 2)?;
+        Ok(bytes[1])
+    }
+
+    /// Read firmware RUN/STOP status (`M8000..M8007`) and special relay byte (`M8008..M8015`)
+    /// in a single 2-byte extended read (`E0001C002`).
+    /// Hardware-verified on Pico-PLC-FX1N (`09 20`) and STM32 FX1N Clone (`0B 50`).
+    pub fn read_status_and_special(&mut self) -> Result<(FxStatus, u8), FxError> {
+        let bytes = self.send_framed_read(b"E0001C002", 2)?;
+        Ok((FxStatus::from_byte(bytes[0]), bytes[1]))
     }
 
     /// Read firmware RUN/STOP status byte (`E0001C001`).
@@ -1143,8 +1205,17 @@ impl<T: FxTransport> FxClient<T> {
         Ok(FxStatus::from_byte(bytes[0]))
     }
 
-    /// Read `len` bytes starting at `start_addr` using chunked `E01` frames (max 32 bytes/chunk).
-    fn read_program_region(&mut self, start_addr: u16, len: usize) -> Result<Vec<u8>, FxError> {
+    /// Read `len` bytes starting at `start_addr` using chunked `E01` frames (max 32 bytes/chunk),
+    /// calling `on_chunk(bytes_done, len)` after each chunk.
+    fn read_program_region_with_progress<F>(
+        &mut self,
+        start_addr: u16,
+        len: usize,
+        mut on_chunk: F,
+    ) -> Result<Vec<u8>, FxError>
+    where
+        F: FnMut(usize, usize),
+    {
         let len_u16 = u16::try_from(len).map_err(|_| FxError::AddressOutOfRange)?;
         start_addr
             .checked_add(len_u16)
@@ -1162,12 +1233,27 @@ impl<T: FxTransport> FxClient<T> {
             cur_addr = cur_addr
                 .checked_add(chunk_len as u16)
                 .ok_or(FxError::AddressOutOfRange)?;
+            on_chunk(out.len(), len);
         }
         Ok(out)
     }
 
-    /// Write `data` starting at `start_addr` using chunked `E11` frames (max 32 bytes/chunk).
-    fn write_program_region(&mut self, start_addr: u16, data: &[u8]) -> Result<(), FxError> {
+    /// Read `len` bytes starting at `start_addr` using chunked `E01` frames (max 32 bytes/chunk).
+    fn read_program_region(&mut self, start_addr: u16, len: usize) -> Result<Vec<u8>, FxError> {
+        self.read_program_region_with_progress(start_addr, len, |_, _| {})
+    }
+
+    /// Write `data` starting at `start_addr` using chunked `E11` frames (max 32 bytes/chunk),
+    /// calling `on_chunk(written, data.len())` after each chunk.
+    fn write_program_region_with_progress<F>(
+        &mut self,
+        start_addr: u16,
+        data: &[u8],
+        mut on_chunk: F,
+    ) -> Result<(), FxError>
+    where
+        F: FnMut(usize, usize),
+    {
         let len_u16 = u16::try_from(data.len()).map_err(|_| FxError::AddressOutOfRange)?;
         start_addr
             .checked_add(len_u16)
@@ -1188,8 +1274,14 @@ impl<T: FxTransport> FxClient<T> {
             );
             self.send_framed_control(body.as_bytes())?;
             offset += chunk_len;
+            on_chunk(offset, data.len());
         }
         Ok(())
+    }
+
+    /// Write `data` starting at `start_addr` using chunked `E11` frames (max 32 bytes/chunk).
+    fn write_program_region(&mut self, start_addr: u16, data: &[u8]) -> Result<(), FxError> {
+        self.write_program_region_with_progress(start_addr, data, |_, _| {})
     }
 
     /// Read `len` bytes from program memory starting at `FX_PROGRAM_START_ADDR + offset`.
@@ -1209,9 +1301,28 @@ impl<T: FxTransport> FxClient<T> {
     /// Read program memory in chunks from offset 0 up to `max_bytes.min(FX_MAX_PROGRAM_BYTES)`,
     /// stopping and truncating immediately after the first 16-bit aligned `END` (`0F 00`) word.
     pub fn read_program_until_end(&mut self, max_bytes: usize) -> Result<Vec<u8>, FxError> {
+        self.read_program_until_end_with_progress(max_bytes, |_| {})
+    }
+
+    /// Like [`Self::read_program_until_end`], invoking `on_progress` with real-time chunk updates.
+    pub fn read_program_until_end_with_progress<F>(
+        &mut self,
+        max_bytes: usize,
+        mut on_progress: F,
+    ) -> Result<Vec<u8>, FxError>
+    where
+        F: FnMut(FxTransferProgress),
+    {
         let limit = max_bytes.min(FX_MAX_PROGRAM_BYTES);
         let mut out = Vec::new();
         let mut offset: u16 = 0;
+
+        on_progress(FxTransferProgress {
+            stage: "Reading program from PLC...".to_string(),
+            bytes_done: 0,
+            bytes_total: 0,
+            fraction: 0.08,
+        });
 
         while (offset as usize) < limit {
             let chunk_len = (limit - offset as usize).min(FX_MAX_CHUNK_BYTES);
@@ -1225,16 +1336,45 @@ impl<T: FxTransport> FxClient<T> {
             while idx + 1 < out.len() {
                 if out[idx] == 0x0F && out[idx + 1] == 0x00 {
                     out.truncate(idx + 2);
+                    let frac = (0.10 + 0.82 * (1.0 - (-(out.len() as f32) / 256.0).exp()))
+                        .clamp(0.10, 0.94);
+                    on_progress(FxTransferProgress {
+                        stage: format!("Reading program ({} bytes)...", out.len()),
+                        bytes_done: out.len(),
+                        bytes_total: 0,
+                        fraction: frac,
+                    });
+                    on_progress(FxTransferProgress {
+                        stage: "Decompiling program...".to_string(),
+                        bytes_done: out.len(),
+                        bytes_total: out.len(),
+                        fraction: 0.98,
+                    });
                     return Ok(out);
                 }
                 idx += 2;
             }
+
+            let frac =
+                (0.10 + 0.82 * (1.0 - (-(out.len() as f32) / 256.0).exp())).clamp(0.10, 0.94);
+            on_progress(FxTransferProgress {
+                stage: format!("Reading program ({} bytes)...", out.len()),
+                bytes_done: out.len(),
+                bytes_total: 0,
+                fraction: frac,
+            });
 
             offset = offset
                 .checked_add(chunk_len as u16)
                 .ok_or(FxError::AddressOutOfRange)?;
         }
 
+        on_progress(FxTransferProgress {
+            stage: "Decompiling program...".to_string(),
+            bytes_done: out.len(),
+            bytes_total: out.len(),
+            fraction: 0.98,
+        });
         Ok(out)
     }
 
@@ -1258,6 +1398,20 @@ impl<T: FxTransport> FxClient<T> {
         program_bytes: &[u8],
         custom_header: Option<&FxParameterHeader>,
     ) -> Result<FxWriteReport, FxError> {
+        self.write_program_checked_with_progress(program_bytes, custom_header, |_| {})
+    }
+
+    /// Like [`Self::write_program_checked_with_header`], invoking `on_progress` with real-time
+    /// stage and chunk progress updates.
+    pub fn write_program_checked_with_progress<F>(
+        &mut self,
+        program_bytes: &[u8],
+        custom_header: Option<&FxParameterHeader>,
+        mut on_progress: F,
+    ) -> Result<FxWriteReport, FxError>
+    where
+        F: FnMut(FxTransferProgress),
+    {
         if program_bytes.is_empty() {
             return Err(FxError::InvalidProgram(
                 "program must not be empty".to_string(),
@@ -1297,14 +1451,21 @@ impl<T: FxTransport> FxClient<T> {
             warnings.extend(hdr_warns);
         }
 
+        let prog_len = program_bytes.len();
+        on_progress(FxTransferProgress {
+            stage: "Backing up existing program...".to_string(),
+            bytes_done: 0,
+            bytes_total: prog_len,
+            fraction: 0.08,
+        });
+
         // Best-effort backup before writing.
         let model_id = match self.read_model_id() {
             Ok(bytes) => Some(encode_hex_upper(&bytes)),
             Err(FxError::Disconnected) => return Err(FxError::Disconnected),
             Err(_) => None,
         };
-        let backup_len = program_bytes
-            .len()
+        let backup_len = prog_len
             .max(FX_MAX_CHUNK_BYTES)
             .min(FX_MAX_PROGRAM_BYTES);
         let backup = match self.read_program(0, backup_len) {
@@ -1339,13 +1500,57 @@ impl<T: FxTransport> FxClient<T> {
         }
 
         // GX Works2 program-write unlock command before E11 chunk writes.
+        on_progress(FxTransferProgress {
+            stage: "Unlocking PLC program memory...".to_string(),
+            bytes_done: 0,
+            bytes_total: prog_len,
+            fraction: 0.18,
+        });
         self.send_framed_control(b"E7760E")?;
 
         // Write 92-byte parameter header at 0x8000..0x805B, then Ladder program at 0x805C.
-        self.write_program_region(FX_PARAM_START_ADDR, &param_header)?;
-        self.write_program_region(FX_PROGRAM_START_ADDR, &padded_program)?;
+        self.write_program_region_with_progress(
+            FX_PARAM_START_ADDR,
+            &param_header,
+            |done, total| {
+                let ratio = if total == 0 {
+                    1.0
+                } else {
+                    done as f32 / total as f32
+                };
+                on_progress(FxTransferProgress {
+                    stage: "Writing PLC parameter header...".to_string(),
+                    bytes_done: done,
+                    bytes_total: total,
+                    fraction: (0.20 + 0.12 * ratio).clamp(0.20, 0.32),
+                });
+            },
+        )?;
+        self.write_program_region_with_progress(
+            FX_PROGRAM_START_ADDR,
+            &padded_program,
+            |done, total| {
+                let ratio = if total == 0 {
+                    1.0
+                } else {
+                    done as f32 / total as f32
+                };
+                on_progress(FxTransferProgress {
+                    stage: "Writing Ladder program...".to_string(),
+                    bytes_done: done.min(prog_len),
+                    bytes_total: prog_len,
+                    fraction: (0.32 + 0.40 * ratio).clamp(0.32, 0.72),
+                });
+            },
+        )?;
 
         // Commit sequence observed in Pico-PLC-FX1N traces.
+        on_progress(FxTransferProgress {
+            stage: "Committing to Flash...".to_string(),
+            bytes_done: prog_len,
+            bytes_total: prog_len,
+            fraction: 0.75,
+        });
         self.send_framed_control(b"E8760E")?;
         self.send_framed_control(b"B")?;
 
@@ -1366,7 +1571,23 @@ impl<T: FxTransport> FxClient<T> {
         }
 
         // Read back every written program byte and verify exact match.
-        let readback = self.read_program(0, program_bytes.len())?;
+        let readback = self.read_program_region_with_progress(
+            FX_PROGRAM_START_ADDR,
+            prog_len,
+            |done, total| {
+                let ratio = if total == 0 {
+                    1.0
+                } else {
+                    done as f32 / total as f32
+                };
+                on_progress(FxTransferProgress {
+                    stage: "Verifying readback...".to_string(),
+                    bytes_done: done,
+                    bytes_total: total,
+                    fraction: (0.78 + 0.17 * ratio).clamp(0.78, 0.95),
+                });
+            },
+        )?;
         for (i, (&expected, &actual)) in program_bytes.iter().zip(readback.iter()).enumerate() {
             if expected != actual {
                 return Err(FxError::WriteVerifyMismatch {
@@ -1377,8 +1598,15 @@ impl<T: FxTransport> FxClient<T> {
             }
         }
 
+        on_progress(FxTransferProgress {
+            stage: "Readback verified".to_string(),
+            bytes_done: prog_len,
+            bytes_total: prog_len,
+            fraction: 0.96,
+        });
+
         Ok(FxWriteReport {
-            bytes_written: program_bytes.len(),
+            bytes_written: prog_len,
             backup,
             warnings,
         })
@@ -1666,6 +1894,7 @@ mod tests {
         rtc_bytes: [u8; FX_RTC_BYTE_LEN],
         model_id: [u8; 2],
         status: u8,
+        special_m8008_m8015: u8,
         corrupt_readback_at: Option<(usize, u8)>,
         ladder_write_len: usize,
         flash_committed: bool,
@@ -1685,6 +1914,7 @@ mod tests {
                 rtc_bytes: FxRtcDateTime::default().to_bytes(),
                 model_id: [0x62, 0x66],
                 status: 0x00,
+                special_m8008_m8015: 0x20,
                 corrupt_readback_at: None,
                 ladder_write_len: 0,
                 flash_committed: false,
@@ -1717,16 +1947,19 @@ mod tests {
             } else if body_str == "E0001C001" {
                 let st = [self.status];
                 self.push_reply_bytes(&st);
-            } else if body_str == "0024003" {
+            } else if body_str == "E0001C002" {
+                let st = [self.status, self.special_m8008_m8015];
+                self.push_reply_bytes(&st);
+            } else if body_str == "E00024003" {
                 // X inputs 3 bytes LE at 0x0240 (X0, X1, X10, X27 ON = 0x0080_0103)
                 self.push_reply_bytes(&[0x03, 0x01, 0x80]);
-            } else if body_str == "0018002" {
+            } else if body_str == "E00018002" {
                 // Y outputs 2 bytes LE at 0x0180 (Y0, Y2, Y17 ON = 0x8005)
                 self.push_reply_bytes(&[0x05, 0x80]);
-            } else if body_str == "0010008" {
+            } else if body_str == "E00010008" {
                 // M0..M63 8 bytes at 0x0100
                 self.push_reply_bytes(&[0x05, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x01]);
-            } else if body_str == "0020002" {
+            } else if body_str == "E00020002" {
                 // T0..T15 done bits 2 bytes LE at 0x0200 (T0, T2, T15 ON = 0x8005)
                 self.push_reply_bytes(&[0x05, 0x80]);
             } else if body_str == "0100020" {
@@ -1744,7 +1977,7 @@ mod tests {
                     buf[usize::from(i) * 2 + 1] = le[1];
                 }
                 self.push_reply_bytes(&buf);
-            } else if body_str == "001E002" {
+            } else if body_str == "E0001E002" {
                 // C0..C15 done bits 2 bytes LE at 0x01E0 (C1, C3, C12 ON = 0x100A)
                 self.push_reply_bytes(&[0x0A, 0x10]);
             } else if body_str == "00A0020" {
@@ -2093,7 +2326,7 @@ mod tests {
             .transport()
             .requests
             .iter()
-            .any(|r| r == &encode_frame(b"0024003")));
+            .any(|r| r == &encode_frame(b"E00024003")));
 
         let y = client.poll_outputs().unwrap();
         assert_eq!(y, 0x8005); // Y0 (bit 0), Y2 (bit 2), Y17 (bit 15)
@@ -2101,7 +2334,7 @@ mod tests {
             .transport()
             .requests
             .iter()
-            .any(|r| r == &encode_frame(b"0018002")));
+            .any(|r| r == &encode_frame(b"E00018002")));
     }
 
     #[test]
@@ -2115,7 +2348,39 @@ mod tests {
             .transport()
             .requests
             .iter()
-            .any(|r| r == &encode_frame(b"0010008")));
+            .any(|r| r == &encode_frame(b"E00010008")));
+    }
+
+    #[test]
+    fn read_status_and_special_reads_two_bytes_for_pico_and_fx1n_clone() {
+        // Pico-PLC-FX1N V1.08: 0x09 (RUN), 0x20 (M8013 = 1s clock ON)
+        let mut plc = MockFxPlc::new(&[0x0F, 0x00]);
+        plc.status = 0x09;
+        plc.special_m8008_m8015 = 0x20;
+        let mut client = FxClient::new(plc);
+
+        let (status, special) = client.read_status_and_special().unwrap();
+        assert_eq!(status, FxStatus::Run);
+        assert_eq!(special, 0x20);
+        assert_eq!(client.transport().requests[0], vec![FX_ENQ]);
+        assert_eq!(client.transport().requests[1], encode_frame(b"E0001C002"));
+
+        // STM32 FX1N Clone: 0x0B (RUN), 0x50 (M8012 ON)
+        client.transport_mut().status = 0x0B;
+        client.transport_mut().special_m8008_m8015 = 0x50;
+        let (clone_status, clone_special) = client.read_status_and_special().unwrap();
+        assert_eq!(clone_status, FxStatus::Run);
+        assert_eq!(clone_special, 0x50);
+
+        // poll_special_m8008_m8015 also uses E0001C002 and returns bytes[1]
+        assert_eq!(client.poll_special_m8008_m8015().unwrap(), 0x50);
+
+        // STOP state
+        client.transport_mut().status = 0x0A;
+        client.transport_mut().special_m8008_m8015 = 0x00;
+        let (stop_status, stop_special) = client.read_status_and_special().unwrap();
+        assert_eq!(stop_status, FxStatus::Stop);
+        assert_eq!(stop_special, 0x00);
     }
 
     #[test]
@@ -2123,6 +2388,11 @@ mod tests {
         assert_eq!(FxStatus::from_byte(0x09), FxStatus::Run);
         assert!(FxStatus::from_byte(0x09).is_running());
         assert_eq!(FxStatus::from_byte(0x09).label(), "RUN");
+
+        // STM32 FX1N Clone RUN monitor byte (bit 0 M8000 set)
+        assert_eq!(FxStatus::from_byte(0x0B), FxStatus::Run);
+        assert!(FxStatus::from_byte(0x0B).is_running());
+        assert_eq!(FxStatus::from_byte(0x0B).label(), "RUN");
 
         assert_eq!(FxStatus::from_byte(0x00), FxStatus::Stop);
         assert!(!FxStatus::from_byte(0x00).is_running());
@@ -2132,12 +2402,16 @@ mod tests {
         assert!(!FxStatus::from_byte(0x0A).is_running());
         assert_eq!(FxStatus::from_byte(0x0A).label(), "STOP");
 
-        assert_eq!(FxStatus::from_byte(0x01), FxStatus::Unknown(0x01));
-        assert!(!FxStatus::from_byte(0x01).is_running());
-        assert_eq!(FxStatus::from_byte(0x01).label(), "UNKNOWN (0x01)");
+        assert_eq!(FxStatus::from_byte(0x02), FxStatus::Stop);
+        assert!(!FxStatus::from_byte(0x02).is_running());
+        assert_eq!(FxStatus::from_byte(0x02).label(), "STOP");
 
-        assert_eq!(FxStatus::from_byte(0xFF), FxStatus::Unknown(0xFF));
-        assert_eq!(FxStatus::from_byte(0xFF).label(), "UNKNOWN (0xFF)");
+        assert_eq!(FxStatus::from_byte(0x08), FxStatus::Stop);
+        assert!(!FxStatus::from_byte(0x08).is_running());
+
+        assert_eq!(FxStatus::from_byte(0x44), FxStatus::Unknown(0x44));
+        assert!(!FxStatus::from_byte(0x44).is_running());
+        assert_eq!(FxStatus::from_byte(0x44).label(), "UNKNOWN (0x44)");
     }
 
     #[test]
@@ -2415,11 +2689,11 @@ mod tests {
 
         let reqs = &client.transport().requests;
         assert_eq!(reqs[0], vec![FX_ENQ]);
-        assert_eq!(reqs[1], encode_frame(b"0020002"));
+        assert_eq!(reqs[1], encode_frame(b"E00020002"));
         assert_eq!(reqs[2], vec![FX_ENQ]);
         assert_eq!(reqs[3], encode_frame(b"0100020"));
         assert_eq!(reqs[4], vec![FX_ENQ]);
-        assert_eq!(reqs[5], encode_frame(b"001E002"));
+        assert_eq!(reqs[5], encode_frame(b"E0001E002"));
         assert_eq!(reqs[6], vec![FX_ENQ]);
         assert_eq!(reqs[7], encode_frame(b"00A0020"));
     }
@@ -2459,8 +2733,9 @@ mod tests {
         assert_eq!(fx_force_bit_address("Y0"), Some(0x0500));
         assert_eq!(fx_force_bit_address(" y10 "), Some(0x0508));
         assert_eq!(fx_force_bit_address("Y17"), Some(0x050F));
+        assert_eq!(fx_force_bit_address("Y377"), Some(0x05FF));
         assert_eq!(fx_force_bit_address("Y8"), None);
-        assert_eq!(fx_force_bit_address("Y20"), None);
+        assert_eq!(fx_force_bit_address("Y400"), None);
 
         assert_eq!(fx_force_bit_address("M0"), Some(0x0800));
         assert_eq!(fx_force_bit_address("M100"), Some(0x0864));
@@ -2477,7 +2752,8 @@ mod tests {
 
         assert_eq!(fx_force_bit_address("C0"), Some(0x0E00));
         assert_eq!(fx_force_bit_address("C199"), Some(0x0EC7));
-        assert_eq!(fx_force_bit_address("C200"), None);
+        assert_eq!(fx_force_bit_address("C255"), Some(0x0EFF));
+        assert_eq!(fx_force_bit_address("C256"), None);
 
         assert_eq!(fx_force_bit_address("X0"), None);
         assert_eq!(fx_force_bit_address("D0"), None);
@@ -2599,5 +2875,137 @@ mod tests {
         let clean = FxDiagnostics::default();
         assert!(!clean.has_any_error());
         assert!(clean.active_errors().is_empty());
+    }
+
+    #[test]
+    fn transfer_progress_callbacks_report_monotonic_stages() {
+        // Multi-chunk program (70 bytes = 2x32 + 6, ending with END 0x0F 0x00)
+        let mut prog = Vec::with_capacity(70);
+        for _ in 0..17 {
+            prog.extend_from_slice(&[0x00, 0x24, 0x00, 0xC5]);
+        }
+        prog.extend_from_slice(&[0x0F, 0x00]);
+        assert_eq!(prog.len(), 70);
+
+        let plc = MockFxPlc::new(&[0x0F, 0x00]);
+        let mut client = FxClient::new(plc);
+
+        // 1. Download progress (write_program_checked_with_progress)
+        let mut dl_events = Vec::new();
+        let report = client
+            .write_program_checked_with_progress(&prog, None, |p| dl_events.push(p))
+            .unwrap();
+        assert_eq!(report.bytes_written, prog.len());
+        assert!(dl_events.len() >= 10, "expected chunked progress updates, got {}", dl_events.len());
+
+        let mut prev_frac = 0.0f32;
+        for ev in &dl_events {
+            assert!(
+                ev.fraction >= prev_frac && ev.fraction <= 1.0,
+                "download fraction must be monotonic: prev={}, cur={} ({})",
+                prev_frac,
+                ev.fraction,
+                ev.stage
+            );
+            prev_frac = ev.fraction;
+        }
+        assert!(dl_events.iter().any(|e| e.stage.contains("Backing up")));
+        assert!(dl_events.iter().any(|e| e.stage.contains("Unlocking")));
+        assert!(dl_events.iter().any(|e| e.stage.contains("parameter header")));
+        assert!(dl_events.iter().any(|e| e.stage.contains("Writing Ladder program")));
+        assert!(dl_events.iter().any(|e| e.stage.contains("Committing to Flash")));
+        assert!(dl_events.iter().any(|e| e.stage.contains("Verifying readback")));
+        let dl_last = dl_events.last().unwrap();
+        assert_eq!(dl_last.stage, "Readback verified");
+        assert_eq!(dl_last.bytes_done, prog.len());
+        assert_eq!(dl_last.bytes_total, prog.len());
+        assert!((dl_last.fraction - 0.96).abs() < 1e-5);
+
+        // 2. Upload progress (read_program_until_end_with_progress)
+        let mut ul_events = Vec::new();
+        let uploaded = client
+            .read_program_until_end_with_progress(256, |p| ul_events.push(p))
+            .unwrap();
+        assert_eq!(uploaded, prog);
+        assert!(ul_events.len() >= 5, "expected initial + 3 chunks + decompile, got {}", ul_events.len());
+
+        let mut prev_ul_frac = 0.0f32;
+        for ev in &ul_events {
+            assert!(
+                ev.fraction >= prev_ul_frac && ev.fraction <= 1.0,
+                "upload fraction must be monotonic: prev={}, cur={} ({})",
+                prev_ul_frac,
+                ev.fraction,
+                ev.stage
+            );
+            prev_ul_frac = ev.fraction;
+        }
+        assert_eq!(ul_events.first().unwrap().stage, "Reading program from PLC...");
+        assert!((ul_events.first().unwrap().fraction - 0.08).abs() < 1e-5);
+        assert!(ul_events.iter().any(|e| e.stage.starts_with("Reading program (")));
+        let ul_last = ul_events.last().unwrap();
+        assert_eq!(ul_last.stage, "Decompiling program...");
+        assert_eq!(ul_last.bytes_done, prog.len());
+        assert_eq!(ul_last.bytes_total, prog.len());
+        assert!((ul_last.fraction - 0.98).abs() < 1e-5);
+    }
+
+    #[test]
+    fn fast_reads_skip_enq_and_fallback_on_error() {
+        // 1. Fast read succeeds directly without sending FX_ENQ (0x05)
+        let direct_reply = encode_frame(b"3412");
+        let mut client = FxClient::new(ScriptedTransport::new(vec![Ok(direct_reply)]));
+        assert!(!client.fast_reads());
+        client.set_fast_reads(true);
+        assert!(client.fast_reads());
+
+        let val = client.read_d0().unwrap();
+        assert_eq!(val, 0x1234);
+        assert_eq!(client.transport().written.len(), 1);
+        assert_eq!(client.transport().written[0], encode_frame(b"0100002"));
+        assert!(
+            !client
+                .transport()
+                .written
+                .iter()
+                .any(|frame| frame == &[FX_ENQ]),
+            "fast read must not transmit FX_ENQ when direct read succeeds"
+        );
+
+        // 2. Direct attempt receives FX_NAK -> automatically falls back to ENQ/ACK + retry
+        let retry_reply = encode_frame(b"7856");
+        let mut fallback_client = FxClient::new(ScriptedTransport::new(vec![
+            Ok(vec![FX_NAK]),
+            Ok(vec![FX_ACK]),
+            Ok(retry_reply),
+        ]));
+        fallback_client.set_fast_reads(true);
+
+        let fallback_val = fallback_client.read_d0().unwrap();
+        assert_eq!(fallback_val, 0x5678);
+        assert_eq!(fallback_client.transport().written.len(), 3);
+        assert_eq!(
+            fallback_client.transport().written[0],
+            encode_frame(b"0100002")
+        );
+        assert_eq!(fallback_client.transport().written[1], vec![FX_ENQ]);
+        assert_eq!(
+            fallback_client.transport().written[2],
+            encode_frame(b"0100002")
+        );
+
+        // 3. poll_timer_values_count reads only requested timer count and zero-fills the rest
+        let mut timer_raw = Vec::new();
+        timer_raw.extend_from_slice(&25u16.to_le_bytes());
+        timer_raw.extend_from_slice(&300u16.to_le_bytes());
+        let timer_reply = encode_frame(encode_hex_upper(&timer_raw).as_bytes());
+        let mut timer_client = FxClient::new(ScriptedTransport::new(vec![Ok(timer_reply)]));
+        timer_client.set_fast_reads(true);
+
+        let t_vals = timer_client.poll_timer_values_count(2).unwrap();
+        assert_eq!(t_vals[0], 25);
+        assert_eq!(t_vals[1], 300);
+        assert_eq!(&t_vals[2..], &[0u16; 14]);
+        assert_eq!(timer_client.transport().written, vec![encode_frame(b"0100004")]);
     }
 }

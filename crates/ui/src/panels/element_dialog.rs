@@ -99,7 +99,7 @@ impl ElementConfigModal {
                     DialogAccent::Blue,
                     "ELEMENT",
                     &title,
-                    Some("FX3U-40MT Ladder Instruction & Symbol Mapping"),
+                    Some("Mitsubishi FX1N / FX3U Ladder Instruction & Symbol Mapping"),
                 );
 
                 ui.add_space(8.0);
@@ -118,12 +118,12 @@ impl ElementConfigModal {
                         .spacing([10.0, 8.0])
                         .min_col_width(84.0)
                         .show(ui, |ui| {
-                            ui.label(RichText::new("FX3U Address").color(palette.rung_text_dim));
+                            ui.label(RichText::new("FX Address").color(palette.rung_text_dim));
                             ui.horizontal(|ui| {
                                 let resp = ui.add(
                                     egui::TextEdit::singleline(&mut self.draft.name)
                                         .font(egui::TextStyle::Monospace)
-                                        .hint_text("X0–X27, Y0–Y17, M0–M511, M8013, T0, C0, D0")
+                                        .hint_text("X0–X377, Y0–Y377, M0–M7679, M8013, T0, C0, D0")
                                         .desired_width(170.0),
                                 );
                                 if resp.changed() {
@@ -406,7 +406,7 @@ impl ElementConfigModal {
                         }
 
                         TypeTag::Ctu => {
-                            ui.label(RichText::new("CTU (Count Up Counter — C0..C199)").strong().size(11.5));
+                            ui.label(RichText::new("CTU (Count Up Counter — C0..C255)").strong().size(11.5));
                             ui.add_space(6.0);
                             egui::Grid::new("counter_params_grid")
                                 .num_columns(2)

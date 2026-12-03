@@ -1,5 +1,124 @@
 use serde::{Deserialize, Serialize};
 
+pub const FX1N_HARDWARE_NAME: &str = "Mitsubishi PLC FX1N";
+pub const FX3U_HARDWARE_NAME: &str = "Mitsubishi PLC FX3U";
+
+/// Target Mitsubishi FX PLC series supported by FXLadder Studio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum FxSeries {
+    Fx1n,
+    #[default]
+    Fx3u,
+}
+
+impl FxSeries {
+    pub const ALL: [FxSeries; 2] = [Self::Fx3u, Self::Fx1n];
+
+    pub fn from_hardware(hw: &str) -> Self {
+        if hw.to_ascii_uppercase().contains("FX1N") {
+            Self::Fx1n
+        } else {
+            Self::Fx3u
+        }
+    }
+
+    pub const fn canonical_hardware_name(self) -> &'static str {
+        match self {
+            Self::Fx1n => FX1N_HARDWARE_NAME,
+            Self::Fx3u => FX3U_HARDWARE_NAME,
+        }
+    }
+
+    pub const fn short_name(self) -> &'static str {
+        match self {
+            Self::Fx1n => "FX1N",
+            Self::Fx3u => "FX3U",
+        }
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Fx1n => "Mitsubishi FX1N",
+            Self::Fx3u => "Mitsubishi FX3U",
+        }
+    }
+
+    pub const fn max_x_index(self) -> u16 {
+        match self {
+            Self::Fx1n => 0o177,
+            Self::Fx3u => 0o377,
+        }
+    }
+
+    pub const fn max_y_index(self) -> u16 {
+        match self {
+            Self::Fx1n => 0o177,
+            Self::Fx3u => 0o377,
+        }
+    }
+
+    pub const fn max_m_index(self) -> u16 {
+        match self {
+            Self::Fx1n => 1535,
+            Self::Fx3u => 7679,
+        }
+    }
+
+    pub const fn max_s_index(self) -> u16 {
+        match self {
+            Self::Fx1n => 999,
+            Self::Fx3u => 4095,
+        }
+    }
+
+    pub const fn max_t_index(self) -> u16 {
+        match self {
+            Self::Fx1n => 255,
+            Self::Fx3u => 511,
+        }
+    }
+
+    pub const fn max_c_index(self) -> u16 {
+        match self {
+            Self::Fx1n | Self::Fx3u => 255,
+        }
+    }
+
+    pub const fn max_d_index(self) -> u16 {
+        match self {
+            Self::Fx1n | Self::Fx3u => 7999,
+        }
+    }
+
+    pub const fn max_p_index(self) -> u16 {
+        match self {
+            Self::Fx1n => 127,
+            Self::Fx3u => 4095,
+        }
+    }
+
+    pub const fn max_program_steps(self) -> usize {
+        match self {
+            Self::Fx1n => 8_000,
+            Self::Fx3u => 64_000,
+        }
+    }
+
+    pub fn supports_fx_func(self, op: FxFuncOp) -> bool {
+        match self {
+            Self::Fx3u => true,
+            Self::Fx1n => !matches!(
+                op,
+                FxFuncOp::Adprw
+                    | FxFuncOp::Ivck
+                    | FxFuncOp::Ivdr
+                    | FxFuncOp::Ivrd
+                    | FxFuncOp::Ivwr
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TypeTag {
     Comment,
@@ -7,7 +126,7 @@ pub enum TypeTag {
     Coil,
     Ton,
     Ctu,
-    /// Mitsubishi FX3U-40MT Applied Instruction (FNC: MOV/DMOV/CMP/ADD/SUB/MUL/DIV/INC/DEC/WAND/ROL/SFWR/...)
+    /// Mitsubishi FX1N / FX3U Applied Instruction (FNC: MOV/DMOV/CMP/ADD/SUB/MUL/DIV/INC/DEC/WAND/ROL/SFWR/...)
     FxFunc,
     Wire,
     OpenCircuit,
@@ -337,7 +456,7 @@ pub struct LadderElement {
     #[serde(default)]
     pub fb: FbParams,
 
-    /// Mitsubishi FX3U-40MT Applied Instruction (`TypeTag::FxFunc`) parameters.
+    /// Mitsubishi FX1N / FX3U Applied Instruction (`TypeTag::FxFunc`) parameters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fx_func: Option<FxFuncParams>,
     
@@ -566,7 +685,7 @@ impl IecVarEntry {
 }
 
 impl IOPortMapping {
-    /// Return the canonical Mitsubishi FX3U-40MT address (e.g. "X0", "X10", "Y0", "Y10").
+    /// Return the canonical Mitsubishi FX1N / FX3U address (e.g. "X0", "X10", "Y0", "Y10").
     pub fn iec_address(&self, fallback_index: usize) -> String {
         if !self.iec_address.trim().is_empty() {
             return LadderProgram::canonical_address(&self.iec_address);
@@ -726,7 +845,7 @@ impl GlobalSymbolTable {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LadderProgram {
     pub title: String,
-    pub hardware: String,      // e.g. "Mitsubishi PLC FX3U-40MT"
+    pub hardware: String,      // e.g. "Mitsubishi PLC FX3U" or "Mitsubishi PLC FX1N"
     pub rungs: Vec<Rung>,
     #[serde(default)]
     pub symbols: GlobalSymbolTable,
@@ -746,13 +865,21 @@ impl LadderProgram {
     pub fn new_empty() -> Self {
         Self {
             title: "Ladder Program By FXLadder Studio [PksofttecH]".to_string(),
-            hardware: "Mitsubishi PLC FX3U-40MT".to_string(),
+            hardware: FX3U_HARDWARE_NAME.to_string(),
             rungs: vec![Rung::new(0)],
             symbols: GlobalSymbolTable::default(),
             io_mappings: Vec::new(),
             next_element_id: 1,
             fx_parameter_header: None,
         }
+    }
+
+    pub fn fx_series(&self) -> FxSeries {
+        FxSeries::from_hardware(&self.hardware)
+    }
+
+    pub fn set_fx_series(&mut self, series: FxSeries) {
+        self.hardware = series.canonical_hardware_name().to_string();
     }
 
     /// Map all program IO mappings into structured IEC 61131-3 variable entries.
@@ -913,7 +1040,7 @@ impl LadderProgram {
 
         let mut prog = Self {
             title: "Ladder Program By FXLadder Studio [PksofttecH]".to_string(),
-            hardware: "Mitsubishi PLC FX3U-40MT".to_string(),
+            hardware: FX3U_HARDWARE_NAME.to_string(),
             rungs: vec![rung0, rung1, rung2],
             symbols: GlobalSymbolTable::default(),
             io_mappings: Self::default_fx3u_io(),
@@ -988,7 +1115,7 @@ impl LadderProgram {
         }
     }
 
-    /// Normalize a Mitsubishi FX3U-40MT address string to canonical uppercase form
+    /// Normalize a Mitsubishi FX1N / FX3U address string to canonical uppercase form
     /// (e.g. "x0" -> "X0", "X00" -> "X0", "y01" -> "Y1", "m0" -> "M0", "d00" -> "D0", "t0" -> "T0", "c0" -> "C0").
     pub fn canonical_address(addr: &str) -> String {
         let upper = addr.trim().to_ascii_uppercase();
@@ -1233,7 +1360,7 @@ impl LadderProgram {
     }
 }
 
-/// Functional category for Mitsubishi FX3U-40MT Applied Instructions (`FNC`).
+/// Functional category for Mitsubishi FX1N / FX3U Applied Instructions (`FNC`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FxFuncCategory {
     DataMove,
@@ -2193,5 +2320,69 @@ mod fx_func_tests {
         // Missing args deserializes cleanly to empty strings
         let missing: FxFuncParams = serde_json::from_str(r#"{"op":"Rs"}"#).unwrap();
         assert_eq!(missing.args, ["", "", "", "", ""]);
+    }
+
+    #[test]
+    fn fx_series_metadata_limits_and_migration() {
+        assert_eq!(FxSeries::default(), FxSeries::Fx3u);
+        assert_eq!(FxSeries::ALL, [FxSeries::Fx3u, FxSeries::Fx1n]);
+        assert_eq!(FxSeries::from_hardware("Mitsubishi PLC FX3U-40MT"), FxSeries::Fx3u);
+        assert_eq!(FxSeries::from_hardware("Mitsubishi PLC FX3U"), FxSeries::Fx3u);
+        assert_eq!(FxSeries::from_hardware("Mitsubishi PLC FX1N"), FxSeries::Fx1n);
+        assert_eq!(FxSeries::from_hardware("fx1n-24mt"), FxSeries::Fx1n);
+
+        assert_eq!(FxSeries::Fx1n.canonical_hardware_name(), FX1N_HARDWARE_NAME);
+        assert_eq!(FxSeries::Fx3u.canonical_hardware_name(), FX3U_HARDWARE_NAME);
+        assert_eq!(FxSeries::Fx1n.short_name(), "FX1N");
+        assert_eq!(FxSeries::Fx3u.short_name(), "FX3U");
+        assert_eq!(FxSeries::Fx1n.display_name(), "Mitsubishi FX1N");
+        assert_eq!(FxSeries::Fx3u.display_name(), "Mitsubishi FX3U");
+
+        assert_eq!(FxSeries::Fx1n.max_x_index(), 0o177);
+        assert_eq!(FxSeries::Fx3u.max_x_index(), 0o377);
+        assert_eq!(FxSeries::Fx1n.max_y_index(), 0o177);
+        assert_eq!(FxSeries::Fx3u.max_y_index(), 0o377);
+        assert_eq!(FxSeries::Fx1n.max_m_index(), 1535);
+        assert_eq!(FxSeries::Fx3u.max_m_index(), 7679);
+        assert_eq!(FxSeries::Fx1n.max_s_index(), 999);
+        assert_eq!(FxSeries::Fx3u.max_s_index(), 4095);
+        assert_eq!(FxSeries::Fx1n.max_t_index(), 255);
+        assert_eq!(FxSeries::Fx3u.max_t_index(), 511);
+        assert_eq!(FxSeries::Fx1n.max_c_index(), 255);
+        assert_eq!(FxSeries::Fx3u.max_c_index(), 255);
+        assert_eq!(FxSeries::Fx1n.max_d_index(), 7999);
+        assert_eq!(FxSeries::Fx3u.max_d_index(), 7999);
+        assert_eq!(FxSeries::Fx1n.max_p_index(), 127);
+        assert_eq!(FxSeries::Fx3u.max_p_index(), 4095);
+        assert_eq!(FxSeries::Fx1n.max_program_steps(), 8_000);
+        assert_eq!(FxSeries::Fx3u.max_program_steps(), 64_000);
+
+        let fx3u_supported = FxFuncOp::ALL
+            .iter()
+            .filter(|&&op| FxSeries::Fx3u.supports_fx_func(op))
+            .count();
+        let fx1n_supported = FxFuncOp::ALL
+            .iter()
+            .filter(|&&op| FxSeries::Fx1n.supports_fx_func(op))
+            .count();
+        assert_eq!(fx3u_supported, 75);
+        assert_eq!(fx1n_supported, 70);
+        for op in [
+            FxFuncOp::Adprw,
+            FxFuncOp::Ivck,
+            FxFuncOp::Ivdr,
+            FxFuncOp::Ivrd,
+            FxFuncOp::Ivwr,
+        ] {
+            assert!(!FxSeries::Fx1n.supports_fx_func(op));
+            assert!(FxSeries::Fx3u.supports_fx_func(op));
+        }
+
+        let mut p = LadderProgram::new_empty();
+        assert_eq!(p.hardware, FX3U_HARDWARE_NAME);
+        assert_eq!(p.fx_series(), FxSeries::Fx3u);
+        p.set_fx_series(FxSeries::Fx1n);
+        assert_eq!(p.hardware, FX1N_HARDWARE_NAME);
+        assert_eq!(p.fx_series(), FxSeries::Fx1n);
     }
 }

@@ -1,24 +1,26 @@
-//! Pure Rust compiler and decompiler for the standard Mitsubishi FX3U-40MT
+//! Pure Rust compiler and decompiler for the standard Mitsubishi FX1N / FX3U
 //! Ladder instruction set.
 //!
 //! Supported devices:
-//! - `X0..X27` (24 octal inputs, linear `0..=23`)
-//! - `Y0..Y17` (16 octal outputs, linear `0..=15`)
-//! - `M0..M511` (internal relays)
+//! - `X0..X177` (FX1N) / `X0..X377` (FX3U) (octal inputs)
+//! - `Y0..Y177` (FX1N) / `Y0..Y377` (FX3U) (octal outputs)
+//! - `M0..M1535` (FX1N) / `M0..M7679` (FX3U) (internal relays)
 //! - `M8000..M8255` (special relays, e.g. `M8013`)
-//! - `S0..S999` (state relays for SFC/STL)
-//! - `T0..T255` (100 ms / 10 ms / retentive timers)
+//! - `S0..S999` (FX1N) / `S0..S4095` (FX3U) (state relays for SFC/STL)
+//! - `T0..T255` (FX1N) / `T0..T511` (FX3U) (100 ms / 10 ms / retentive timers)
 //! - `C0..C255` (16-bit & 32-bit counters)
 //! - `D0..D7999`, `D8000..D8255` (data registers for Applied Instructions)
+//! - `P0..P127` (FX1N) / `P0..P4095` (FX3U) (jump/call pointers)
 //!
 //! Supported instructions:
-//! - Contacts: `LD`, `LDI`, `AND`, `ANI`, `OR`, `ORI`
+//! - Contacts: `LD`, `LDI`, `AND`, `ANI`, `OR`, `ORI`, `LDP`, `LDF`, `ANDP`, `ANDF`, `ORP`, `ORF`
 //! - Branching: `ORB`, `ANB`, `MPS`, `MRD`, `MPP`
-//! - Outputs: `OUT Y/M/T/C`, `SET Y/M`, `RST Y/M/T/C`, `END`
+//! - Outputs: `OUT Y/M/S/T/C`, `SET Y/M/S`, `RST Y/M/S/T/C`, `END`
 
 use crate::fx_protocol::FX_MAX_PROGRAM_BYTES;
 use crate::ladder::{
-    CoilMode, ContactMode, GlobalSymbolTable, LadderElement, LadderProgram, Rung, TypeTag,
+    CoilMode, ContactMode, FxSeries, GlobalSymbolTable, LadderElement, LadderProgram, Rung,
+    TypeTag, FX3U_HARDWARE_NAME,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,32 +31,37 @@ pub struct FxCompiledProgram {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FxDevice {
-    X(u8),
-    Y(u8),
+    X(u16),
+    Y(u16),
     T(u16),
     C(u16),
     M(u16),
     S(u16),
 }
 
-fn parse_fx_device(raw: &str) -> Result<FxDevice, String> {
+fn parse_fx_device(raw: &str, series: FxSeries) -> Result<FxDevice, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("empty device address".to_string());
     }
     let upper = trimmed.to_ascii_uppercase();
+    let sn = series.short_name();
 
     if let Some(num) = upper.strip_prefix('X') {
         if num.is_empty() {
             return Err(format!(
-                "invalid octal input address '{}' (valid FX3U-40MT octal range: X0..X7, X10..X17, X20..X27)",
-                raw
+                "invalid octal input address '{}' (valid {} octal range: X0..X{:o})",
+                raw,
+                sn,
+                series.max_x_index()
             ));
         }
-        let idx = u8::from_str_radix(num, 8).map_err(|_| {
+        let idx = u16::from_str_radix(num, 8).map_err(|_| {
             format!(
-                "invalid octal input address '{}' (FX inputs use octal numbering: X0..X7, X10..X17, X20..X27)",
-                raw
+                "invalid octal input address '{}' ({} inputs use octal numbering: X0..X{:o})",
+                raw,
+                sn,
+                series.max_x_index()
             )
         })?;
         return Ok(FxDevice::X(idx));
@@ -62,14 +69,18 @@ fn parse_fx_device(raw: &str) -> Result<FxDevice, String> {
     if let Some(num) = upper.strip_prefix('Y') {
         if num.is_empty() {
             return Err(format!(
-                "invalid octal output address '{}' (valid FX3U-40MT octal range: Y0..Y7, Y10..Y17)",
-                raw
+                "invalid octal output address '{}' (valid {} octal range: Y0..Y{:o})",
+                raw,
+                sn,
+                series.max_y_index()
             ));
         }
-        let idx = u8::from_str_radix(num, 8).map_err(|_| {
+        let idx = u16::from_str_radix(num, 8).map_err(|_| {
             format!(
-                "invalid octal output address '{}' (FX outputs use octal numbering: Y0..Y7, Y10..Y17)",
-                raw
+                "invalid octal output address '{}' ({} outputs use octal numbering: Y0..Y{:o})",
+                raw,
+                sn,
+                series.max_y_index()
             )
         })?;
         return Ok(FxDevice::Y(idx));
@@ -100,24 +111,72 @@ fn parse_fx_device(raw: &str) -> Result<FxDevice, String> {
     }
 
     Err(format!(
-        "address '{}' is not a supported Mitsubishi FX3U-40MT device",
-        raw
+        "address '{}' is not a supported Mitsubishi {} device",
+        raw, sn
     ))
 }
 
-/// Return `(lo_byte, base_hi_nibble)` for any FX3U contact device.
-fn contact_device_encoding(dev: FxDevice, raw: &str) -> Result<(u8, u8), String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ContactEncoding {
+    /// Standard 2-byte FX machine code: `[lo, op_prefix | base_hi]`.
+    Standard(u8, u8),
+    /// Extended FX3U 6-byte machine code: `[0xCC, 0x10, op_prefix, dev_kind, idx_lo, idx_hi]`.
+    Extended(u8, u16),
+}
+
+/// Return the standard 2-byte or extended 6-byte encoding for any FX1N / FX3U contact device.
+fn contact_device_encoding(
+    dev: FxDevice,
+    raw: &str,
+    series: FxSeries,
+) -> Result<ContactEncoding, String> {
     match dev {
-        FxDevice::S(idx) if idx <= 999 => Ok(((idx & 0xFF) as u8, (idx >> 8) as u8)),
-        FxDevice::X(idx) if idx <= 23 => Ok((idx, 0x04)),
-        FxDevice::Y(idx) if idx <= 15 => Ok((idx, 0x05)),
-        FxDevice::T(idx) if idx <= 255 => Ok((idx as u8, 0x06)),
-        FxDevice::M(idx) if idx <= 511 => Ok(((idx & 0xFF) as u8, 0x08 + ((idx >> 8) as u8))),
-        FxDevice::M(idx) if (8000..=8255).contains(&idx) => Ok(((idx - 8000) as u8, 0x0F)),
-        FxDevice::C(idx) if idx <= 255 => Ok((idx as u8, 0x0E)),
+        FxDevice::S(idx) if idx <= series.max_s_index() => {
+            if idx <= 999 {
+                Ok(ContactEncoding::Standard((idx & 0xFF) as u8, (idx >> 8) as u8))
+            } else {
+                Ok(ContactEncoding::Extended(0x01, idx))
+            }
+        }
+        FxDevice::X(idx) if idx <= series.max_x_index() => {
+            Ok(ContactEncoding::Standard(idx as u8, 0x04))
+        }
+        FxDevice::Y(idx) if idx <= series.max_y_index() => {
+            Ok(ContactEncoding::Standard(idx as u8, 0x05))
+        }
+        FxDevice::T(idx) if idx <= series.max_t_index() => {
+            if idx <= 255 {
+                Ok(ContactEncoding::Standard(idx as u8, 0x06))
+            } else {
+                Ok(ContactEncoding::Extended(0x06, idx))
+            }
+        }
+        FxDevice::M(idx) if idx <= series.max_m_index() => {
+            if idx <= 1535 {
+                Ok(ContactEncoding::Standard(
+                    (idx & 0xFF) as u8,
+                    0x08 + ((idx >> 8) as u8),
+                ))
+            } else {
+                Ok(ContactEncoding::Extended(0x08, idx))
+            }
+        }
+        FxDevice::M(idx) if (8000..=8255).contains(&idx) => {
+            Ok(ContactEncoding::Standard((idx - 8000) as u8, 0x0F))
+        }
+        FxDevice::C(idx) if idx <= series.max_c_index() => {
+            Ok(ContactEncoding::Standard(idx as u8, 0x0E))
+        }
         _ => Err(format!(
-            "contact device '{}' is out of FX3U-40MT range (X0..X27, Y0..Y17, M0..M511, M8000..M8255, S0..S999, T0..T255, C0..C255)",
-            raw
+            "contact device '{}' is out of {} range (X0..X{:o}, Y0..Y{:o}, M0..M{}, M8000..M8255, S0..S{}, T0..T{}, C0..C{})",
+            raw,
+            series.short_name(),
+            series.max_x_index(),
+            series.max_y_index(),
+            series.max_m_index(),
+            series.max_s_index(),
+            series.max_t_index(),
+            series.max_c_index(),
         )),
     }
 }
@@ -134,6 +193,7 @@ fn emit_contact(
     elem: &LadderElement,
     op: ContactOp,
     rung_num: usize,
+    series: FxSeries,
 ) -> Result<(), String> {
     let is_nc = match elem.contact_mode {
         ContactMode::NormallyOpen => false,
@@ -147,9 +207,10 @@ fn emit_contact(
             false
         }
     };
-    let dev = parse_fx_device(&elem.name).map_err(|e| format!("Rung {}: {}", rung_num, e))?;
-    let (lo, base_hi) =
-        contact_device_encoding(dev, &elem.name).map_err(|e| format!("Rung {}: {}", rung_num, e))?;
+    let dev =
+        parse_fx_device(&elem.name, series).map_err(|e| format!("Rung {}: {}", rung_num, e))?;
+    let encoding = contact_device_encoding(dev, &elem.name, series)
+        .map_err(|e| format!("Rung {}: {}", rung_num, e))?;
     let prefix = match (op, is_nc) {
         (ContactOp::Ld, false) => 0x20,
         (ContactOp::Ld, true) => 0x30,
@@ -158,7 +219,15 @@ fn emit_contact(
         (ContactOp::Or, false) => 0x60,
         (ContactOp::Or, true) => 0x70,
     };
-    bytes.extend_from_slice(&[lo, prefix | base_hi]);
+    match encoding {
+        ContactEncoding::Standard(lo, base_hi) => {
+            bytes.extend_from_slice(&[lo, prefix | base_hi]);
+        }
+        ContactEncoding::Extended(dev_kind, idx) => {
+            let [idx_lo, idx_hi] = idx.to_le_bytes();
+            bytes.extend_from_slice(&[0xCC, 0x10, prefix, dev_kind, idx_lo, idx_hi]);
+        }
+    }
     Ok(())
 }
 
@@ -179,14 +248,16 @@ fn compile_elements(
     bytes: &mut Vec<u8>,
     warnings: &mut Vec<String>,
     rung_num: usize,
+    series: FxSeries,
 ) -> Result<(), String> {
+    let sn = series.short_name();
     for &elem in elements {
         match elem.element_type {
             TypeTag::Comment | TypeTag::Wire => continue,
 
             TypeTag::Contact => {
                 let op = if !*has_ld { ContactOp::Ld } else { ContactOp::And };
-                emit_contact(bytes, elem, op, rung_num)?;
+                emit_contact(bytes, elem, op, rung_num, series)?;
                 *has_ld = true;
             }
 
@@ -219,7 +290,14 @@ fn compile_elements(
                     }
                     if active_paths.len() == 1 {
                         let mut path_has_ld = true;
-                        compile_elements(&active_paths[0], &mut path_has_ld, bytes, warnings, rung_num)?;
+                        compile_elements(
+                            &active_paths[0],
+                            &mut path_has_ld,
+                            bytes,
+                            warnings,
+                            rung_num,
+                            series,
+                        )?;
                     } else {
                         let last_idx = active_paths.len() - 1;
                         for (p_idx, path) in active_paths.iter().enumerate() {
@@ -231,21 +309,35 @@ fn compile_elements(
                                 bytes.extend_from_slice(&[0xFC, 0xFF]); // MPP
                             }
                             let mut path_has_ld = true;
-                            compile_elements(path, &mut path_has_ld, bytes, warnings, rung_num)?;
+                            compile_elements(
+                                path,
+                                &mut path_has_ld,
+                                bytes,
+                                warnings,
+                                rung_num,
+                                series,
+                            )?;
                         }
                     }
                 } else {
                     let had_preceding_ld = *has_ld;
                     // Path 0 starts a fresh LD/LDI block
                     let mut p0_ld = false;
-                    compile_elements(&active_paths[0], &mut p0_ld, bytes, warnings, rung_num)?;
+                    compile_elements(
+                        &active_paths[0],
+                        &mut p0_ld,
+                        bytes,
+                        warnings,
+                        rung_num,
+                        series,
+                    )?;
 
                     for path in &active_paths[1..] {
                         if path.len() == 1 && path[0].element_type == TypeTag::Contact {
-                            emit_contact(bytes, path[0], ContactOp::Or, rung_num)?;
+                            emit_contact(bytes, path[0], ContactOp::Or, rung_num, series)?;
                         } else {
                             let mut pn_ld = false;
-                            compile_elements(path, &mut pn_ld, bytes, warnings, rung_num)?;
+                            compile_elements(path, &mut pn_ld, bytes, warnings, rung_num, series)?;
                             bytes.extend_from_slice(&[0xF9, 0xFF]); // ORB
                         }
                     }
@@ -264,56 +356,67 @@ fn compile_elements(
                         rung_num, elem.name
                     ));
                 }
-                let dev =
-                    parse_fx_device(&elem.name).map_err(|e| format!("Rung {}: {}", rung_num, e))?;
+                let dev = parse_fx_device(&elem.name, series)
+                    .map_err(|e| format!("Rung {}: {}", rung_num, e))?;
+
+                let op_nibble = match elem.coil_mode {
+                    CoilMode::Normal => 0xC0u8,
+                    CoilMode::SetLatch => 0xD0u8,
+                    CoilMode::ResetUnlatch => 0xE0u8,
+                };
 
                 match (elem.coil_mode, dev) {
-                    (CoilMode::Normal, FxDevice::Y(idx)) if idx <= 15 => {
-                        bytes.extend_from_slice(&[idx, 0xC5]);
+                    (_, FxDevice::Y(idx)) if idx <= series.max_y_index() => {
+                        bytes.extend_from_slice(&[idx as u8, op_nibble | 0x05]);
                     }
-                    (CoilMode::SetLatch, FxDevice::Y(idx)) if idx <= 15 => {
-                        bytes.extend_from_slice(&[idx, 0xD5]);
+                    (_, FxDevice::M(idx)) if idx <= series.max_m_index() => {
+                        if idx <= 1535 {
+                            bytes.extend_from_slice(&[
+                                (idx & 0xFF) as u8,
+                                op_nibble + 0x08 + ((idx >> 8) as u8),
+                            ]);
+                        } else {
+                            let [idx_lo, idx_hi] = idx.to_le_bytes();
+                            bytes.extend_from_slice(&[0xCC, 0x10, op_nibble, 0x08, idx_lo, idx_hi]);
+                        }
                     }
-                    (CoilMode::ResetUnlatch, FxDevice::Y(idx)) if idx <= 15 => {
-                        bytes.extend_from_slice(&[idx, 0xE5]);
+                    (_, FxDevice::M(idx)) if (8000..=8255).contains(&idx) => {
+                        bytes.extend_from_slice(&[(idx - 8000) as u8, op_nibble | 0x0F]);
                     }
-                    (CoilMode::Normal, FxDevice::M(idx)) if idx <= 511 => {
-                        bytes.extend_from_slice(&[(idx & 0xFF) as u8, 0xC8 + ((idx >> 8) as u8)]);
+                    (_, FxDevice::S(idx)) if idx <= series.max_s_index() => {
+                        if idx <= 999 {
+                            bytes.extend_from_slice(&[
+                                (idx & 0xFF) as u8,
+                                op_nibble + ((idx >> 8) as u8),
+                            ]);
+                        } else {
+                            let [idx_lo, idx_hi] = idx.to_le_bytes();
+                            bytes.extend_from_slice(&[0xCC, 0x10, op_nibble, 0x01, idx_lo, idx_hi]);
+                        }
                     }
-                    (CoilMode::SetLatch, FxDevice::M(idx)) if idx <= 511 => {
-                        bytes.extend_from_slice(&[(idx & 0xFF) as u8, 0xD8 + ((idx >> 8) as u8)]);
+                    (CoilMode::ResetUnlatch, FxDevice::T(idx)) if idx <= series.max_t_index() => {
+                        if idx <= 255 {
+                            bytes.extend_from_slice(&[0x0C, 0x00, idx as u8, 0x86]);
+                        } else {
+                            let [idx_lo, idx_hi] = idx.to_le_bytes();
+                            bytes.extend_from_slice(&[0xCC, 0x10, 0xE0, 0x06, idx_lo, idx_hi]);
+                        }
                     }
-                    (CoilMode::ResetUnlatch, FxDevice::M(idx)) if idx <= 511 => {
-                        bytes.extend_from_slice(&[(idx & 0xFF) as u8, 0xE8 + ((idx >> 8) as u8)]);
-                    }
-                    (CoilMode::Normal, FxDevice::M(idx)) if (8000..=8255).contains(&idx) => {
-                        bytes.extend_from_slice(&[(idx - 8000) as u8, 0xCF]);
-                    }
-                    (CoilMode::SetLatch, FxDevice::M(idx)) if (8000..=8255).contains(&idx) => {
-                        bytes.extend_from_slice(&[(idx - 8000) as u8, 0xDF]);
-                    }
-                    (CoilMode::ResetUnlatch, FxDevice::M(idx)) if (8000..=8255).contains(&idx) => {
-                        bytes.extend_from_slice(&[(idx - 8000) as u8, 0xEF]);
-                    }
-                    (CoilMode::Normal, FxDevice::S(idx)) if idx <= 999 => {
-                        bytes.extend_from_slice(&[(idx & 0xFF) as u8, 0xC0 + ((idx >> 8) as u8)]);
-                    }
-                    (CoilMode::SetLatch, FxDevice::S(idx)) if idx <= 999 => {
-                        bytes.extend_from_slice(&[(idx & 0xFF) as u8, 0xD0 + ((idx >> 8) as u8)]);
-                    }
-                    (CoilMode::ResetUnlatch, FxDevice::S(idx)) if idx <= 999 => {
-                        bytes.extend_from_slice(&[(idx & 0xFF) as u8, 0xE0 + ((idx >> 8) as u8)]);
-                    }
-                    (CoilMode::ResetUnlatch, FxDevice::T(idx)) if idx <= 255 => {
-                        bytes.extend_from_slice(&[0x0C, 0x00, idx as u8, 0x86]);
-                    }
-                    (CoilMode::ResetUnlatch, FxDevice::C(idx)) if idx <= 255 => {
+                    (CoilMode::ResetUnlatch, FxDevice::C(idx)) if idx <= series.max_c_index() => {
                         bytes.extend_from_slice(&[0x0C, 0x00, idx as u8, 0x8E]);
                     }
                     _ => {
                         return Err(format!(
-                            "Rung {}: coil '{}' ({:?}) is not supported on FX3U-40MT (supported: OUT/SET/RST Y0..Y17, M0..M511, M8000..M8255, S0..S999, RST T0..T255 & C0..C255)",
-                            rung_num, elem.name, elem.coil_mode
+                            "Rung {}: coil '{}' ({:?}) is not supported on {} (supported: OUT/SET/RST Y0..Y{:o}, M0..M{}, M8000..M8255, S0..S{}, RST T0..T{} & C0..C{})",
+                            rung_num,
+                            elem.name,
+                            elem.coil_mode,
+                            sn,
+                            series.max_y_index(),
+                            series.max_m_index(),
+                            series.max_s_index(),
+                            series.max_t_index(),
+                            series.max_c_index(),
                         ));
                     }
                 }
@@ -326,14 +429,17 @@ fn compile_elements(
                         rung_num, elem.name
                     ));
                 }
-                let dev =
-                    parse_fx_device(&elem.name).map_err(|e| format!("Rung {}: {}", rung_num, e))?;
+                let dev = parse_fx_device(&elem.name, series)
+                    .map_err(|e| format!("Rung {}: {}", rung_num, e))?;
                 let idx = match dev {
-                    FxDevice::T(idx) if idx <= 255 => idx as u8,
+                    FxDevice::T(idx) if idx <= series.max_t_index() => idx,
                     _ => {
                         return Err(format!(
-                            "Rung {}: timer '{}' out of FX3U range (supported: T0..T255)",
-                            rung_num, elem.name
+                            "Rung {}: timer '{}' out of {} range (supported: T0..T{})",
+                            rung_num,
+                            elem.name,
+                            sn,
+                            series.max_t_index()
                         ));
                     }
                 };
@@ -351,14 +457,30 @@ fn compile_elements(
                     ));
                 }
                 let k = (elem.preset_value / tick_ms).clamp(1, 32767) as u16;
-                bytes.extend_from_slice(&[
-                    idx,
-                    0x06,
-                    (k & 0xFF) as u8,
-                    0x80,
-                    ((k >> 8) & 0xFF) as u8,
-                    0x80,
-                ]);
+                if idx <= 255 {
+                    bytes.extend_from_slice(&[
+                        idx as u8,
+                        0x06,
+                        (k & 0xFF) as u8,
+                        0x80,
+                        ((k >> 8) & 0xFF) as u8,
+                        0x80,
+                    ]);
+                } else {
+                    let [idx_lo, idx_hi] = idx.to_le_bytes();
+                    bytes.extend_from_slice(&[
+                        0xCC,
+                        0x10,
+                        0x06,
+                        0x06,
+                        idx_lo,
+                        idx_hi,
+                        (k & 0xFF) as u8,
+                        0x80,
+                        ((k >> 8) & 0xFF) as u8,
+                        0x80,
+                    ]);
+                }
             }
 
             TypeTag::Ctu => {
@@ -368,14 +490,17 @@ fn compile_elements(
                         rung_num, elem.name
                     ));
                 }
-                let dev =
-                    parse_fx_device(&elem.name).map_err(|e| format!("Rung {}: {}", rung_num, e))?;
+                let dev = parse_fx_device(&elem.name, series)
+                    .map_err(|e| format!("Rung {}: {}", rung_num, e))?;
                 let idx = match dev {
-                    FxDevice::C(idx) if idx <= 255 => idx as u8,
+                    FxDevice::C(idx) if idx <= series.max_c_index() => idx as u8,
                     _ => {
                         return Err(format!(
-                            "Rung {}: counter '{}' out of FX3U range (supported: C0..C255)",
-                            rung_num, elem.name
+                            "Rung {}: counter '{}' out of {} range (supported: C0..C{})",
+                            rung_num,
+                            elem.name,
+                            sn,
+                            series.max_c_index()
                         ));
                     }
                 };
@@ -399,19 +524,20 @@ fn compile_elements(
             TypeTag::FxFunc => {
                 if !*has_ld {
                     return Err(format!(
-                        "Rung {}: FX3U Applied Instruction '{}' requires a leading contact (LD/LDI)",
-                        rung_num, elem.symbol
+                        "Rung {}: {} Applied Instruction '{}' requires a leading contact (LD/LDI)",
+                        rung_num, sn, elem.symbol
                     ));
                 }
-                emit_fx_func(bytes, elem, rung_num)?;
+                emit_fx_func(bytes, elem, rung_num, series)?;
             }
 
             other => {
                 return Err(format!(
-                    "Rung {}: element '{}' ({}) is not supported by the FX3U-40MT compiler",
+                    "Rung {}: element '{}' ({}) is not supported by the {} compiler",
                     rung_num,
                     elem.name,
-                    other.display_name()
+                    other.display_name(),
+                    sn
                 ));
             }
         }
@@ -512,10 +638,12 @@ fn encode_fx_func_operand(
     allow_32bit_const: bool,
     bytes: &mut Vec<u8>,
     rung_num: usize,
+    series: FxSeries,
 ) -> Result<(), String> {
+    let sn = series.short_name();
     let u = raw.trim().to_ascii_uppercase();
     if u.is_empty() {
-        return Err(format!("Rung {}: empty FX3U operand", rung_num));
+        return Err(format!("Rung {}: empty {} operand", rung_num, sn));
     }
     // Decimal constant K<n> or plain integer literal
     if let Some(rest) = u.strip_prefix('K') {
@@ -568,7 +696,7 @@ fn encode_fx_func_operand(
         return Ok(());
     }
 
-    // Device operands: X/Y (octal), D/M/T/C (decimal)
+    // Device operands: X/Y (octal), D/M/T/C/S/P (decimal)
     let mut chars = u.chars();
     let pfx = chars.next().unwrap();
     let rest = chars.as_str();
@@ -577,11 +705,13 @@ fn encode_fx_func_operand(
             let v = u16::from_str_radix(rest, 8).map_err(|_| {
                 format!("Rung {}: invalid octal input '{}'", rung_num, raw.trim())
             })?;
-            if v > 23 {
+            if v > series.max_x_index() {
                 return Err(format!(
-                    "Rung {}: input '{}' out of FX3U-40MT range (X0..X27)",
+                    "Rung {}: input '{}' out of {} range (X0..X{:o})",
                     rung_num,
-                    raw.trim()
+                    raw.trim(),
+                    sn,
+                    series.max_x_index()
                 ));
             }
             (0x84, v)
@@ -590,11 +720,13 @@ fn encode_fx_func_operand(
             let v = u16::from_str_radix(rest, 8).map_err(|_| {
                 format!("Rung {}: invalid octal output '{}'", rung_num, raw.trim())
             })?;
-            if v > 15 {
+            if v > series.max_y_index() {
                 return Err(format!(
-                    "Rung {}: output '{}' out of FX3U-40MT range (Y0..Y17)",
+                    "Rung {}: output '{}' out of {} range (Y0..Y{:o})",
                     rung_num,
-                    raw.trim()
+                    raw.trim(),
+                    sn,
+                    series.max_y_index()
                 ));
             }
             (0x85, v)
@@ -608,7 +740,7 @@ fn encode_fx_func_operand(
                 let b = byte_off.to_le_bytes();
                 bytes.extend_from_slice(&[b[0], 0x86, b[1], 0x80]);
                 return Ok(());
-            } else if v <= 7999 {
+            } else if v <= series.max_d_index() {
                 let byte_off: u16 = v * 2;
                 let tag1: u8 = if v >= 1000 { 0x88 } else { 0x86 };
                 let b = byte_off.to_le_bytes();
@@ -616,9 +748,11 @@ fn encode_fx_func_operand(
                 return Ok(());
             } else {
                 return Err(format!(
-                    "Rung {}: data register '{}' out of FX3U-40MT range (D0..D7999, D8000..D8255)",
+                    "Rung {}: data register '{}' out of {} range (D0..D{}, D8000..D8255)",
                     rung_num,
-                    raw.trim()
+                    raw.trim(),
+                    sn,
+                    series.max_d_index()
                 ));
             }
         }
@@ -626,11 +760,13 @@ fn encode_fx_func_operand(
             let v = rest.parse::<u16>().map_err(|_| {
                 format!("Rung {}: invalid timer '{}'", rung_num, raw.trim())
             })?;
-            if v > 255 {
+            if v > series.max_t_index() {
                 return Err(format!(
-                    "Rung {}: timer '{}' out of FX3U-40MT range (T0..T255)",
+                    "Rung {}: timer '{}' out of {} range (T0..T{})",
                     rung_num,
-                    raw.trim()
+                    raw.trim(),
+                    sn,
+                    series.max_t_index()
                 ));
             }
             (0x87, v)
@@ -639,11 +775,13 @@ fn encode_fx_func_operand(
             let v = rest.parse::<u16>().map_err(|_| {
                 format!("Rung {}: invalid relay '{}'", rung_num, raw.trim())
             })?;
-            if !(v <= 511 || (8000..=8255).contains(&v)) {
+            if !(v <= series.max_m_index() || (8000..=8255).contains(&v)) {
                 return Err(format!(
-                    "Rung {}: relay '{}' out of FX3U-40MT range (M0..M511, M8000..M8255)",
+                    "Rung {}: relay '{}' out of {} range (M0..M{}, M8000..M8255)",
                     rung_num,
-                    raw.trim()
+                    raw.trim(),
+                    sn,
+                    series.max_m_index()
                 ));
             }
             (0x88, v)
@@ -652,11 +790,13 @@ fn encode_fx_func_operand(
             let v = rest.parse::<u16>().map_err(|_| {
                 format!("Rung {}: invalid counter '{}'", rung_num, raw.trim())
             })?;
-            if v > 255 {
+            if v > series.max_c_index() {
                 return Err(format!(
-                    "Rung {}: counter '{}' out of FX3U-40MT range (C0..C255)",
+                    "Rung {}: counter '{}' out of {} range (C0..C{})",
                     rung_num,
-                    raw.trim()
+                    raw.trim(),
+                    sn,
+                    series.max_c_index()
                 ));
             }
             (0x8E, v)
@@ -665,11 +805,13 @@ fn encode_fx_func_operand(
             let v = rest.parse::<u16>().map_err(|_| {
                 format!("Rung {}: invalid state relay '{}'", rung_num, raw.trim())
             })?;
-            if v > 999 {
+            if v > series.max_s_index() {
                 return Err(format!(
-                    "Rung {}: state relay '{}' out of FX3U-40MT range (S0..S999)",
+                    "Rung {}: state relay '{}' out of {} range (S0..S{})",
                     rung_num,
-                    raw.trim()
+                    raw.trim(),
+                    sn,
+                    series.max_s_index()
                 ));
             }
             (0x81, v)
@@ -678,19 +820,22 @@ fn encode_fx_func_operand(
             let v = rest.parse::<u16>().map_err(|_| {
                 format!("Rung {}: invalid pointer '{}'", rung_num, raw.trim())
             })?;
-            if v > 127 {
+            if v > series.max_p_index() {
                 return Err(format!(
-                    "Rung {}: pointer '{}' out of FX3U-40MT range (P0..P127)",
+                    "Rung {}: pointer '{}' out of {} range (P0..P{})",
                     rung_num,
-                    raw.trim()
+                    raw.trim(),
+                    sn,
+                    series.max_p_index()
                 ));
             }
             (0x89, v)
         }
         _ => {
             return Err(format!(
-                "Rung {}: unsupported FX3U operand '{}'",
+                "Rung {}: unsupported {} operand '{}'",
                 rung_num,
+                sn,
                 raw.trim()
             ));
         }
@@ -787,24 +932,36 @@ fn emit_fx_func(
     bytes: &mut Vec<u8>,
     elem: &LadderElement,
     rung_num: usize,
+    series: FxSeries,
 ) -> Result<(), String> {
     let Some(ref fx) = elem.fx_func else {
         return Err(format!(
-            "Rung {}: FX3U Applied Instruction '{}' missing fx_func parameters",
-            rung_num, elem.symbol
+            "Rung {}: {} Applied Instruction '{}' missing fx_func parameters",
+            rung_num,
+            series.short_name(),
+            elem.symbol
         ));
     };
+    if !series.supports_fx_func(fx.op) {
+        return Err(format!(
+            "Rung {}: {} is only supported on Mitsubishi FX3U (active target is {})",
+            rung_num,
+            fx.op.mnemonic(),
+            series.short_name()
+        ));
+    }
     let op_word = fx_func_op_to_word(fx.op);
     bytes.extend_from_slice(&op_word.to_le_bytes());
     for (idx, arg) in fx.active_args().iter().enumerate() {
         let is_32bit_const = fx.op.is_32bit() && (idx == 0 || (idx == 1 && fx.op.arity() >= 3));
-        encode_fx_func_operand(arg, is_32bit_const, bytes, rung_num)?;
+        encode_fx_func_operand(arg, is_32bit_const, bytes, rung_num, series)?;
     }
     Ok(())
 }
 
-/// Compile a [`LadderProgram`] into Mitsubishi FX3U-40MT machine code bytes.
+/// Compile a [`LadderProgram`] into Mitsubishi FX1N / FX3U machine code bytes.
 pub fn compile_ladder_to_fx(program: &LadderProgram) -> Result<FxCompiledProgram, String> {
+    let series = program.fx_series();
     let mut bytes = Vec::new();
     let mut warnings = Vec::new();
 
@@ -826,6 +983,7 @@ pub fn compile_ladder_to_fx(program: &LadderProgram) -> Result<FxCompiledProgram
             &mut bytes,
             &mut warnings,
             rung_idx + 1,
+            series,
         )?;
     }
 
@@ -843,7 +1001,7 @@ pub fn compile_ladder_to_fx(program: &LadderProgram) -> Result<FxCompiledProgram
     Ok(FxCompiledProgram { bytes, warnings })
 }
 
-/// Decode a contact device from `(lo, base_hi)` into its canonical FX3U address string.
+/// Decode a standard 2-byte contact device from `(lo, base_hi)` into its canonical FX address string.
 fn decode_contact_device_name(lo: u8, base_hi: u8) -> Option<String> {
     match base_hi {
         0x00..=0x03 => {
@@ -854,18 +1012,20 @@ fn decode_contact_device_name(lo: u8, base_hi: u8) -> Option<String> {
                 None
             }
         }
-        0x04 if lo <= 23 => Some(format!("X{:o}", lo)),
-        0x05 if lo <= 15 => Some(format!("Y{:o}", lo)),
+        0x04 => Some(format!("X{:o}", lo)),
+        0x05 => Some(format!("Y{:o}", lo)),
         0x06 => Some(format!("T{}", lo)),
-        0x08 => Some(format!("M{}", lo)),
-        0x09 => Some(format!("M{}", 256u16 + u16::from(lo))),
+        0x08..=0x0D => {
+            let idx = (u16::from(base_hi - 0x08) << 8) | u16::from(lo);
+            Some(format!("M{}", idx))
+        }
         0x0E => Some(format!("C{}", lo)),
         0x0F => Some(format!("M{}", 8000u16 + u16::from(lo))),
         _ => None,
     }
 }
 
-/// Decompile Mitsubishi FX3U-40MT machine code bytes into a [`LadderProgram`].
+/// Decompile Mitsubishi FX1N / FX3U machine code bytes into a [`LadderProgram`].
 pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProgram, String> {
     if bytes.is_empty() {
         return Err("FX program byte slice is empty".to_string());
@@ -1003,6 +1163,78 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
         Ok(())
     };
 
+    let push_contact_op = |hi_nibble: u8,
+                           name: &str,
+                           offset: usize,
+                           pending_edge: &mut Option<ContactMode>,
+                           rungs: &mut Vec<Rung>,
+                           stack: &mut Vec<Vec<LadderElement>>,
+                           mps_stack: &mut Vec<MpsFrame>,
+                           rung_has_output: &mut bool,
+                           alloc_id: &mut dyn FnMut() -> u64|
+     -> Result<(), String> {
+        let mode = if let Some(edge_mode) = pending_edge.take() {
+            edge_mode
+        } else if matches!(hi_nibble, 0x30 | 0x50 | 0x70) {
+            ContactMode::NormallyClosed
+        } else {
+            ContactMode::NormallyOpen
+        };
+        let contact = LadderElement::new_contact(alloc_id(), name, name, mode);
+        match hi_nibble {
+            0x20 | 0x30 => {
+                // LD / LDI
+                let rung_finished = if mps_stack.is_empty() {
+                    *rung_has_output
+                } else {
+                    mps_stack.iter().all(|f| f.in_mpp)
+                        && mps_stack.last().is_some_and(|f| f.path_has_output)
+                };
+                if rung_finished {
+                    flush_rung(rungs, stack, mps_stack, rung_has_output, alloc_id);
+                }
+                if let Some(frame) = mps_stack.last_mut() {
+                    frame.sub_stack.push(vec![contact]);
+                } else {
+                    stack.push(vec![contact]);
+                }
+                Ok(())
+            }
+            0x40 | 0x50 => {
+                // AND / ANI
+                push_to_active(contact, false, stack, mps_stack, rung_has_output).map_err(|_| {
+                    format!(
+                        "AND/ANI {} at byte offset {} without preceding LD instruction",
+                        name, offset
+                    )
+                })
+            }
+            0x60 | 0x70 => {
+                // OR / ORI
+                let or_res = if let Some(frame) = mps_stack.last_mut() {
+                    if let Some(sub) = frame.sub_stack.last_mut() {
+                        apply_or_contact(sub, contact, alloc_id)
+                    } else if let Some(path) = frame.paths.last_mut() {
+                        apply_or_contact(path, contact, alloc_id)
+                    } else {
+                        Err(())
+                    }
+                } else if let Some(top) = stack.last_mut() {
+                    apply_or_contact(top, contact, alloc_id)
+                } else {
+                    Err(())
+                };
+                or_res.map_err(|_| {
+                    format!(
+                        "OR/ORI {} at byte offset {} without preceding contact",
+                        name, offset
+                    )
+                })
+            }
+            _ => unreachable!(),
+        }
+    };
+
     let mut pending_edge: Option<ContactMode> = None;
 
     while i + 1 < bytes.len() {
@@ -1020,6 +1252,105 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
             pending_edge = Some(ContactMode::FallingEdge);
             i += 2;
             continue;
+        }
+
+        // Extended FX3U contact/coil/timer prefix (0x10CC + op_byte + dev_kind + idx_u16 [+ K])
+        if word == 0x10CC {
+            if i + 6 > bytes.len() {
+                return Err(format!(
+                    "Truncated extended FX3U instruction at byte offset {}",
+                    i
+                ));
+            }
+            let op_byte = bytes[i + 2];
+            let dev_kind = bytes[i + 3];
+            let idx = u16::from_le_bytes([bytes[i + 4], bytes[i + 5]]);
+            let name = match dev_kind {
+                0x01 if idx <= 4095 => format!("S{}", idx),
+                0x06 if idx <= 511 => format!("T{}", idx),
+                0x08 if idx <= 7679 => format!("M{}", idx),
+                _ => {
+                    return Err(format!(
+                        "Invalid extended FX3U device (kind 0x{:02X}, idx {}) at byte offset {}",
+                        dev_kind, idx, i
+                    ));
+                }
+            };
+            match op_byte {
+                0x20 | 0x30 | 0x40 | 0x50 | 0x60 | 0x70 => {
+                    push_contact_op(
+                        op_byte,
+                        &name,
+                        i,
+                        &mut pending_edge,
+                        &mut rungs,
+                        &mut stack,
+                        &mut mps_stack,
+                        &mut rung_has_output,
+                        &mut alloc_id,
+                    )?;
+                    i += 6;
+                    continue;
+                }
+                0xC0 | 0xD0 | 0xE0 => {
+                    if dev_kind == 0x06 && op_byte != 0xE0 {
+                        return Err(format!(
+                            "Invalid extended FX3U timer coil opcode 0x{:02X} at byte offset {}",
+                            op_byte, i
+                        ));
+                    }
+                    let coil_mode = match op_byte {
+                        0xC0 => CoilMode::Normal,
+                        0xD0 => CoilMode::SetLatch,
+                        0xE0 => CoilMode::ResetUnlatch,
+                        _ => unreachable!(),
+                    };
+                    let coil = LadderElement::new_coil(alloc_id(), &name, &name, coil_mode);
+                    push_to_active(coil, true, &mut stack, &mut mps_stack, &mut rung_has_output)
+                        .map_err(|_| {
+                            format!(
+                                "Coil {} at byte offset {} without preceding LD instruction",
+                                name, i
+                            )
+                        })?;
+                    i += 6;
+                    continue;
+                }
+                0x06 if dev_kind == 0x06 => {
+                    if i + 10 > bytes.len() {
+                        return Err(format!(
+                            "Truncated extended OUT {} instruction at byte offset {}",
+                            name, i
+                        ));
+                    }
+                    if bytes[i + 7] != 0x80 || bytes[i + 9] != 0x80 {
+                        return Err(format!(
+                            "Unexpected K-constant tag bytes for extended OUT {} at byte offset {}: {:02X} {:02X}",
+                            name,
+                            i,
+                            bytes[i + 7],
+                            bytes[i + 9]
+                        ));
+                    }
+                    let k = u16::from_le_bytes([bytes[i + 6], bytes[i + 8]]);
+                    let ton = LadderElement::new_ton(alloc_id(), &name, &name, i32::from(k) * 100);
+                    push_to_active(ton, true, &mut stack, &mut mps_stack, &mut rung_has_output)
+                        .map_err(|_| {
+                            format!(
+                                "OUT {} at byte offset {} without preceding LD instruction",
+                                name, i
+                            )
+                        })?;
+                    i += 10;
+                    continue;
+                }
+                _ => {
+                    return Err(format!(
+                        "Unknown extended FX3U opcode 0x{:02X} at byte offset {}",
+                        op_byte, i
+                    ));
+                }
+            }
         }
 
         // END (0F 00)
@@ -1216,84 +1547,23 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
         let base_hi = hi & 0x0F;
         if matches!(hi_nibble, 0x20 | 0x30 | 0x40 | 0x50 | 0x60 | 0x70) {
             if let Some(name) = decode_contact_device_name(lo, base_hi) {
-                let mode = if let Some(edge_mode) = pending_edge.take() {
-                    edge_mode
-                } else if matches!(hi_nibble, 0x30 | 0x50 | 0x70) {
-                    ContactMode::NormallyClosed
-                } else {
-                    ContactMode::NormallyOpen
-                };
-                let contact = LadderElement::new_contact(alloc_id(), &name, &name, mode);
-                match hi_nibble {
-                    0x20 | 0x30 => {
-                        // LD / LDI
-                        let rung_finished = if mps_stack.is_empty() {
-                            rung_has_output
-                        } else {
-                            mps_stack.iter().all(|f| f.in_mpp)
-                                && mps_stack.last().is_some_and(|f| f.path_has_output)
-                        };
-                        if rung_finished {
-                            flush_rung(
-                                &mut rungs,
-                                &mut stack,
-                                &mut mps_stack,
-                                &mut rung_has_output,
-                                &mut alloc_id,
-                            );
-                        }
-                        if let Some(frame) = mps_stack.last_mut() {
-                            frame.sub_stack.push(vec![contact]);
-                        } else {
-                            stack.push(vec![contact]);
-                        }
-                    }
-                    0x40 | 0x50 => {
-                        // AND / ANI
-                        push_to_active(
-                            contact,
-                            false,
-                            &mut stack,
-                            &mut mps_stack,
-                            &mut rung_has_output,
-                        )
-                        .map_err(|_| {
-                            format!(
-                                "AND/ANI {} at byte offset {} without preceding LD instruction",
-                                name, i
-                            )
-                        })?;
-                    }
-                    0x60 | 0x70 => {
-                        // OR / ORI
-                        let or_res = if let Some(frame) = mps_stack.last_mut() {
-                            if let Some(sub) = frame.sub_stack.last_mut() {
-                                apply_or_contact(sub, contact, &mut alloc_id)
-                            } else if let Some(path) = frame.paths.last_mut() {
-                                apply_or_contact(path, contact, &mut alloc_id)
-                            } else {
-                                Err(())
-                            }
-                        } else if let Some(top) = stack.last_mut() {
-                            apply_or_contact(top, contact, &mut alloc_id)
-                        } else {
-                            Err(())
-                        };
-                        if or_res.is_err() {
-                            return Err(format!(
-                                "OR/ORI {} at byte offset {} without preceding contact",
-                                name, i
-                            ));
-                        }
-                    }
-                    _ => unreachable!(),
-                }
+                push_contact_op(
+                    hi_nibble,
+                    &name,
+                    i,
+                    &mut pending_edge,
+                    &mut rungs,
+                    &mut stack,
+                    &mut mps_stack,
+                    &mut rung_has_output,
+                    &mut alloc_id,
+                )?;
                 i += 2;
                 continue;
             }
         }
 
-        // Output coils: OUT (0xC_), SET (0xD_), RST (0xE_) for S0..S999 (0x00..0x03), Y (0x05), M0..M511 (0x08/0x09), and M8000..M8255 (0x0F)
+        // Output coils: OUT (0xC_), SET (0xD_), RST (0xE_) for S0..S999 (0x00..0x03), Y0..Y377 (0x05), M0..M1535 (0x08..0x0D), and M8000..M8255 (0x0F)
         if matches!(hi_nibble, 0xC0 | 0xD0 | 0xE0) {
             let coil_mode = match hi_nibble {
                 0xC0 => CoilMode::Normal,
@@ -1310,9 +1580,11 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
                         None
                     }
                 }
-                0x05 if lo <= 15 => Some(format!("Y{:o}", lo)),
-                0x08 => Some(format!("M{}", lo)),
-                0x09 => Some(format!("M{}", 256u16 + u16::from(lo))),
+                0x05 => Some(format!("Y{:o}", lo)),
+                0x08..=0x0D => {
+                    let idx = (u16::from(base_hi - 0x08) << 8) | u16::from(lo);
+                    Some(format!("M{}", idx))
+                }
                 0x0F => Some(format!("M{}", 8000u16 + u16::from(lo))),
                 _ => None,
             };
@@ -1409,9 +1681,16 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
         rungs.push(Rung::new(0));
     }
 
+    let series = FxSeries::from_hardware(hardware);
+    let canonical_hw = if hardware.trim().is_empty() {
+        FX3U_HARDWARE_NAME.to_string()
+    } else {
+        series.canonical_hardware_name().to_string()
+    };
+
     Ok(LadderProgram {
-        title: "Uploaded Mitsubishi FX3U-40MT Program".to_string(),
-        hardware: hardware.to_string(),
+        title: format!("Uploaded Mitsubishi {} Program", series.short_name()),
+        hardware: canonical_hw,
         rungs,
         symbols: GlobalSymbolTable::default(),
         io_mappings: Vec::new(),
@@ -1426,7 +1705,7 @@ mod tests {
 
     fn program_with_rungs(rungs: Vec<Vec<LadderElement>>) -> LadderProgram {
         let mut p = LadderProgram::new_empty();
-        p.hardware = "Mitsubishi PLC FX3U-40MT".to_string();
+        p.hardware = FX3U_HARDWARE_NAME.to_string();
         p.rungs = rungs
             .into_iter()
             .enumerate()
@@ -1447,7 +1726,7 @@ mod tests {
         assert!(compiled.warnings.is_empty());
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 1);
         assert_eq!(decompiled.rungs[0].elements.len(), 2);
         let recompiled = compile_ladder_to_fx(&decompiled).unwrap();
@@ -1477,7 +1756,7 @@ mod tests {
         assert!(compiled.warnings.is_empty());
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 2);
         assert_eq!(decompiled.rungs[0].elements[1].preset_value, 1000);
         let recompiled = compile_ladder_to_fx(&decompiled).unwrap();
@@ -1514,7 +1793,7 @@ mod tests {
         assert!(compiled.warnings.is_empty());
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 3);
         assert_eq!(decompiled.rungs[0].elements[1].preset_value, 3);
         assert_eq!(
@@ -1538,7 +1817,7 @@ mod tests {
         assert!(compiled.warnings.is_empty());
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs[0].elements[0].name, "M8013");
         let recompiled = compile_ladder_to_fx(&decompiled).unwrap();
         assert_eq!(recompiled.bytes, compiled.bytes);
@@ -1586,7 +1865,7 @@ mod tests {
         assert!(compiled.warnings.is_empty());
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 4);
         assert_eq!(decompiled.rungs[0].elements[0].contact_mode, ContactMode::NormallyClosed);
         assert_eq!(decompiled.rungs[0].elements[1].contact_mode, ContactMode::NormallyClosed);
@@ -1630,7 +1909,7 @@ mod tests {
         );
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 1);
         assert_eq!(decompiled.rungs[0].elements[0].element_type, TypeTag::Branch);
         assert_eq!(decompiled.rungs[0].elements[0].branch_paths.len(), 3);
@@ -1701,7 +1980,7 @@ mod tests {
         );
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 3);
         let recompiled = compile_ladder_to_fx(&decompiled).unwrap();
         assert_eq!(recompiled.bytes, compiled.bytes);
@@ -1721,8 +2000,8 @@ mod tests {
         let compiled = compile_ladder_to_fx(&ok_prog).unwrap();
         assert_eq!(compiled.bytes, vec![0x02, 0x24, 0x03, 0xC5, 0x0F, 0x00]);
 
-        // Rejects non-octal X8, X9, X18 and out-of-range X30
-        for bad_x in ["X8", "X9", "X18", "X30"] {
+        // Rejects non-octal X8, X9, X18 and out-of-range X400
+        for bad_x in ["X8", "X9", "X18", "X400"] {
             let p = program_with_rungs(vec![vec![
                 LadderElement::new_contact(1, bad_x, bad_x, ContactMode::NormallyOpen),
                 LadderElement::new_coil(2, "Y0", "Y0", CoilMode::Normal),
@@ -1734,8 +2013,8 @@ mod tests {
             );
         }
 
-        // Rejects non-octal Y8, Y9 and out-of-range Y20
-        for bad_y in ["Y8", "Y9", "Y20"] {
+        // Rejects non-octal Y8, Y9 and out-of-range Y400
+        for bad_y in ["Y8", "Y9", "Y400"] {
             let p = program_with_rungs(vec![vec![
                 LadderElement::new_contact(1, "X0", "X0", ContactMode::NormallyOpen),
                 LadderElement::new_coil(2, bad_y, bad_y, CoilMode::Normal),
@@ -1747,8 +2026,8 @@ mod tests {
             );
         }
 
-        // Rejects out-of-range M512, T256, C256, S1000
-        for bad_dev in ["M512", "T256", "C256", "S1000"] {
+        // Rejects out-of-range M7680, T512, C256, S4096
+        for bad_dev in ["M7680", "T512", "C256", "S4096"] {
             let p = program_with_rungs(vec![vec![
                 LadderElement::new_contact(1, bad_dev, bad_dev, ContactMode::NormallyOpen),
                 LadderElement::new_coil(2, "Y0", "Y0", CoilMode::Normal),
@@ -1761,14 +2040,14 @@ mod tests {
         }
 
         // Decompiler rejects unknown opcode with offset info
-        let err = decompile_fx_to_ladder(&[0x99, 0x99, 0x0F, 0x00], "Mitsubishi PLC FX3U-40MT")
+        let err = decompile_fx_to_ladder(&[0x99, 0x99, 0x0F, 0x00], FX3U_HARDWARE_NAME)
             .unwrap_err();
         assert!(err.contains("99 99"));
         assert!(err.contains("offset 0"));
     }
 
     #[test]
-    fn compile_and_roundtrip_fx3u_40mt_octal_boundaries() {
+    fn compile_and_roundtrip_fx_octal_boundaries() {
         let prog = program_with_rungs(vec![
             vec![
                 LadderElement::new_contact(1, "X0", "X0", ContactMode::NormallyOpen),
@@ -1812,7 +2091,7 @@ mod tests {
         );
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 6);
         assert_eq!(decompiled.rungs[2].elements[0].name, "X10");
         assert_eq!(decompiled.rungs[2].elements[1].name, "Y10");
@@ -1876,7 +2155,7 @@ mod tests {
         assert!(compiled.warnings.is_empty());
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 3);
         assert_eq!(decompiled.rungs[0].elements[1].name, "M8122");
         assert_eq!(decompiled.rungs[0].elements[1].coil_mode, CoilMode::SetLatch);
@@ -1932,7 +2211,7 @@ mod tests {
         assert!(compiled.bytes.ends_with(&[0x0F, 0x00]));
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT")
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME)
                 .expect("decompile all 75 FX3U instructions");
         assert_eq!(decompiled.rungs.len(), 75);
 
@@ -1981,7 +2260,7 @@ mod tests {
         ]);
         let compiled = compile_ladder_to_fx(&prog).expect("compile edge contacts");
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT")
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME)
                 .expect("decompile edge contacts");
         assert_eq!(decompiled.rungs.len(), 1);
         assert_eq!(decompiled.rungs[0].elements[0].contact_mode, ContactMode::RisingEdge);
@@ -2066,7 +2345,7 @@ mod tests {
         );
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 2);
         let recompiled = compile_ladder_to_fx(&decompiled).unwrap();
         assert_eq!(recompiled.bytes, compiled.bytes);
@@ -2083,7 +2362,7 @@ mod tests {
             0x0F, 0x00, // END
         ];
         let direct_dec =
-            decompile_fx_to_ladder(&direct_bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&direct_bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(direct_dec.rungs.len(), 1);
         let outer_branch = &direct_dec.rungs[0].elements[1];
         assert_eq!(outer_branch.element_type, TypeTag::Branch);
@@ -2155,7 +2434,7 @@ mod tests {
         );
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 2);
         let recompiled = compile_ladder_to_fx(&decompiled).unwrap();
         assert_eq!(recompiled.bytes, compiled.bytes);
@@ -2165,7 +2444,7 @@ mod tests {
     fn rejects_iec_addresses_and_out_of_range_fx_func_operands() {
         use crate::ladder::{FxFuncOp, FxFuncParams};
 
-        // IEC addresses must be rejected by pure FX3U-40MT compiler
+        // IEC addresses must be rejected by pure FX1N / FX3U compiler
         for iec_addr in ["%IX0.0", "%QX0.0", "%MX0.0", "%SM0"] {
             let p = program_with_rungs(vec![vec![
                 LadderElement::new_contact(1, iec_addr, iec_addr, ContactMode::NormallyOpen),
@@ -2178,8 +2457,8 @@ mod tests {
             );
         }
 
-        // Out-of-range FX3U-40MT Applied Instruction operands must be rejected
-        for bad_dest in ["D9999", "D8256", "X30", "Y20", "T256", "M512", "M8256", "C256", "S1000"] {
+        // Out-of-range FX3U Applied Instruction operands must be rejected
+        for bad_dest in ["D9999", "D8256", "X400", "Y400", "T512", "M7680", "M8256", "C256", "S4096"] {
             let mut mov = LadderElement::new_fx_func(2, FxFuncOp::Mov);
             mov.fx_func = Some(FxFuncParams {
                 op: FxFuncOp::Mov,
@@ -2270,7 +2549,7 @@ mod tests {
         );
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 4);
         assert_eq!(
             decompiled.rungs[0].elements[1].fx_func.as_ref().unwrap().format_instruction(),
@@ -2314,7 +2593,7 @@ mod tests {
         ]);
         let compiled = compile_ladder_to_fx(&prog).unwrap();
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 2);
         let recompiled = compile_ladder_to_fx(&decompiled).unwrap();
         assert_eq!(recompiled.bytes, compiled.bytes);
@@ -2363,7 +2642,7 @@ mod tests {
         assert_eq!(&compiled.bytes[4..10], &[0x00, 0x20, 0x00, 0x51, 0xE7, 0xC3]); // LD S0; ANI S256; OUT S999
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 4);
         assert_eq!(decompiled.rungs[0].elements[1].name, "S0");
         assert_eq!(decompiled.rungs[1].elements[0].name, "S0");
@@ -2409,7 +2688,7 @@ mod tests {
         assert!(compiled.warnings.is_empty(), "250 ms is exact multiple of 10 ms for T200");
 
         let decompiled =
-            decompile_fx_to_ladder(&compiled.bytes, "Mitsubishi PLC FX3U-40MT").unwrap();
+            decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs[0].elements[1].name, "T200");
         assert_eq!(decompiled.rungs[0].elements[1].preset_value, 250);
         assert_eq!(decompiled.rungs[1].elements[1].name, "C200");
@@ -2418,5 +2697,177 @@ mod tests {
 
         let recompiled = compile_ladder_to_fx(&decompiled).unwrap();
         assert_eq!(recompiled.bytes, compiled.bytes);
+    }
+
+    #[test]
+    fn compile_enforces_fx1n_vs_fx3u_limits_and_instructions() {
+        use crate::ladder::{FxFuncOp, FxFuncParams, FX1N_HARDWARE_NAME};
+
+        let make_prog = |series: FxSeries, rungs: Vec<Vec<LadderElement>>| {
+            let mut p = program_with_rungs(rungs);
+            p.set_fx_series(series);
+            p
+        };
+
+        // 1. FX1N accepts boundary devices X177, Y177, M1535, S999, T255, P127 with standard 2-byte FX opcodes
+        let mut cj_p127 = LadderElement::new_fx_func(10, FxFuncOp::Cj);
+        cj_p127.fx_func = Some(FxFuncParams {
+            op: FxFuncOp::Cj,
+            args: ["P127".into(), "".into(), "".into(), "".into(), "".into()],
+        });
+        let fx1n_ok = make_prog(
+            FxSeries::Fx1n,
+            vec![
+                vec![
+                    LadderElement::new_contact(1, "X177", "X177", ContactMode::NormallyOpen),
+                    LadderElement::new_contact(2, "M1535", "M1535", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(3, "Y177", "Y177", CoilMode::Normal),
+                ],
+                vec![
+                    LadderElement::new_contact(4, "S999", "S999", ContactMode::NormallyOpen),
+                    LadderElement::new_ton(5, "T255", "T255", 1000),
+                ],
+                vec![
+                    LadderElement::new_contact(6, "X0", "X0", ContactMode::NormallyOpen),
+                    cj_p127,
+                ],
+            ],
+        );
+        let c1n = compile_ladder_to_fx(&fx1n_ok).expect("FX1N boundary devices should compile");
+        // Verify standard 2-byte FX encoding for X177 (0x7F, 0x24), M1535 (0xFF, 0x4D), Y177 (0x7F, 0xC5)
+        assert_eq!(&c1n.bytes[0..6], &[0x7F, 0x24, 0xFF, 0x4D, 0x7F, 0xC5]);
+        let d1n = decompile_fx_to_ladder(&c1n.bytes, FX1N_HARDWARE_NAME).unwrap();
+        assert_eq!(d1n.fx_series(), FxSeries::Fx1n);
+        assert_eq!(compile_ladder_to_fx(&d1n).unwrap().bytes, c1n.bytes);
+
+        // 2. FX1N rejects X200, Y200, M1536, S1000, T256, P128, ADPRW, IVRD
+        for bad_contact in ["X200", "M1536", "S1000", "T256"] {
+            let p = make_prog(
+                FxSeries::Fx1n,
+                vec![vec![
+                    LadderElement::new_contact(1, bad_contact, bad_contact, ContactMode::NormallyOpen),
+                    LadderElement::new_coil(2, "Y0", "Y0", CoilMode::Normal),
+                ]],
+            );
+            let err = compile_ladder_to_fx(&p).unwrap_err();
+            assert!(
+                err.contains("FX1N"),
+                "Expected FX1N error for {bad_contact}, got: {err}"
+            );
+        }
+
+        let p_y200 = make_prog(
+            FxSeries::Fx1n,
+            vec![vec![
+                LadderElement::new_contact(1, "X0", "X0", ContactMode::NormallyOpen),
+                LadderElement::new_coil(2, "Y200", "Y200", CoilMode::Normal),
+            ]],
+        );
+        assert!(compile_ladder_to_fx(&p_y200).unwrap_err().contains("FX1N"));
+
+        let mut cj_p128 = LadderElement::new_fx_func(2, FxFuncOp::Cj);
+        cj_p128.fx_func = Some(FxFuncParams {
+            op: FxFuncOp::Cj,
+            args: ["P128".into(), "".into(), "".into(), "".into(), "".into()],
+        });
+        let p_p128 = make_prog(
+            FxSeries::Fx1n,
+            vec![vec![
+                LadderElement::new_contact(1, "X0", "X0", ContactMode::NormallyOpen),
+                cj_p128,
+            ]],
+        );
+        assert!(compile_ladder_to_fx(&p_p128).unwrap_err().contains("FX1N"));
+
+        for op in [
+            FxFuncOp::Adprw,
+            FxFuncOp::Ivck,
+            FxFuncOp::Ivdr,
+            FxFuncOp::Ivrd,
+            FxFuncOp::Ivwr,
+        ] {
+            let p_op = make_prog(
+                FxSeries::Fx1n,
+                vec![vec![
+                    LadderElement::new_contact(1, "X0", "X0", ContactMode::NormallyOpen),
+                    LadderElement::new_fx_func(2, op),
+                ]],
+            );
+            let err = compile_ladder_to_fx(&p_op).unwrap_err();
+            assert!(
+                err.contains("FX1N"),
+                "Expected FX1N rejection for {:?}, got: {err}",
+                op
+            );
+        }
+
+        // 3. FX3U accepts and symmetrically round-trips extended devices & FX3U-only instructions
+        let mut cj_p4095 = LadderElement::new_fx_func(20, FxFuncOp::Cj);
+        cj_p4095.fx_func = Some(FxFuncParams {
+            op: FxFuncOp::Cj,
+            args: ["P4095".into(), "".into(), "".into(), "".into(), "".into()],
+        });
+        let fx3u_ext = make_prog(
+            FxSeries::Fx3u,
+            vec![
+                vec![
+                    LadderElement::new_contact(1, "X377", "X377", ContactMode::NormallyOpen),
+                    LadderElement::new_contact(2, "M7679", "M7679", ContactMode::RisingEdge),
+                    LadderElement::new_coil(3, "Y377", "Y377", CoilMode::Normal),
+                ],
+                vec![
+                    LadderElement::new_contact(4, "S4095", "S4095", ContactMode::NormallyClosed),
+                    LadderElement::new_coil(5, "M1536", "M1536", CoilMode::SetLatch),
+                    LadderElement::new_coil(6, "S1000", "S1000", CoilMode::ResetUnlatch),
+                ],
+                vec![
+                    LadderElement::new_contact(7, "X0", "X0", ContactMode::NormallyOpen),
+                    LadderElement::new_ton(8, "T511", "T511", 2500),
+                ],
+                vec![
+                    LadderElement::new_contact(9, "T511", "T511", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(10, "T511", "T511", CoilMode::ResetUnlatch),
+                ],
+                vec![
+                    LadderElement::new_contact(11, "X0", "X0", ContactMode::NormallyOpen),
+                    cj_p4095,
+                ],
+                vec![
+                    LadderElement::new_contact(12, "X0", "X0", ContactMode::NormallyOpen),
+                    LadderElement::new_fx_func(13, FxFuncOp::Adprw),
+                ],
+                vec![
+                    LadderElement::new_contact(14, "X0", "X0", ContactMode::NormallyOpen),
+                    LadderElement::new_fx_func(15, FxFuncOp::Ivrd),
+                ],
+            ],
+        );
+        let c3u = compile_ladder_to_fx(&fx3u_ext).expect("FX3U extended program should compile");
+        let d3u = decompile_fx_to_ladder(&c3u.bytes, FX3U_HARDWARE_NAME)
+            .expect("FX3U extended program should decompile");
+        assert_eq!(d3u.rungs.len(), 7);
+        assert_eq!(d3u.rungs[0].elements[0].name, "X377");
+        assert_eq!(d3u.rungs[0].elements[1].name, "M7679");
+        assert_eq!(d3u.rungs[0].elements[1].contact_mode, ContactMode::RisingEdge);
+        assert_eq!(d3u.rungs[0].elements[2].name, "Y377");
+        assert_eq!(d3u.rungs[1].elements[0].name, "S4095");
+        assert_eq!(d3u.rungs[1].elements[0].contact_mode, ContactMode::NormallyClosed);
+        assert_eq!(d3u.rungs[1].elements[1].name, "M1536");
+        assert_eq!(d3u.rungs[1].elements[2].name, "S1000");
+        assert_eq!(d3u.rungs[2].elements[1].name, "T511");
+        assert_eq!(d3u.rungs[2].elements[1].preset_value, 2500);
+        assert_eq!(d3u.rungs[3].elements[0].name, "T511");
+        assert_eq!(d3u.rungs[3].elements[1].name, "T511");
+        assert_eq!(d3u.rungs[3].elements[1].coil_mode, CoilMode::ResetUnlatch);
+        assert_eq!(
+            d3u.rungs[4].elements[1]
+                .fx_func
+                .as_ref()
+                .unwrap()
+                .format_instruction(),
+            "CJ P4095"
+        );
+        let r3u = compile_ladder_to_fx(&d3u).expect("FX3U extended recompile");
+        assert_eq!(r3u.bytes, c3u.bytes);
     }
 }

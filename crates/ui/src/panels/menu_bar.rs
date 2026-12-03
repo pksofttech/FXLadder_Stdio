@@ -467,7 +467,7 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
     });
 }
 
-/// Curated Mitsubishi PLC FX3U-40MT example programs shown in `File -> Load Example (.il)`.
+/// Curated Mitsubishi PLC FX1N / FX3U example programs shown in `File -> Load Example (.il)`.
 /// Every entry is verified by unit tests to parse and compile cleanly with `compile_ladder_to_fx`.
 pub const FX3U_EXAMPLES: &[(&str, &str)] = &[
     ("01 - Motor Start/Stop (Latching)", "example/01_motor_start_stop.il"),
@@ -481,6 +481,7 @@ pub const FX3U_EXAMPLES: &[(&str, &str)] = &[
     ("11 - Drum Rhythm Sequencer Demo", "example/11_drum_rhythm_demo.il"),
     ("12 - Pico-PLC Modbus RTU Slave (9600 8N1, ID=1)", "example/12_pico_modbus_rtu_slave.il"),
     ("13 - Pico-PLC Modbus RTU Master (FROM / TO)", "example/13_pico_modbus_rtu_master.il"),
+    ("14 - FX1N RS-485 Serial Send/Recv (RS FNC 80)", "example/14_fx1n_rs485_rs.il"),
     ("17 - Modbus TCP: Conveyor A to B (X0/X1 -> Y0)", "example/17_factory_io_from_a_to_b.il"),
 ];
 
@@ -499,6 +500,14 @@ mod tests {
                 .unwrap_or_else(|e| panic!("Failed to read {} ({}): {}", label, full_path.display(), e));
             let prog = fxladder_core::IlParser::parse(&content)
                 .unwrap_or_else(|e| panic!("Failed to parse {} ({}): {}", label, rel_path, e));
+            assert!(
+                prog.hardware == fxladder_core::FX1N_HARDWARE_NAME
+                    || prog.hardware == fxladder_core::FX3U_HARDWARE_NAME,
+                "Unexpected target hardware '{}' for {} ({})",
+                prog.hardware,
+                label,
+                rel_path
+            );
             let val_report = fxladder_core::validate_program(&prog);
             assert!(
                 val_report.can_compile(),

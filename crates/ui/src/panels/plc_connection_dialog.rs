@@ -30,10 +30,12 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
     let mut trigger_test = false;
     let mut trigger_toggle_connect = false;
 
+    let target = app.plc_target();
     let max_w = (ctx.content_rect().width() - 32.0).max(480.0);
     let target_w = 540.0_f32.min(max_w);
 
-    Window::new("PLC Connection Setup — Mitsubishi FX3U-40MT")
+    Window::new(format!("PLC Connection Setup — {}", target.display_label()))
+        .id(egui::Id::unique("plc_connection_setup_window"))
         .order(egui::Order::Foreground)
         .open(&mut open)
         .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Blue))
@@ -52,7 +54,7 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                 DialogAccent::Blue,
                 "PLC LINK",
                 "PLC Connection Setup",
-                Some("Mitsubishi FX3U-40MT · Serial 7E1 Session"),
+                Some(&format!("{} · Serial 7E1 Session", target.display_label())),
             );
 
             // 1. Live Connection Status Banner
@@ -93,10 +95,10 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                 PlcConnectionState::Disconnected => (
                     DialogAccent::Blue,
                     "○ Disconnected".to_string(),
-                    Some(
-                        "Click Connect to establish a persistent FX3U-40MT serial session."
-                            .to_string(),
-                    ),
+                    Some(format!(
+                        "Click Connect to establish a persistent {} serial session.",
+                        target.mcu_name()
+                    )),
                 ),
             };
 
@@ -120,6 +122,39 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                         .num_columns(2)
                         .spacing([12.0, 6.0])
                         .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("Target PLC")
+                                    .size(11.5)
+                                    .color(palette.text_primary),
+                            );
+                            let mut chosen_target = target;
+                            egui::ComboBox::from_id_salt("plc_conn_target_series_combo")
+                                .width(220.0)
+                                .selected_text(target.display_label())
+                                .show_ui(ui, |ui| {
+                                    for candidate in crate::target::PlcTarget::ALL {
+                                        let s = candidate.to_series();
+                                        let lbl = format!(
+                                            "{} (X0..X{:o}, M0..M{}, T0..T{})",
+                                            candidate.display_label(),
+                                            s.max_x_index(),
+                                            s.max_m_index(),
+                                            s.max_t_index(),
+                                        );
+                                        if ui
+                                            .selectable_label(chosen_target == candidate, lbl)
+                                            .clicked()
+                                        {
+                                            chosen_target = candidate;
+                                        }
+                                    }
+                                });
+                            if chosen_target != target {
+                                app.set_plc_target(chosen_target);
+                                settings_changed = true;
+                            }
+                            ui.end_row();
+
                             ui.label(
                                 RichText::new("Serial Port")
                                     .size(11.5)
@@ -180,7 +215,7 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                                         egui::Button::new(scan_lbl),
                                     )
                                     .on_hover_text(
-                                        "Scan all serial ports across 38400/9600/19200/57600/115200 7E1 to find FX3U-40MT",
+                                        "Scan all serial ports across 38400/9600/19200/57600/115200 7E1 to find Mitsubishi FX1N / FX3U",
                                     )
                                     .clicked()
                                 {

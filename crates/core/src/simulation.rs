@@ -2,16 +2,16 @@ use std::collections::HashMap;
 use crate::ladder::{parse_int_literal, CoilMode, ContactMode, IOPortMapping, LadderElement, LadderProgram, TypeTag};
 use crate::plc_state::PlcStatusSnapshot;
 
-/// Canonical class of a Mitsubishi FX3U-40MT word register address used by the Simulator.
+/// Canonical class of a Mitsubishi FX1N / FX3U word register address used by the Simulator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WordKey {
     /// Data registers `D0..D7999`
     D(usize),
     /// Special data registers `D8000..D8255`
     Sd(usize),
-    /// Timer current value `T0..T255`
+    /// Timer current value `T0..T511`
     Timer(usize),
-    /// Counter current value `C0..C199`
+    /// Counter current value `C0..C255`
     Counter(usize),
 }
 
@@ -35,7 +35,7 @@ fn classify_word(name: &str) -> Option<WordKey> {
         return None;
     }
     if let Some(r) = s.strip_prefix('T') {
-        return parse_digits(r).filter(|&n| n <= 255).map(WordKey::Timer);
+        return parse_digits(r).filter(|&n| n <= 511).map(WordKey::Timer);
     }
     if let Some(r) = s.strip_prefix('C') {
         return parse_digits(r).filter(|&n| n <= 255).map(WordKey::Counter);
@@ -43,7 +43,7 @@ fn classify_word(name: &str) -> Option<WordKey> {
     None
 }
 
-/// Parses FX3U digit-specified bit devices: `K1..K4` + `X|Y|M|S` + address
+/// Parses Mitsubishi FX1N / FX3U digit-specified bit devices: `K1..K4` + `X|Y|M|S` + address
 /// (octal for `X`/`Y`, decimal for `M`/`S`), e.g. `K4M0`, `K2X0`, `K4Y0`, `K1S0`.
 pub fn parse_kn_bit_device(addr: &str) -> Option<(u8, char, usize)> {
     let u = addr.trim().to_ascii_uppercase();
@@ -67,7 +67,7 @@ pub fn parse_kn_bit_device(addr: &str) -> Option<(u8, char, usize)> {
                 return None;
             }
             let start = usize::from_str_radix(num_str, 8).ok()?;
-            if start <= 0o27 {
+            if start <= 0o377 {
                 Some((digits, 'X', start))
             } else {
                 None
@@ -78,7 +78,7 @@ pub fn parse_kn_bit_device(addr: &str) -> Option<(u8, char, usize)> {
                 return None;
             }
             let start = usize::from_str_radix(num_str, 8).ok()?;
-            if start <= 0o17 {
+            if start <= 0o377 {
                 Some((digits, 'Y', start))
             } else {
                 None
@@ -86,7 +86,7 @@ pub fn parse_kn_bit_device(addr: &str) -> Option<(u8, char, usize)> {
         }
         'M' => {
             let start = num_str.parse::<usize>().ok()?;
-            if start <= 511 || (8000..=8255).contains(&start) {
+            if start <= 7679 || (8000..=8255).contains(&start) {
                 Some((digits, 'M', start))
             } else {
                 None
@@ -94,7 +94,7 @@ pub fn parse_kn_bit_device(addr: &str) -> Option<(u8, char, usize)> {
         }
         'S' => {
             let start = num_str.parse::<usize>().ok()?;
-            if start <= 999 {
+            if start <= 4095 {
                 Some((digits, 'S', start))
             } else {
                 None
@@ -119,11 +119,12 @@ fn word_aliases(key: WordKey) -> Vec<String> {
     }
 }
 
-/// Parses pure Mitsubishi FX3U-40MT bit device addresses:
-/// - `X0..X27` (octal) -> `('X', 0..24)`
-/// - `Y0..Y17` (octal) -> `('Y', 0..16)`
-/// - `M0..M511` -> `('M', 0..512)`
+/// Parses pure Mitsubishi FX1N / FX3U bit device addresses:
+/// - `X0..X377` (octal) -> `('X', 0..256)`
+/// - `Y0..Y377` (octal) -> `('Y', 0..256)`
+/// - `M0..M7679` -> `('M', 0..7680)`
 /// - `M8000..M8255` -> `('S', 0..256)`
+/// - `S0..S4095` -> `('R', 0..4096)`
 fn get_fx_channel_info(name: &str) -> Option<(char, usize)> {
     let s = name.trim().to_ascii_uppercase();
     let mut chars = s.chars();
@@ -139,7 +140,7 @@ fn get_fx_channel_info(name: &str) -> Option<(char, usize)> {
                 return None;
             }
             let octal = usize::from_str_radix(rest, 8).ok()?;
-            if octal <= 0o27 {
+            if octal <= 0o377 {
                 Some(('X', octal))
             } else {
                 None
@@ -150,7 +151,7 @@ fn get_fx_channel_info(name: &str) -> Option<(char, usize)> {
                 return None;
             }
             let octal = usize::from_str_radix(rest, 8).ok()?;
-            if octal <= 0o17 {
+            if octal <= 0o377 {
                 Some(('Y', octal))
             } else {
                 None
@@ -160,7 +161,7 @@ fn get_fx_channel_info(name: &str) -> Option<(char, usize)> {
             let idx = rest.parse::<usize>().ok()?;
             if (8000..=8255).contains(&idx) {
                 Some(('S', idx - 8000))
-            } else if idx <= 511 {
+            } else if idx <= 7679 {
                 Some(('M', idx))
             } else {
                 None
@@ -168,7 +169,7 @@ fn get_fx_channel_info(name: &str) -> Option<(char, usize)> {
         }
         'S' => {
             let idx = rest.parse::<usize>().ok()?;
-            if idx <= 999 {
+            if idx <= 4095 {
                 Some(('R', idx))
             } else {
                 None
@@ -1164,14 +1165,14 @@ impl PlcSimulator {
         self.acc_bool = snapshot.acc_bool;
         self.acc_word = snapshot.acc_word;
 
-        // 1. Digital Inputs: FX3U-40MT octal X0..X7, X10..X17, X20..X27 (24 inputs)
+        // 1. Digital Inputs: Mitsubishi FX1N / FX3U octal X0..X7, X10..X17, X20..X27 (24 base inputs)
         for i in 0..24 {
             let val = snapshot.bit_mem[i] != 0;
             self.inputs.insert(format!("X{:o}", i), val);
             self.inputs.insert(format!("X{:02o}", i), val);
         }
 
-        // 2. Digital Outputs: FX3U-40MT octal Y0..Y7, Y10..Y17 (16 outputs)
+        // 2. Digital Outputs: Mitsubishi FX1N / FX3U octal Y0..Y7, Y10..Y17 (16 base outputs)
         for i in 0..16 {
             let val = snapshot.bit_mem[0x20 + i] != 0;
             self.outputs.insert(format!("Y{:o}", i), val);

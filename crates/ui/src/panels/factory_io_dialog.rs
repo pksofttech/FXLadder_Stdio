@@ -125,7 +125,7 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
                 DialogAccent::Blue,
                 "MODBUS TCP",
                 "Modbus TCP Simulator Bridge",
-                Some("Synchronize FX3U-40MT Local Simulator over Modbus TCP (default port 1502)"),
+                Some("Synchronize Mitsubishi FX Local Simulator over Modbus TCP (default port 1502)"),
             );
 
             // Live Status Banner
@@ -374,8 +374,8 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
                 }
             });
 
-            // Card 2: FX3U-40MT I/O Mapping & Presets
-            dialog_section_card(ui, palette, Some("FX3U-40MT I/O Mapping & Presets"), |ui| {
+            // Card 2: Mitsubishi FX I/O Mapping & Presets
+            dialog_section_card(ui, palette, Some("Mitsubishi FX I/O Mapping & Presets"), |ui| {
                 ui.add_enabled_ui(!is_running, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         let pks_btn = egui::Button::new(
@@ -407,7 +407,7 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
                         }
 
                         let full_btn = egui::Button::new(
-                            RichText::new("FX3U-40MT Full (24 DI / 16 DO)")
+                            RichText::new("FX Standard (24 DI / 16 DO)")
                                 .size(10.5)
                                 .color(palette.text_primary),
                         )

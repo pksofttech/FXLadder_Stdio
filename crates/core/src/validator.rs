@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use crate::ladder::{CoilMode, LadderElement, LadderProgram, Rung, TypeTag};
+use crate::ladder::{CoilMode, FxSeries, LadderElement, LadderProgram, Rung, TypeTag};
 
 /// Validation profile for the Ladder Diagram validator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -333,15 +333,17 @@ fn is_readonly_special_relay(name: &str) -> bool {
     )
 }
 
-/// R27: Validate Mitsubishi PLC FX3U-40MT device address ranges on direct `<prefix><digits>` addresses:
-/// - `X<n>`: octal `0..=0o27` (24 inputs, no `8`/`9`)
-/// - `Y<n>`: octal `0..=0o17` (16 outputs, no `8`/`9`)
-/// - `M<n>`: `0..=511` or `8000..=8255`
-/// - `T<n>`: `0..=255`
-/// - `C<n>`: `0..=199`
-/// - `D<n>`: `0..=511` or `8000..=8255`
+/// R27: Validate Mitsubishi FX1N / FX3U device address ranges on direct `<prefix><digits>` addresses:
+/// - `X<n>`: octal `0..=series.max_x_index()` (no `8`/`9`)
+/// - `Y<n>`: octal `0..=series.max_y_index()` (no `8`/`9`)
+/// - `M<n>`: `0..=series.max_m_index()` or `8000..=8255`
+/// - `S<n>`: `0..=series.max_s_index()`
+/// - `T<n>`: `0..=series.max_t_index()`
+/// - `C<n>`: `0..=series.max_c_index()`
+/// - `D<n>`: `0..=series.max_d_index()` or `8000..=8255`
+/// - `P<n>`: `0..=series.max_p_index()`
 /// Legacy `%IX`/`%QX` aliases and symbolic tag names (e.g. `X_START`) are skipped.
-fn validate_fx3u_device_range(raw: &str) -> Option<(String, String)> {
+fn validate_fx_device_range(raw: &str, series: FxSeries) -> Option<(String, String)> {
     let s = raw.trim().to_ascii_uppercase();
     let mut chars = s.chars();
     let prefix = chars.next()?;
@@ -350,94 +352,147 @@ fn validate_fx3u_device_range(raw: &str) -> Option<(String, String)> {
         return None;
     }
 
+    let sn = series.short_name();
     match prefix {
         'X' => {
+            let max_x = u32::from(series.max_x_index());
             let has_non_octal = rest.chars().any(|c| c == '8' || c == '9');
             let octal_val = u32::from_str_radix(rest, 8).ok();
-            if has_non_octal || octal_val.map_or(true, |v| v > 0o27) {
+            if has_non_octal || octal_val.map_or(true, |v| v > max_x) {
                 return Some((
                     format!(
-                        "Invalid FX3U-40MT octal input address '{}': out of range or contains non-octal digit (8/9)",
+                        "Invalid {} octal input address '{}': out of range or contains non-octal digit (8/9)",
+                        sn,
                         raw.trim()
                     ),
-                    "Use valid FX3U-40MT octal input addresses: X0–X7, X10–X17, X20–X27 (24 inputs)"
-                        .to_string(),
+                    format!(
+                        "Use valid {} octal input addresses: X0..X{:o}",
+                        sn,
+                        series.max_x_index()
+                    ),
                 ));
             }
         }
         'Y' => {
+            let max_y = u32::from(series.max_y_index());
             let has_non_octal = rest.chars().any(|c| c == '8' || c == '9');
             let octal_val = u32::from_str_radix(rest, 8).ok();
-            if has_non_octal || octal_val.map_or(true, |v| v > 0o17) {
+            if has_non_octal || octal_val.map_or(true, |v| v > max_y) {
                 return Some((
                     format!(
-                        "Invalid FX3U-40MT octal output address '{}': out of range or contains non-octal digit (8/9)",
+                        "Invalid {} octal output address '{}': out of range or contains non-octal digit (8/9)",
+                        sn,
                         raw.trim()
                     ),
-                    "Use valid FX3U-40MT octal output addresses: Y0–Y7, Y10–Y17 (16 outputs)"
-                        .to_string(),
+                    format!(
+                        "Use valid {} octal output addresses: Y0..Y{:o}",
+                        sn,
+                        series.max_y_index()
+                    ),
                 ));
             }
         }
         'M' => {
+            let max_m = u32::from(series.max_m_index());
             let val = rest.parse::<u32>().ok();
-            if val.map_or(true, |v| !(v <= 511 || (8000..=8255).contains(&v))) {
+            if val.map_or(true, |v| !(v <= max_m || (8000..=8255).contains(&v))) {
                 return Some((
                     format!(
-                        "Invalid FX3U-40MT relay address '{}': out of supported range",
+                        "Invalid {} relay address '{}': out of supported range",
+                        sn,
                         raw.trim()
                     ),
-                    "Use valid FX3U-40MT relay addresses: M0–M511 or special relays M8000–M8255"
-                        .to_string(),
+                    format!(
+                        "Use valid {} relay addresses: M0..M{} or special relays M8000..M8255",
+                        sn,
+                        series.max_m_index()
+                    ),
                 ));
             }
         }
         'T' => {
+            let max_t = u32::from(series.max_t_index());
             let val = rest.parse::<u32>().ok();
-            if val.map_or(true, |v| v > 255) {
+            if val.map_or(true, |v| v > max_t) {
                 return Some((
                     format!(
-                        "Invalid FX3U-40MT timer address '{}': out of supported range",
+                        "Invalid {} timer address '{}': out of supported range",
+                        sn,
                         raw.trim()
                     ),
-                    "Use valid FX3U-40MT timer addresses: T0–T255".to_string(),
+                    format!("Use valid {} timer addresses: T0..T{}", sn, series.max_t_index()),
                 ));
             }
         }
         'C' => {
+            let max_c = u32::from(series.max_c_index());
             let val = rest.parse::<u32>().ok();
-            if val.map_or(true, |v| v > 255) {
+            if val.map_or(true, |v| v > max_c) {
                 return Some((
                     format!(
-                        "Invalid FX3U-40MT counter address '{}': out of supported range",
+                        "Invalid {} counter address '{}': out of supported range",
+                        sn,
                         raw.trim()
                     ),
-                    "Use valid FX3U-40MT counter addresses: C0–C255".to_string(),
+                    format!(
+                        "Use valid {} counter addresses: C0..C{}",
+                        sn,
+                        series.max_c_index()
+                    ),
                 ));
             }
         }
         'S' => {
+            let max_s = u32::from(series.max_s_index());
             let val = rest.parse::<u32>().ok();
-            if val.map_or(true, |v| v > 999) {
+            if val.map_or(true, |v| v > max_s) {
                 return Some((
                     format!(
-                        "Invalid FX3U-40MT state relay address '{}': out of supported range",
+                        "Invalid {} state relay address '{}': out of supported range",
+                        sn,
                         raw.trim()
                     ),
-                    "Use valid FX3U-40MT state relay addresses: S0–S999".to_string(),
+                    format!(
+                        "Use valid {} state relay addresses: S0..S{}",
+                        sn,
+                        series.max_s_index()
+                    ),
                 ));
             }
         }
         'D' => {
+            let max_d = u32::from(series.max_d_index());
             let val = rest.parse::<u32>().ok();
-            if val.map_or(true, |v| !(v <= 511 || (8000..=8255).contains(&v))) {
+            if val.map_or(true, |v| !(v <= max_d || (8000..=8255).contains(&v))) {
                 return Some((
                     format!(
-                        "Invalid FX3U-40MT data register address '{}': out of supported range",
+                        "Invalid {} data register address '{}': out of supported range",
+                        sn,
                         raw.trim()
                     ),
-                    "Use valid FX3U-40MT data registers: D0–D511 or special registers D8000–D8255"
-                        .to_string(),
+                    format!(
+                        "Use valid {} data registers: D0..D{} or special registers D8000..D8255",
+                        sn,
+                        series.max_d_index()
+                    ),
+                ));
+            }
+        }
+        'P' => {
+            let max_p = u32::from(series.max_p_index());
+            let val = rest.parse::<u32>().ok();
+            if val.map_or(true, |v| v > max_p) {
+                return Some((
+                    format!(
+                        "Invalid {} pointer address '{}': out of supported range",
+                        sn,
+                        raw.trim()
+                    ),
+                    format!(
+                        "Use valid {} pointer addresses: P0..P{}",
+                        sn,
+                        series.max_p_index()
+                    ),
                 ));
             }
         }
@@ -621,6 +676,9 @@ fn validate_element_semantics(
     el: &LadderElement,
     issues: &mut Vec<ValidationIssue>,
 ) {
+    let series = program.fx_series();
+    let sn = series.short_name();
+
     // R31: Symbol resolution & reserved IEC keyword checks on variable-referencing elements
     if matches!(
         el.element_type,
@@ -647,7 +705,13 @@ fn validate_element_semantics(
                         "Undefined symbol '{}': not declared in Symbol Table or I/O Mapping",
                         n
                     ),
-                    suggestion: "Declare the symbol in the Global Symbol Table / I/O Mapping or use a direct FX3U address (e.g. X0..X27, Y0..Y17, M0..M511, M8013, T0, C0)".to_string(),
+                    suggestion: format!(
+                        "Declare the symbol in the Global Symbol Table / I/O Mapping or use a direct {} address (e.g. X0..X{:o}, Y0..Y{:o}, M0..M{}, M8013, T0, C0)",
+                        sn,
+                        series.max_x_index(),
+                        series.max_y_index(),
+                        series.max_m_index()
+                    ),
                 });
             }
         }
@@ -662,11 +726,17 @@ fn validate_element_semantics(
                     rung_idx,
                     element_ids: vec![el.id],
                     message: "Missing tag/address on Contact/Coil".to_string(),
-                    suggestion: "Assign a valid BOOL tag or FX3U bit address (e.g. X0..X27, Y0..Y17, M0..M511, M8013, T0, C0)".to_string(),
+                    suggestion: format!(
+                        "Assign a valid BOOL tag or {} bit address (e.g. X0..X{:o}, Y0..Y{:o}, M0..M{}, M8013, T0, C0)",
+                        sn,
+                        series.max_x_index(),
+                        series.max_y_index(),
+                        series.max_m_index()
+                    ),
                 });
             } else {
-                // R27: FX3U-40MT device range check (X/Y octal, M/T/C/D ranges)
-                if let Some((msg, suggestion)) = validate_fx3u_device_range(&el.name) {
+                // R27: FX1N / FX3U device range check (X/Y octal, M/S/T/C/D/P ranges)
+                if let Some((msg, suggestion)) = validate_fx_device_range(&el.name, series) {
                     issues.push(ValidationIssue {
                         rule_id: "R27",
                         severity: ValidationSeverity::Error,
@@ -688,7 +758,11 @@ fn validate_element_semantics(
                                 "Cannot write to read-only physical input '{}'",
                                 el.name.trim()
                             ),
-                            suggestion: "Use a physical output (Y0..Y17) or auxiliary relay (M0..M511)".to_string(),
+                            suggestion: format!(
+                                "Use a physical output (Y0..Y{:o}) or auxiliary relay (M0..M{})",
+                                series.max_y_index(),
+                                series.max_m_index()
+                            ),
                         });
                     } else if is_readonly_special_relay(&el.name) {
                         issues.push(ValidationIssue {
@@ -697,10 +771,15 @@ fn validate_element_semantics(
                             rung_idx,
                             element_ids: vec![el.id],
                             message: format!(
-                                "Cannot write to read-only FX3U special relay '{}'",
+                                "Cannot write to read-only {} special relay '{}'",
+                                sn,
                                 el.name.trim()
                             ),
-                            suggestion: "Special relays (M8000, M8011–M8014, etc.) are system-driven; use an output (Y0..Y17) or auxiliary relay (M0..M511)".to_string(),
+                            suggestion: format!(
+                                "Special relays (M8000, M8011–M8014, etc.) are system-driven; use an output (Y0..Y{:o}) or auxiliary relay (M0..M{})",
+                                series.max_y_index(),
+                                series.max_m_index()
+                            ),
                         });
                     }
                 }
@@ -714,7 +793,13 @@ fn validate_element_semantics(
                             "Contact/Coil '{}' requires a BOOL tag/address, not a word register",
                             el.name.trim()
                         ),
-                        suggestion: "Use an FX3U bit address (e.g. X0..X27, Y0..Y17, M0..M511, M8013, T0, C0) or bit-indexed register (e.g. D0.0)".to_string(),
+                        suggestion: format!(
+                            "Use an {} bit address (e.g. X0..X{:o}, Y0..Y{:o}, M0..M{}, M8013, T0, C0) or bit-indexed register (e.g. D0.0)",
+                            sn,
+                            series.max_x_index(),
+                            series.max_y_index(),
+                            series.max_m_index()
+                        ),
                     });
                 }
             }
@@ -727,9 +812,13 @@ fn validate_element_semantics(
                     rung_idx,
                     element_ids: vec![el.id],
                     message: "Timer block missing required name".to_string(),
-                    suggestion: "Provide a valid FX3U timer address (T0..T255)".to_string(),
+                    suggestion: format!(
+                        "Provide a valid {} timer address (T0..T{})",
+                        sn,
+                        series.max_t_index()
+                    ),
                 });
-            } else if let Some((msg, suggestion)) = validate_fx3u_device_range(&el.name) {
+            } else if let Some((msg, suggestion)) = validate_fx_device_range(&el.name, series) {
                 issues.push(ValidationIssue {
                     rule_id: "R27",
                     severity: ValidationSeverity::Error,
@@ -758,7 +847,8 @@ fn validate_element_semantics(
                     rung_idx,
                     element_ids: vec![el.id],
                     message: format!(
-                        "FX3U Timer '{}' preset ({} ms) must be in 1..={} ms (K1..K32767)",
+                        "{} Timer '{}' preset ({} ms) must be in 1..={} ms (K1..K32767)",
+                        sn,
                         el.name.trim(),
                         el.preset_value,
                         max_preset
@@ -775,7 +865,8 @@ fn validate_element_semantics(
                     rung_idx,
                     element_ids: vec![el.id],
                     message: format!(
-                        "FX3U Timer '{}' preset ({} ms) is not a multiple of {} ms; timer uses {} ms K-tick resolution",
+                        "{} Timer '{}' preset ({} ms) is not a multiple of {} ms; timer uses {} ms K-tick resolution",
+                        sn,
                         el.name.trim(),
                         el.preset_value,
                         tick_ms,
@@ -796,9 +887,13 @@ fn validate_element_semantics(
                     rung_idx,
                     element_ids: vec![el.id],
                     message: "Counter block missing required name".to_string(),
-                    suggestion: "Provide a valid FX3U counter address (C0..C255)".to_string(),
+                    suggestion: format!(
+                        "Provide a valid {} counter address (C0..C{})",
+                        sn,
+                        series.max_c_index()
+                    ),
                 });
-            } else if let Some((msg, suggestion)) = validate_fx3u_device_range(&el.name) {
+            } else if let Some((msg, suggestion)) = validate_fx_device_range(&el.name, series) {
                 issues.push(ValidationIssue {
                     rule_id: "R27",
                     severity: ValidationSeverity::Error,
@@ -815,7 +910,8 @@ fn validate_element_semantics(
                     rung_idx,
                     element_ids: vec![el.id],
                     message: format!(
-                        "FX3U Counter '{}' preset ({}) must be in 1..=32767 (K1..K32767)",
+                        "{} Counter '{}' preset ({}) must be in 1..=32767 (K1..K32767)",
+                        sn,
                         el.name.trim(),
                         el.preset_value
                     ),
@@ -824,7 +920,7 @@ fn validate_element_semantics(
             }
         }
         TypeTag::FxFunc => {
-            validate_fx_func_element(rung_idx, el, issues);
+            validate_fx_func_element(series, rung_idx, el, issues);
         }
         _ => {}
     }
@@ -867,17 +963,32 @@ fn parse_fx_func_device(raw: &str) -> Option<(char, u32)> {
     }
 }
 
-fn validate_fx_func_device_range(raw: &str) -> Option<String> {
+fn validate_fx_func_device_range(raw: &str, series: FxSeries) -> Option<String> {
     let u = raw.trim().to_ascii_uppercase();
+    let sn = series.short_name();
     // Accept valid digit-specified bit devices (K1..K4 + X/Y/M/S), reject invalid K-prefixed bit devices
     if let Some(after_k) = u.strip_prefix('K') {
         if after_k.chars().any(|c| c.is_ascii_alphabetic()) {
-            if crate::simulation::parse_kn_bit_device(&u).is_some() {
-                return None;
+            if let Some((_, pfx, start)) = crate::simulation::parse_kn_bit_device(&u) {
+                let in_range = match pfx {
+                    'X' => start <= usize::from(series.max_x_index()),
+                    'Y' => start <= usize::from(series.max_y_index()),
+                    'M' => start <= usize::from(series.max_m_index()) || (8000..=8255).contains(&start),
+                    'S' => start <= usize::from(series.max_s_index()),
+                    _ => false,
+                };
+                if in_range {
+                    return None;
+                }
             }
             return Some(format!(
-                "Invalid FX3U digit-specified bit device '{}': use K1..K4 with X0..X27, Y0..Y17, M0..M511, or S0..S999",
-                raw.trim()
+                "Invalid {} digit-specified bit device '{}': use K1..K4 with X0..X{:o}, Y0..Y{:o}, M0..M{}, or S0..S{}",
+                sn,
+                raw.trim(),
+                series.max_x_index(),
+                series.max_y_index(),
+                series.max_m_index(),
+                series.max_s_index()
             ));
         }
     }
@@ -889,64 +1000,100 @@ fn validate_fx_func_device_range(raw: &str) -> Option<String> {
     }
     match pfx {
         'X' => {
+            let max_x = u32::from(series.max_x_index());
             if rest.chars().any(|c| c == '8' || c == '9')
-                || u32::from_str_radix(rest, 8).map_or(true, |v| v > 0o27)
+                || u32::from_str_radix(rest, 8).map_or(true, |v| v > max_x)
             {
-                return Some(format!("Invalid FX3U octal input '{}': use X0..X27", raw.trim()));
+                return Some(format!(
+                    "Invalid {} octal input '{}': use X0..X{:o}",
+                    sn,
+                    raw.trim(),
+                    series.max_x_index()
+                ));
             }
         }
         'Y' => {
+            let max_y = u32::from(series.max_y_index());
             if rest.chars().any(|c| c == '8' || c == '9')
-                || u32::from_str_radix(rest, 8).map_or(true, |v| v > 0o17)
+                || u32::from_str_radix(rest, 8).map_or(true, |v| v > max_y)
             {
-                return Some(format!("Invalid FX3U octal output '{}': use Y0..Y17", raw.trim()));
+                return Some(format!(
+                    "Invalid {} octal output '{}': use Y0..Y{:o}",
+                    sn,
+                    raw.trim(),
+                    series.max_y_index()
+                ));
             }
         }
         'M' => {
+            let max_m = u32::from(series.max_m_index());
             if rest
                 .parse::<u32>()
-                .map_or(true, |v| !(v <= 511 || (8000..=8255).contains(&v)))
+                .map_or(true, |v| !(v <= max_m || (8000..=8255).contains(&v)))
             {
                 return Some(format!(
-                    "Invalid FX3U relay '{}': use M0..M511 or M8000..M8255",
-                    raw.trim()
+                    "Invalid {} relay '{}': use M0..M{} or M8000..M8255",
+                    sn,
+                    raw.trim(),
+                    series.max_m_index()
                 ));
             }
         }
         'S' => {
-            if rest.parse::<u32>().map_or(true, |v| v > 999) {
+            let max_s = u32::from(series.max_s_index());
+            if rest.parse::<u32>().map_or(true, |v| v > max_s) {
                 return Some(format!(
-                    "Invalid FX3U state relay '{}': use S0..S999",
-                    raw.trim()
+                    "Invalid {} state relay '{}': use S0..S{}",
+                    sn,
+                    raw.trim(),
+                    series.max_s_index()
                 ));
             }
         }
         'T' => {
-            if rest.parse::<u32>().map_or(true, |v| v > 255) {
-                return Some(format!("Invalid FX3U timer '{}': use T0..T255", raw.trim()));
+            let max_t = u32::from(series.max_t_index());
+            if rest.parse::<u32>().map_or(true, |v| v > max_t) {
+                return Some(format!(
+                    "Invalid {} timer '{}': use T0..T{}",
+                    sn,
+                    raw.trim(),
+                    series.max_t_index()
+                ));
             }
         }
         'C' => {
-            if rest.parse::<u32>().map_or(true, |v| v > 255) {
-                return Some(format!("Invalid FX3U counter '{}': use C0..C255", raw.trim()));
+            let max_c = u32::from(series.max_c_index());
+            if rest.parse::<u32>().map_or(true, |v| v > max_c) {
+                return Some(format!(
+                    "Invalid {} counter '{}': use C0..C{}",
+                    sn,
+                    raw.trim(),
+                    series.max_c_index()
+                ));
             }
         }
         'D' => {
+            let max_d = u32::from(series.max_d_index());
             if rest
                 .parse::<u32>()
-                .map_or(true, |v| !(v <= 7999 || (8000..=8255).contains(&v)))
+                .map_or(true, |v| !(v <= max_d || (8000..=8255).contains(&v)))
             {
                 return Some(format!(
-                    "Invalid FX3U data register '{}': use D0..D7999 or D8000..D8255",
-                    raw.trim()
+                    "Invalid {} data register '{}': use D0..D{} or D8000..D8255",
+                    sn,
+                    raw.trim(),
+                    series.max_d_index()
                 ));
             }
         }
         'P' => {
-            if rest.parse::<u32>().map_or(true, |v| v > 127) {
+            let max_p = u32::from(series.max_p_index());
+            if rest.parse::<u32>().map_or(true, |v| v > max_p) {
                 return Some(format!(
-                    "Invalid FX3U pointer '{}': use P0..P127",
-                    raw.trim()
+                    "Invalid {} pointer '{}': use P0..P{}",
+                    sn,
+                    raw.trim(),
+                    series.max_p_index()
                 ));
             }
         }
@@ -956,23 +1103,46 @@ fn validate_fx_func_device_range(raw: &str) -> Option<String> {
 }
 
 fn validate_fx_func_element(
+    series: FxSeries,
     rung_idx: usize,
     el: &LadderElement,
     issues: &mut Vec<ValidationIssue>,
 ) {
     use crate::ladder::FxFuncOp;
 
+    let sn = series.short_name();
     let Some(ref fx) = el.fx_func else {
         issues.push(ValidationIssue {
             rule_id: "R27",
             severity: ValidationSeverity::Error,
             rung_idx,
             element_ids: vec![el.id],
-            message: "FX3U Applied Instruction is missing operand parameters".to_string(),
-            suggestion: "Re-insert or configure the FX3U instruction operands".to_string(),
+            message: format!("{} Applied Instruction is missing operand parameters", sn),
+            suggestion: format!("Re-insert or configure the {} instruction operands", sn),
         });
         return;
     };
+
+    // R28: Target PLC series instruction support check
+    if !series.supports_fx_func(fx.op) {
+        let suggestion = if fx.op == FxFuncOp::Adprw {
+            "Switch Target PLC to FX3U, or use FROM/TO (FNC 78/79) with D8130=K1 on FX1N"
+        } else {
+            "Switch Target PLC to Mitsubishi FX3U"
+        };
+        issues.push(ValidationIssue {
+            rule_id: "R28",
+            severity: ValidationSeverity::Error,
+            rung_idx,
+            element_ids: vec![el.id],
+            message: format!(
+                "{} is only supported on Mitsubishi FX3U (active target is {})",
+                fx.op.mnemonic(),
+                sn
+            ),
+            suggestion: suggestion.to_string(),
+        });
+    }
 
     let dest_indices: &[usize] = match fx.op {
         FxFuncOp::Mov
@@ -1058,7 +1228,7 @@ fn validate_fx_func_element(
                 rung_idx,
                 element_ids: vec![el.id],
                 message: format!("{} missing required operand {}", fx.op.mnemonic(), lbl),
-                suggestion: format!("Provide a valid FX3U operand for {}", lbl),
+                suggestion: format!("Provide a valid {} operand for {}", sn, lbl),
             });
             continue;
         }
@@ -1079,8 +1249,13 @@ fn validate_fx_func_element(
                         lbl,
                         trimmed
                     ),
-                    suggestion: "Use a writable FX3U device (e.g. D0..D7999, M0..M511, Y0..Y17)"
-                        .to_string(),
+                    suggestion: format!(
+                        "Use a writable {} device (e.g. D0..D{}, M0..M{}, Y0..Y{:o})",
+                        sn,
+                        series.max_d_index(),
+                        series.max_m_index(),
+                        series.max_y_index()
+                    ),
                 });
                 continue;
             }
@@ -1099,8 +1274,13 @@ fn validate_fx_func_element(
                         fx.op.mnemonic(),
                         trimmed
                     ),
-                    suggestion: "Use a writable FX3U destination (D0..D7999, M0..M511, Y0..Y17)"
-                        .to_string(),
+                    suggestion: format!(
+                        "Use a writable {} destination (D0..D{}, M0..M{}, Y0..Y{:o})",
+                        sn,
+                        series.max_d_index(),
+                        series.max_m_index(),
+                        series.max_y_index()
+                    ),
                 });
                 continue;
             }
@@ -1119,8 +1299,10 @@ fn validate_fx_func_element(
                             fx.op.mnemonic(),
                             trimmed
                         ),
-                        suggestion: "Use writable data registers D0..D7999 or comm registers D8120..D8130"
-                            .to_string(),
+                        suggestion: format!(
+                            "Use writable data registers D0..D{} or comm registers D8120..D8130",
+                            series.max_d_index()
+                        ),
                     });
                     continue;
                 }
@@ -1128,14 +1310,14 @@ fn validate_fx_func_element(
         }
 
         if !is_const {
-            if let Some(msg) = validate_fx_func_device_range(trimmed) {
+            if let Some(msg) = validate_fx_func_device_range(trimmed, series) {
                 issues.push(ValidationIssue {
                     rule_id: "R27",
                     severity: ValidationSeverity::Error,
                     rung_idx,
                     element_ids: vec![el.id],
                     message: format!("{}: {}", fx.op.mnemonic(), msg),
-                    suggestion: "Use a valid Mitsubishi FX3U-40MT device address".to_string(),
+                    suggestion: format!("Use a valid {} device address", series.display_name()),
                 });
             }
         }
@@ -1254,8 +1436,9 @@ fn validate_fx_func_element(
         }
         FxFuncOp::Cj | FxFuncOp::Call => {
             let trimmed = fx.args[0].trim();
+            let max_p = u32::from(series.max_p_index());
             if !trimmed.is_empty()
-                && !matches!(parse_fx_func_device(trimmed), Some(('P', n)) if n <= 127)
+                && !matches!(parse_fx_func_device(trimmed), Some(('P', n)) if n <= max_p)
             {
                 issues.push(ValidationIssue {
                     rule_id: "R27",
@@ -1263,11 +1446,12 @@ fn validate_fx_func_element(
                     rung_idx,
                     element_ids: vec![el.id],
                     message: format!(
-                        "{} target '{}' must be a pointer P0..P127",
+                        "{} target '{}' must be a pointer P0..P{}",
                         fx.op.mnemonic(),
-                        trimmed
+                        trimmed,
+                        series.max_p_index()
                     ),
-                    suggestion: "Use a pointer address such as P0..P127".to_string(),
+                    suggestion: format!("Use a pointer address such as P0..P{}", series.max_p_index()),
                 });
             }
         }
@@ -1890,7 +2074,10 @@ pub fn validate_program(program: &LadderProgram) -> ProgramValidationReport {
                             tag,
                             occs.len()
                         ),
-                        suggestion: "Drive each physical output from a single Coil; combine logic with OR branches or auxiliary relays (M0..M511)".to_string(),
+                        suggestion: format!(
+                            "Drive each physical output from a single Coil; combine logic with OR branches or auxiliary relays (M0..M{})",
+                            program.fx_series().max_m_index()
+                        ),
                     });
                 } else {
                     issues.push(ValidationIssue {
@@ -2779,13 +2966,14 @@ mod tests {
     }
 
     #[test]
-    fn r27_fx3u_40mt_octal_io_validation() {
-        // Valid FX3U-40MT octal inputs (X0..X7, X10..X17, X20..X27) and outputs (Y0..Y7, Y10..Y17)
+    fn r27_fx_series_octal_io_validation() {
+        // Valid FX3U octal inputs (X0..X377) and outputs (Y0..Y377)
         for (inp, out) in [
             ("X0", "Y0"),
             ("X7", "Y0"),
             ("X10", "Y17"),
             ("X27", "Y17"),
+            ("X377", "Y377"),
         ] {
             let p = prog_with_rungs(vec![rung_with(
                 0,
@@ -2807,8 +2995,8 @@ mod tests {
             );
         }
 
-        // Invalid FX3U-40MT octal inputs: X8, X9, X30
-        for bad_in in ["X8", "X9", "X30"] {
+        // Invalid FX3U octal inputs: X8, X9, X400
+        for bad_in in ["X8", "X9", "X400"] {
             let p = prog_with_rungs(vec![rung_with(
                 0,
                 vec![
@@ -2828,8 +3016,8 @@ mod tests {
             );
         }
 
-        // Invalid FX3U-40MT octal outputs: Y8, Y20
-        for bad_out in ["Y8", "Y20"] {
+        // Invalid FX3U octal outputs: Y8, Y400
+        for bad_out in ["Y8", "Y400"] {
             let p = prog_with_rungs(vec![rung_with(
                 0,
                 vec![
@@ -2915,8 +3103,8 @@ mod tests {
 
     #[test]
     fn r27_fx3u_full_device_ranges() {
-        // Valid M511, M8013 on Contact/Coil
-        for relay in ["M511", "M8013"] {
+        // Valid M511, M7679, M8013 on Contact/Coil
+        for relay in ["M511", "M7679", "M8013"] {
             let p = prog_with_rungs(vec![rung_with(
                 0,
                 vec![
@@ -2928,8 +3116,8 @@ mod tests {
             assert!(report.can_compile(), "Expected '{relay}' to pass: {:?}", report.issues);
         }
 
-        // Invalid M512, M7999 -> R27 ERROR
-        for bad_m in ["M512", "M7999"] {
+        // Invalid M7680, M7999 -> R27 ERROR
+        for bad_m in ["M7680", "M7999"] {
             let p = prog_with_rungs(vec![rung_with(
                 0,
                 vec![
@@ -2948,11 +3136,11 @@ mod tests {
             );
         }
 
-        // Valid T255 vs Invalid T256
+        // Valid T511 vs Invalid T512
         let mut t_ok = LadderElement::default();
         t_ok.id = 2;
         t_ok.element_type = TypeTag::Ton;
-        t_ok.name = "T255".to_string();
+        t_ok.name = "T511".to_string();
         t_ok.preset_value = 1000;
         let p_t_ok = prog_with_rungs(vec![rung_with(
             0,
@@ -2967,7 +3155,7 @@ mod tests {
         let mut t_bad = LadderElement::default();
         t_bad.id = 2;
         t_bad.element_type = TypeTag::Ton;
-        t_bad.name = "T256".to_string();
+        t_bad.name = "T512".to_string();
         t_bad.preset_value = 1000;
         let p_t_bad = prog_with_rungs(vec![rung_with(
             0,
@@ -3348,21 +3536,21 @@ mod tests {
     fn phase4_validates_state_relays_c200_c255_and_kn_bit_devices() {
         use crate::ladder::{ContactMode, FxFuncOp, FxFuncParams};
 
-        // Valid S0 contact & S999 coil
+        // Valid S0 contact & S4095 coil on FX3U
         let p_s_ok = prog_with_rungs(vec![rung_with(
             0,
             vec![
                 LadderElement::new_contact(1, "S0", "S0", ContactMode::NormallyOpen),
-                LadderElement::new_coil(2, "S999", "S999", CoilMode::SetLatch),
+                LadderElement::new_coil(2, "S4095", "S4095", CoilMode::SetLatch),
             ],
         )]);
         assert!(validate_program(&p_s_ok).can_compile());
 
-        // Invalid S1000 -> R27 Error
+        // Invalid S4096 on FX3U -> R27 Error
         let p_s_bad = prog_with_rungs(vec![rung_with(
             0,
             vec![
-                LadderElement::new_contact(1, "S1000", "S1000", ContactMode::NormallyOpen),
+                LadderElement::new_contact(1, "S4096", "S4096", ContactMode::NormallyOpen),
                 LadderElement::new_coil(2, "Y0", "Y0", CoilMode::Normal),
             ],
         )]);
@@ -3429,5 +3617,101 @@ mod tests {
             .issues
             .iter()
             .any(|i| i.rule_id == "R26" && i.severity == ValidationSeverity::Error));
+    }
+
+    #[test]
+    fn fx1n_vs_fx3u_device_limits_and_r28_instruction_guard() {
+        use crate::ladder::{FxFuncOp, FxFuncParams};
+
+        let make_prog = |series: FxSeries, elems: Vec<LadderElement>| {
+            let mut p = prog_with_rungs(vec![rung_with(0, elems)]);
+            p.set_fx_series(series);
+            p
+        };
+
+        // 1. X200, M1536, S1000 rejected on FX1N (R27), accepted on FX3U
+        for dev in ["X200", "M1536", "S1000"] {
+            let elems = vec![
+                LadderElement::new_contact(1, dev, dev, ContactMode::NormallyOpen),
+                LadderElement::new_coil(2, "Y0", "Y0", CoilMode::Normal),
+            ];
+            let rep_fx1n = validate_program(&make_prog(FxSeries::Fx1n, elems.clone()));
+            assert!(!rep_fx1n.can_compile(), "FX1N must reject {dev}");
+            assert!(
+                rep_fx1n
+                    .issues
+                    .iter()
+                    .any(|i| i.rule_id == "R27" && i.severity == ValidationSeverity::Error && i.message.contains("FX1N")),
+                "Expected R27 FX1N error for {dev}, got: {:?}",
+                rep_fx1n.issues
+            );
+
+            let rep_fx3u = validate_program(&make_prog(FxSeries::Fx3u, elems));
+            assert!(
+                rep_fx3u.can_compile(),
+                "FX3U must accept {dev}, got: {:?}",
+                rep_fx3u.issues
+            );
+        }
+
+        // 2. T256 rejected on FX1N (R27), accepted on FX3U
+        let t256_elems = vec![
+            LadderElement::new_contact(1, "X0", "IN", ContactMode::NormallyOpen),
+            LadderElement::new_ton(2, "T256", "T256", 1000),
+        ];
+        let rep_t_fx1n = validate_program(&make_prog(FxSeries::Fx1n, t256_elems.clone()));
+        assert!(!rep_t_fx1n.can_compile());
+        assert!(rep_t_fx1n
+            .issues
+            .iter()
+            .any(|i| i.rule_id == "R27" && i.severity == ValidationSeverity::Error));
+        let rep_t_fx3u = validate_program(&make_prog(FxSeries::Fx3u, t256_elems));
+        assert!(rep_t_fx3u.can_compile(), "FX3U must accept T256: {:?}", rep_t_fx3u.issues);
+
+        // 3. P128 (CJ P128) rejected on FX1N (R27), accepted on FX3U
+        let mut cj_p128 = LadderElement::new_fx_func(2, FxFuncOp::Cj);
+        cj_p128.fx_func = Some(FxFuncParams {
+            op: FxFuncOp::Cj,
+            args: ["P128".into(), "".into(), "".into(), "".into(), "".into()],
+        });
+        let p128_elems = vec![
+            LadderElement::new_contact(1, "X0", "IN", ContactMode::NormallyOpen),
+            cj_p128,
+        ];
+        let rep_p_fx1n = validate_program(&make_prog(FxSeries::Fx1n, p128_elems.clone()));
+        assert!(!rep_p_fx1n.can_compile());
+        assert!(rep_p_fx1n
+            .issues
+            .iter()
+            .any(|i| i.rule_id == "R27" && i.severity == ValidationSeverity::Error));
+        let rep_p_fx3u = validate_program(&make_prog(FxSeries::Fx3u, p128_elems));
+        assert!(rep_p_fx3u.can_compile(), "FX3U must accept P128: {:?}", rep_p_fx3u.issues);
+
+        // 4. ADPRW and IVRD rejected on FX1N with R28 Error, accepted on FX3U
+        for op in [FxFuncOp::Adprw, FxFuncOp::Ivrd] {
+            let elems = vec![
+                LadderElement::new_contact(1, "X0", "EN", ContactMode::NormallyOpen),
+                LadderElement::new_fx_func(2, op),
+            ];
+            let rep_fx1n = validate_program(&make_prog(FxSeries::Fx1n, elems.clone()));
+            assert!(!rep_fx1n.can_compile(), "FX1N must reject {:?}", op);
+            let r28 = rep_fx1n
+                .issues
+                .iter()
+                .find(|i| i.rule_id == "R28" && i.severity == ValidationSeverity::Error)
+                .unwrap_or_else(|| panic!("Expected R28 error for {:?} on FX1N, got: {:?}", op, rep_fx1n.issues));
+            assert!(r28.message.contains("FX1N"));
+            if op == FxFuncOp::Adprw {
+                assert!(r28.suggestion.contains("FROM/TO"));
+            }
+
+            let rep_fx3u = validate_program(&make_prog(FxSeries::Fx3u, elems));
+            assert!(
+                rep_fx3u.can_compile(),
+                "FX3U must accept {:?}, got: {:?}",
+                op,
+                rep_fx3u.issues
+            );
+        }
     }
 }

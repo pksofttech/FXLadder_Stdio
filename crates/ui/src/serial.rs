@@ -33,7 +33,7 @@ pub struct PortInfo {
     pub vid: Option<u16>,
     /// True if the port is a USB serial device.
     pub is_usb: bool,
-    /// True if the port looks like a Mitsubishi FX3U-40MT / Pico-PLC-FX1N board.
+    /// True if the port looks like a Mitsubishi FX1N / FX3U board.
     pub is_plc: bool,
     /// True if the port is a Raspberry Pi Debugprobe (must never be auto-selected).
     pub is_debugprobe: bool,
@@ -199,9 +199,11 @@ pub fn normalize_port_name(configured: &str) -> Option<String> {
 
 /// Pure resolution logic behind [`resolve_port`], testable without hardware.
 ///
-/// Uses the configured port if it is present (listed in `ports` or `path_exists` says so)
-/// and is not a Debugprobe; otherwise falls back to [`choose_plc_port`].
-/// If nothing better is found, a present-but-Debugprobe configured port is still returned.
+/// * When `configured` is empty / `"Auto"` (`normalize_port_name` returns `None`),
+///   auto-detects a port via [`choose_plc_port`].
+/// * When `configured` names an explicit port, returns that exact port if it is present
+///   (listed in `ports` or `path_exists` says so), or `None` if it is missing (never
+///   silently falling back to another port).
 pub fn resolve_from(
     configured: &str,
     ports: &[PortInfo],
@@ -212,11 +214,11 @@ pub fn resolve_from(
     };
     let listed = ports.iter().find(|p| same_port(&p.name, &name));
     let present = listed.is_some() || path_exists(&name);
-    let is_debugprobe = listed.map(|p| p.is_debugprobe).unwrap_or(false);
-    if present && !is_debugprobe {
-        return Some(listed.map(|p| p.name.clone()).unwrap_or(name));
+    if present {
+        Some(listed.map(|p| p.name.clone()).unwrap_or(name))
+    } else {
+        None
     }
-    choose_plc_port(ports).or(if present { Some(name) } else { None })
 }
 
 /// Resolve the user's configured port (may be empty = auto) into an openable port name.
@@ -240,7 +242,7 @@ pub fn port_present(name: &str) -> bool {
     }
 }
 
-/// Parse a baud-rate setting string, defaulting to 38400 (Mitsubishi FX3U-40MT 7E1).
+/// Parse a baud-rate setting string, defaulting to 38400 (Mitsubishi FX1N / FX3U 7E1).
 pub fn parse_baud(baud: &str) -> u32 {
     baud.trim().parse::<u32>().ok().filter(|b| *b > 0).unwrap_or(38_400)
 }
@@ -417,7 +419,7 @@ pub fn auto_scan_fx_plc(preferred_port: Option<&str>) -> Result<FxProbeResult, S
     let ports = list_ports();
     let candidates = order_scan_candidates(&ports, preferred_port);
     if candidates.is_empty() {
-        return Err("No serial ports found. Connect the FX3U-40MT USB cable and click Refresh.".to_string());
+        return Err("No serial ports found. Connect the FX1N / FX3U USB cable and click Refresh.".to_string());
     }
 
     for p in &candidates {
@@ -500,17 +502,20 @@ mod tests {
     fn resolve_logic() {
         let ports = sample_ports();
         let none = |_: &str| false;
-        // empty = auto
+        // empty / "Auto" = auto-detect via choose_plc_port
         assert_eq!(resolve_from("", &ports, none), Some(dev("ttyACM1")));
+        assert_eq!(resolve_from("Auto", &ports, none), Some(dev("ttyACM1")));
+        assert_eq!(resolve_from("(Auto)", &ports, none), Some(dev("ttyACM1")));
         // configured existing port kept (label stripped)
         assert_eq!(
             resolve_from(&format!("{} (USB Serial)", dev("ttyUSB0")), &ports, none),
             Some(dev("ttyUSB0"))
         );
-        // configured debugprobe -> switch to PLC
-        assert_eq!(resolve_from(&dev("ttyACM0"), &ports, none), Some(dev("ttyACM1")));
-        // configured missing -> auto-detect
-        assert_eq!(resolve_from("ttyACM9 (Auto)", &ports, none), Some(dev("ttyACM1")));
+        // configured existing port respected strictly (never hijacks another port)
+        assert_eq!(resolve_from(&dev("ttyACM0"), &ports, none), Some(dev("ttyACM0")));
+        // configured missing port returns None even when other ports are present
+        assert_eq!(resolve_from("ttyACM9 (Auto)", &ports, none), None);
+        assert_eq!(resolve_from(&dev("ttyUSB1"), &ports, none), None);
         // configured missing and nothing to detect
         assert_eq!(resolve_from("ttyACM9", &[], none), None);
         // configured not listed but path exists (e.g. symlink)

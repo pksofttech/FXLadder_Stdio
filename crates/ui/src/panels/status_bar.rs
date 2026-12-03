@@ -56,12 +56,51 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             pill_resp.on_hover_text(tip);
         }
 
-        // 2. Clickable Live PLC Connection Segment
+        // 2. Clickable Target PLC Series Pill (FX3U ↔ FX1N) + Live PLC Connection Segment
         let target = app.plc_target();
+        let series = target.to_series();
+        let next_target = target.toggle();
+        let series_fg = match target {
+            crate::target::PlcTarget::Fx3u => palette.accent_heading,
+            crate::target::PlcTarget::Fx1n => palette.accent_warn,
+        };
+        let series_bg =
+            Color32::from_rgba_unmultiplied(series_fg.r(), series_fg.g(), series_fg.b(), pill_alpha);
+        let series_btn = egui::Button::new(
+            RichText::new(target.mcu_name())
+                .monospace()
+                .strong()
+                .size(10.5)
+                .color(series_fg),
+        )
+        .fill(series_bg)
+        .stroke(egui::Stroke::new(0.8, series_fg.gamma_multiply(0.55)))
+        .corner_radius(CornerRadius::same(3))
+        .min_size(egui::vec2(38.0, 16.0));
+        let series_tip = format!(
+            "Target PLC: {}\nX0..X{:o} · Y0..Y{:o} · M0..M{} · T0..T{} · C0..C{} · D0..D{}\nClick (or right-click) to switch to {}",
+            target.display_label(),
+            series.max_x_index(),
+            series.max_y_index(),
+            series.max_m_index(),
+            series.max_t_index(),
+            series.max_c_index(),
+            series.max_d_index(),
+            next_target.mcu_name(),
+        );
+        let series_resp = ui
+            .add(series_btn)
+            .on_hover_text(series_tip)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if series_resp.clicked() || series_resp.secondary_clicked() {
+            app.set_plc_target(next_target);
+        }
+
         let (hw_text, hw_color, hw_tooltip) = match app.plc_conn.state() {
             crate::plc_connection::PlcConnectionState::Connected(info) => (
                 format!(
-                    "● FX3U · {} @ {} · {}",
+                    "● {} · {} @ {} · {}",
+                    target.mcu_name(),
                     info.port,
                     info.baud,
                     info.status.label()

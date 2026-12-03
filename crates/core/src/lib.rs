@@ -18,15 +18,16 @@ pub use document::Document;
 pub use fx_compiler::{compile_ladder_to_fx, decompile_fx_to_ladder, FxCompiledProgram};
 pub use fx_protocol::{
     fx_force_bit_address, FxClient, FxDiagnostics, FxError, FxMemoryCapacity, FxParameterHeader,
-    FxProgramBackup, FxRtcDateTime, FxStatus, FxTransport, FxWriteReport, FX_MAX_CHUNK_BYTES,
-    FX_MAX_PROGRAM_BYTES, FX_MIN_FLASH_WRITE_LEN, FX_PARAM_HEADER_LEN, FX_PARAM_START_ADDR,
-    FX_PROGRAM_START_ADDR, FX_RTC_BYTE_LEN, FX_RTC_START_ADDR,
+    FxProgramBackup, FxRtcDateTime, FxStatus, FxTransferProgress, FxTransport, FxWriteReport,
+    FX_MAX_CHUNK_BYTES, FX_MAX_PROGRAM_BYTES, FX_MIN_FLASH_WRITE_LEN, FX_PARAM_HEADER_LEN,
+    FX_PARAM_START_ADDR, FX_PROGRAM_START_ADDR, FX_RTC_BYTE_LEN, FX_RTC_START_ADDR,
 };
 pub use il_format::{IlParser, LdParser};
 pub use ladder::{
     parse_int_literal, CoilMode, CoilStyle, ContactMode, ContactStyle, FbParams, FxFuncCategory,
-    FxFuncOp, FxFuncParams, GlobalSymbolTable, IOPortMapping, IecVarEntry, InsertPosition,
-    LadderElement, LadderProgram, Rung, SchematicStyle, SymbolRecord, TypeTag,
+    FxFuncOp, FxFuncParams, FxSeries, GlobalSymbolTable, IOPortMapping, IecVarEntry,
+    InsertPosition, LadderElement, LadderProgram, Rung, SchematicStyle, SymbolRecord, TypeTag,
+    FX1N_HARDWARE_NAME, FX3U_HARDWARE_NAME,
 };
 pub use plc_state::{
     format_address, parse_direct_address, PlcSerialCommand, PlcStatusSnapshot,

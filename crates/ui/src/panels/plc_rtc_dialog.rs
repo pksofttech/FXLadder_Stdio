@@ -149,7 +149,7 @@ pub fn render_plc_rtc_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                 DialogAccent::Blue,
                 "RTC CLOCK",
                 "PLC Real-Time Clock (RTC)",
-                Some("Mitsubishi FX3U Special Data Registers D8013–D8019"),
+                Some("Mitsubishi FX1N / FX3U Special Data Registers D8013–D8019"),
             );
 
             // 1. Live Clock Comparison Card + Sync from PC Quick Action
@@ -218,7 +218,7 @@ pub fn render_plc_rtc_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
             dialog_style::dialog_section_card(ui, palette, None, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Manual Setting (FX3U RTC Registers)")
+                        RichText::new("Manual Setting (FX1N / FX3U RTC Registers)")
                             .strong()
                             .size(11.0)
                             .color(palette.accent_heading),
@@ -410,7 +410,7 @@ pub fn render_plc_rtc_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
             ui.horizontal(|ui| {
                 if ui
                     .add(dialog_style::secondary_button("Read from PLC", palette, 108.0))
-                    .on_hover_text("Read D8013–D8019 from FX3U-40MT PLC")
+                    .on_hover_text("Read D8013–D8019 from FX1N / FX3U PLC")
                     .clicked()
                 {
                     trigger_read = true;

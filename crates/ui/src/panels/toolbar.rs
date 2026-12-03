@@ -268,15 +268,21 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
 
     // Right Zone controls
     let target = app.plc_target();
+    let target_mcu = target.mcu_name();
+    let series_w = 46.0;
     let (mcu_lbl, mcu_w, mcu_accent, mcu_active, mcu_tooltip) = match app.plc_conn.state() {
         crate::plc_connection::PlcConnectionState::Connected(info) => {
             let is_run = info.status.is_running();
             let lbl = if is_compact {
-                if is_run { "RUN" } else { "STOP" }
+                if is_run {
+                    "RUN".to_string()
+                } else {
+                    "STOP".to_string()
+                }
             } else if is_run {
-                "FX3U · RUN"
+                format!("{} · RUN", target_mcu)
             } else {
-                "FX3U · STOP"
+                format!("{} · STOP", target_mcu)
             };
             let accent = if is_run {
                 palette.accent_ok
@@ -294,7 +300,7 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             (lbl, if is_compact { 56.0 } else { 92.0 }, accent, true, tip)
         }
         crate::plc_connection::PlcConnectionState::Connecting { port_hint, baud } => (
-            if is_compact { "..." } else { "Conn..." },
+            if is_compact { "..." } else { "Conn..." }.to_string(),
             if is_compact { 50.0 } else { 76.0 },
             palette.accent_warn,
             true,
@@ -309,7 +315,7 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             attempt,
             last_error,
         } => (
-            if is_compact { "..." } else { "Reconn..." },
+            if is_compact { "..." } else { "Reconn..." }.to_string(),
             if is_compact { 50.0 } else { 84.0 },
             palette.accent_warn,
             true,
@@ -319,7 +325,7 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             ),
         ),
         crate::plc_connection::PlcConnectionState::Error(err) => (
-            if is_compact { "FX3U" } else { "Connect" },
+            if is_compact { target_mcu } else { "Connect" }.to_string(),
             if is_compact { 56.0 } else { 80.0 },
             palette.accent_danger,
             false,
@@ -329,13 +335,13 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             ),
         ),
         crate::plc_connection::PlcConnectionState::Disconnected => (
-            if is_compact { "FX3U" } else { "Connect" },
+            if is_compact { target_mcu } else { "Connect" }.to_string(),
             if is_compact { 56.0 } else { 80.0 },
             palette.accent_heading,
             false,
             format!(
                 "Target PLC: {} ({})\nDisconnected — Click to open PLC Connection Setup",
-                target.mcu_name(),
+                target.display_label(),
                 target.link_description()
             ),
         ),
@@ -351,6 +357,7 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
         ("Config", 62.0)
     };
     let right_est_w = group_width(&[
+        series_w,
         mcu_w,
         3.0,
         code_w,
@@ -720,8 +727,8 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                             palette,
                         )
                         .on_hover_text(format!(
-                            "Compile Ladder to FX3U machine code & Download to {} PLC",
-                            target.mcu_name()
+                            "Compile Ladder to {} machine code & Download to {} PLC",
+                            target_mcu, target_mcu
                         ))
                         .clicked()
                         {
@@ -740,9 +747,10 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                                 read_w,
                                 palette,
                             )
-                            .on_hover_text(
-                                "Read program from Mitsubishi FX3U-40MT PLC and decompile into Ladder Diagram",
-                            )
+                            .on_hover_text(format!(
+                                "Read program from Mitsubishi {} PLC and decompile into Ladder Diagram",
+                                target_mcu
+                            ))
                             .clicked()
                             {
                                 app.request_upload_from_plc();
@@ -966,9 +974,10 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                             plc_w,
                             palette,
                         )
-                        .on_hover_text(
-                            "Open Update to PLC Dialog (Compile & Download to Mitsubishi FX3U-40MT)",
-                        )
+                        .on_hover_text(format!(
+                            "Open Update to PLC Dialog (Compile & Download to Mitsubishi {})",
+                            target_mcu
+                        ))
                         .clicked()
                         {
                             app.show_update_plc = !app.show_update_plc;
@@ -985,9 +994,10 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                             read_w,
                             palette,
                         )
-                        .on_hover_text(
-                            "Read program from Mitsubishi FX3U-40MT PLC and decompile into Ladder Diagram",
-                        )
+                        .on_hover_text(format!(
+                            "Read program from Mitsubishi {} PLC and decompile into Ladder Diagram",
+                            target_mcu
+                        ))
                         .clicked()
                         {
                             app.request_upload_from_plc();
@@ -1001,14 +1011,50 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                 ui.add_space(right_spacer);
 
                 // =========================================================================
-                // RIGHT ZONE — Group 4: Target PLC Badge, Code Export & Settings
+                // RIGHT ZONE — Group 4: Target PLC Switcher, Connection Badge, Code & Settings
                 // =========================================================================
                 cad_toolbar_group(ui, palette, |ui| {
+                    // Compact Target PLC Series Quick Switcher Pill (FX3U ↔ FX1N)
+                    let series = target.to_series();
+                    let next_target = target.toggle();
+                    let series_accent = match target {
+                        crate::target::PlcTarget::Fx3u => palette.accent_heading,
+                        crate::target::PlcTarget::Fx1n => palette.accent_warn,
+                    };
+                    let series_tooltip = format!(
+                        "{}: X0..X{:o}, Y0..Y{:o}, M0..M{}, T0..T{}, C0..C{}, D0..D{} ({} steps)\nClick to switch to {}",
+                        target_mcu,
+                        series.max_x_index(),
+                        series.max_y_index(),
+                        series.max_m_index(),
+                        series.max_t_index(),
+                        series.max_c_index(),
+                        series.max_d_index(),
+                        target.max_program_steps(),
+                        next_target.mcu_name(),
+                    );
+                    if cad_hero_button(
+                        ui,
+                        None,
+                        target_mcu,
+                        series_accent,
+                        true,
+                        true,
+                        series_w,
+                        palette,
+                    )
+                    .on_hover_text(series_tooltip)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                    {
+                        app.set_plc_target(next_target);
+                    }
+
                     // Clickable Target PLC Connection Badge
                     if modern_tool_button(
                         ui,
                         Some(VectorIcon::CpuChip),
-                        mcu_lbl,
+                        &mcu_lbl,
                         mcu_accent,
                         mcu_active || app.show_plc_connection_dialog,
                         true,

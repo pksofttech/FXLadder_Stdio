@@ -1,9 +1,9 @@
-//! Pure Mitsubishi FX3U-40MT PLC runtime state types and direct address helpers
+//! Pure Mitsubishi FX1N / FX3U PLC runtime state types and direct address helpers
 //! used by the Local Simulator and Online Monitor.
 
 use serde::{Deserialize, Serialize};
 
-/// Serial / PLC Control Commands for Mitsubishi FX3U-40MT
+/// Serial / PLC Control Commands for Mitsubishi FX1N / FX3U
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum PlcSerialCommand {
@@ -58,15 +58,15 @@ impl Default for PlcStatusSnapshot {
 }
 
 // ============================================================================
-// Direct Mitsubishi FX3U-40MT Address Parsing & Formatting
+// Direct Mitsubishi FX1N / FX3U Address Parsing & Formatting
 // ============================================================================
 
-/// Parse a pure Mitsubishi FX3U-40MT direct address:
-/// - `X0..X27` (octal, 24 inputs)
-/// - `Y0..Y17` (octal, 16 outputs)
-/// - `M0..M511` (auxiliary relays) & `M8000..M8255` (special relays)
-/// - `T0..T255` (timers)
-/// - `C0..C199` (counters)
+/// Parse a pure Mitsubishi FX1N / FX3U direct address:
+/// - `X0..X377` (octal inputs)
+/// - `Y0..Y377` (octal outputs)
+/// - `M0..M7679` (auxiliary relays) & `M8000..M8255` (special relays)
+/// - `T0..T511` (timers)
+/// - `C0..C255` (counters)
 /// - `D0..D7999` (data registers) & `D8000..D8255` (special registers)
 ///
 /// Returns `(internal_addr, region_tag, canonical_fx_name)`.
@@ -85,35 +85,35 @@ pub fn parse_direct_address(name: &str, _is_word: bool) -> Option<(u8, &'static 
                 return None;
             }
             let octal = usize::from_str_radix(rest, 8).ok()?;
-            if octal > 0o27 {
+            if octal > 0o377 {
                 return None;
             }
-            Some((octal as u8, "X", format!("X{:o}", octal)))
+            Some((octal.min(31) as u8, "X", format!("X{:o}", octal)))
         }
         'Y' => {
             if rest.chars().any(|c| c == '8' || c == '9') {
                 return None;
             }
             let octal = usize::from_str_radix(rest, 8).ok()?;
-            if octal > 0o17 {
+            if octal > 0o377 {
                 return None;
             }
-            Some((0x20 + octal as u8, "Y", format!("Y{:o}", octal)))
+            Some((0x20 + octal.min(31) as u8, "Y", format!("Y{:o}", octal)))
         }
         'M' => {
             let num = rest.parse::<usize>().ok()?;
             if (8000..=8255).contains(&num) {
                 let idx = (num - 8000).min(31) as u8;
                 Some((0xA0 + idx, "SM", format!("M{}", num)))
-            } else if num <= 511 {
-                Some((0x40 + num.min(127) as u8, "M", format!("M{}", num)))
+            } else if num <= 7679 {
+                Some((0x40 + num.min(95) as u8, "M", format!("M{}", num)))
             } else {
                 None
             }
         }
         'T' => {
             let num = rest.parse::<usize>().ok()?;
-            if num <= 255 {
+            if num <= 511 {
                 Some((0xC0 + num.min(31) as u8, "T", format!("T{}", num)))
             } else {
                 None
@@ -121,7 +121,7 @@ pub fn parse_direct_address(name: &str, _is_word: bool) -> Option<(u8, &'static 
         }
         'C' => {
             let num = rest.parse::<usize>().ok()?;
-            if num <= 199 {
+            if num <= 255 {
                 Some((0xE0 + num.min(31) as u8, "C", format!("C{}", num)))
             } else {
                 None
@@ -181,20 +181,28 @@ mod tests {
         assert_eq!(parse_direct_address("X0", false), Some((0x00, "X", "X0".to_string())));
         assert_eq!(parse_direct_address("X10", false), Some((0x08, "X", "X10".to_string())));
         assert_eq!(parse_direct_address("X27", false), Some((23, "X", "X27".to_string())));
+        assert_eq!(parse_direct_address("X377", false), Some((31, "X", "X377".to_string())));
         assert_eq!(parse_direct_address("X8", false), None);
-        assert_eq!(parse_direct_address("X30", false), None);
+        assert_eq!(parse_direct_address("X400", false), None);
 
         assert_eq!(parse_direct_address("Y0", false), Some((0x20, "Y", "Y0".to_string())));
         assert_eq!(parse_direct_address("Y17", false), Some((0x20 + 15, "Y", "Y17".to_string())));
+        assert_eq!(parse_direct_address("Y377", false), Some((0x20 + 31, "Y", "Y377".to_string())));
         assert_eq!(parse_direct_address("Y8", false), None);
-        assert_eq!(parse_direct_address("Y20", false), None);
+        assert_eq!(parse_direct_address("Y400", false), None);
 
         assert_eq!(parse_direct_address("M0", false), Some((0x40, "M", "M0".to_string())));
+        assert_eq!(parse_direct_address("M7679", false), Some((0x40 + 95, "M", "M7679".to_string())));
+        assert_eq!(parse_direct_address("M7680", false), None);
         assert_eq!(parse_direct_address("M8000", false), Some((0xA0, "SM", "M8000".to_string())));
         assert_eq!(parse_direct_address("M8013", false), Some((0xA0 + 13, "SM", "M8013".to_string())));
 
         assert_eq!(parse_direct_address("T0", true), Some((0xC0, "T", "T0".to_string())));
+        assert_eq!(parse_direct_address("T511", true), Some((0xC0 + 31, "T", "T511".to_string())));
+        assert_eq!(parse_direct_address("T512", true), None);
         assert_eq!(parse_direct_address("C0", true), Some((0xE0, "C", "C0".to_string())));
+        assert_eq!(parse_direct_address("C255", true), Some((0xE0 + 31, "C", "C255".to_string())));
+        assert_eq!(parse_direct_address("C256", true), None);
         assert_eq!(parse_direct_address("D0", true), Some((0x20, "D", "D0".to_string())));
         assert_eq!(parse_direct_address("D8000", true), Some((0xA0, "SD", "D8000".to_string())));
 

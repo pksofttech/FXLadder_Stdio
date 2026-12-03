@@ -28,7 +28,7 @@ fn build_profile_label() -> &'static str {
 /// Builds a clean multi-line diagnostic summary suitable for issue reports or support.
 pub fn build_system_info_text(theme_label: &str) -> String {
     format!(
-        "FXLadder Studio v{} ({})\nTarget: Mitsubishi PLC FX3U-40MT (38400 7E1)\nPlatform: {} ({})\nTheme: {}",
+        "FXLadder Studio v{} ({})\nTarget: Mitsubishi FX1N / FX3U (38400 7E1)\nPlatform: {} ({})\nTheme: {}",
         env!("CARGO_PKG_VERSION"),
         build_profile_label(),
         std::env::consts::OS,
@@ -84,7 +84,7 @@ fn draw_spec_card(ui: &mut Ui, palette: ThemePalette, heading: &str, rows: &[(&s
 fn capability_pills(is_light: bool) -> [(&'static str, Color32); 5] {
     if is_light {
         [
-            ("FX3U-40MT", Color32::from_rgb(5, 122, 85)),
+            ("FX1N / FX3U", Color32::from_rgb(5, 122, 85)),
             ("IEC 61131-3", Color32::from_rgb(3, 105, 161)),
             ("Simulator", Color32::from_rgb(29, 78, 216)),
             ("Modbus TCP", Color32::from_rgb(126, 34, 206)),
@@ -92,7 +92,7 @@ fn capability_pills(is_light: bool) -> [(&'static str, Color32); 5] {
         ]
     } else {
         [
-            ("FX3U-40MT", Color32::from_rgb(52, 211, 153)),
+            ("FX1N / FX3U", Color32::from_rgb(52, 211, 153)),
             ("IEC 61131-3", Color32::from_rgb(56, 189, 248)),
             ("Simulator", Color32::from_rgb(96, 165, 250)),
             ("Modbus TCP", Color32::from_rgb(192, 132, 252)),
@@ -330,7 +330,7 @@ pub fn render_about_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
 
                     // 2-Column Spec Cards
                     let engine_rows = [
-                        ("Target", "FX3U-40MT".to_string()),
+                        ("Target", "Mitsubishi FX1N / FX3U".to_string()),
                         ("Link", "USB-CDC (38400 7E1)".to_string()),
                         ("Fieldbus", "Modbus TCP / RTU".to_string()),
                     ];
@@ -511,7 +511,7 @@ mod tests {
         assert_eq!(lines.len(), 4);
         assert!(lines[0].contains(&format!("FXLadder Studio v{}", env!("CARGO_PKG_VERSION"))));
         assert!(lines[0].contains(build_profile_label()));
-        assert_eq!(lines[1], "Target: Mitsubishi PLC FX3U-40MT (38400 7E1)");
+        assert_eq!(lines[1], "Target: Mitsubishi FX1N / FX3U (38400 7E1)");
         assert_eq!(
             lines[2],
             format!(

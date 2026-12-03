@@ -33,10 +33,12 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
     };
     let can_write = val_err.is_none();
 
+    let target_mcu = app.plc_target().mcu_name();
     let max_w = (ctx.content_rect().width() - 32.0).max(520.0);
     let target_w = 580.0_f32.min(max_w);
 
-    Window::new("PLC Parameter — FX3U-40MT (0x8000–0x805B)")
+    Window::new(format!("PLC Parameter — {} (0x8000–0x805B)", target_mcu))
+        .id(egui::Id::unique("plc_parameter_dialog_window"))
         .order(egui::Order::Foreground)
         .open(&mut open)
         .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Orange))
@@ -53,7 +55,7 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                 ui,
                 palette,
                 DialogAccent::Orange,
-                "FX3U PARAM",
+                &format!("{} PARAM", target_mcu),
                 "PLC Parameter Header",
                 Some("Memory Capacity & Latch Ranges · 0x8000–0x805B (92 bytes)"),
             );
@@ -379,7 +381,7 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                 }
                 if ui
                     .button("Reset Default")
-                    .on_hover_text("Reset draft to standard GX Works2 FX3U-40MT default (2000 steps)")
+                    .on_hover_text("Reset draft to standard GX Works2 FX1N / FX3U default (2000 steps)")
                     .clicked()
                 {
                     trigger_reset = true;
@@ -437,7 +439,7 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
         app.plc_param_draft = FxParameterHeader::default_fx3u();
         app.plc_param_is_error = false;
         app.plc_param_status =
-            "Reset draft to standard FX3U-40MT default (2000 steps, 92 bytes).".to_string();
+            "Reset draft to standard FX1N / FX3U default (2000 steps, 92 bytes).".to_string();
     }
 
     if trigger_save_project {

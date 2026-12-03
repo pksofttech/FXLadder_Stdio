@@ -32,9 +32,9 @@ pub const DEFAULT_FACTORY_IO_HOST: &str = "127.0.0.1";
 pub const DEFAULT_FACTORY_IO_PORT: u16 = 1502;
 pub const DEFAULT_FACTORY_IO_UNIT_ID: u8 = 1;
 
-/// FX3U-40MT Digital Inputs: `X0..X27` (octal, 24 bits)
+/// Mitsubishi FX1N / FX3U Digital Inputs: `X0..X27` (octal, 24 bits)
 pub const MAX_FACTORY_IO_DI: usize = 24;
-/// FX3U-40MT Digital Outputs: `Y0..Y17` (octal, 16 bits)
+/// Mitsubishi FX1N / FX3U Digital Outputs: `Y0..Y17` (octal, 16 bits)
 pub const MAX_FACTORY_IO_DO: usize = 16;
 /// Analog Input Registers mapped to `D[ai_reg_base..]`
 pub const MAX_FACTORY_IO_AI: usize = 8;

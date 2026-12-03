@@ -13,6 +13,7 @@ use crate::panels::{
 };
 use crate::panels::find_dialog::FindState;
 use crate::serial;
+use crate::target::{PlcTarget, FX3U_HARDWARE_NAME};
 use crate::theme::{self, AppTheme};
 use crate::tools::ActiveTool;
 
@@ -204,7 +205,7 @@ impl Default for AppSettings {
             baud_rate: "38400".to_string(),
             auto_reconnect: true,
             cycle_time_ms: 10,
-            hardware: crate::target::FX3U_40MT_TARGET_NAME.to_string(),
+            hardware: FX3U_HARDWARE_NAME.to_string(),
             online_target_hw: false,
             window_width: Some(1280.0),
             window_height: Some(720.0),
@@ -314,7 +315,10 @@ impl AppSettings {
     pub fn load() -> Self {
         let path = Self::config_path();
         if let Ok(content) = std::fs::read_to_string(&path) {
-            if let Ok(settings) = serde_json::from_str::<Self>(&content) {
+            if let Ok(mut settings) = serde_json::from_str::<Self>(&content) {
+                settings.hardware = PlcTarget::from_hardware(&settings.hardware)
+                    .hardware_name()
+                    .to_string();
                 return settings;
             }
         }
@@ -341,6 +345,18 @@ pub enum PendingAction {
     LoadExample(String),
     OpenRecent(String),
     ExitApp,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlcTransferUiState {
+    pub direction: crate::plc_connection::TransferDirection,
+    pub stage: String,
+    pub bytes_done: usize,
+    pub bytes_total: usize,
+    pub fraction: f32,
+    pub target_mcu: String,
+    pub compiled_warnings: Vec<String>,
+    pub started_at: Instant,
 }
 
 pub struct CanvasApp {
@@ -377,6 +393,7 @@ pub struct CanvasApp {
     pub show_update_plc: bool,
     pub update_plc_status: String,
     pub update_plc_is_error: bool,
+    pub plc_transfer: Option<PlcTransferUiState>,
     pub plc_remote_running: bool,
     pub com_port: String,
     pub baud_rate: String,
@@ -452,7 +469,9 @@ impl Default for CanvasApp {
         doc.set_schematic_style(settings.schematic_style);
         doc.is_dirty = false;
         doc.simulator.cycle_time_ms = settings.cycle_time_ms.clamp(1, 1000);
-        doc.program.hardware = crate::target::FX3U_40MT_TARGET_NAME.to_string();
+        doc.program.hardware = PlcTarget::from_hardware(&settings.hardware)
+            .hardware_name()
+            .to_string();
 
         let mut app = Self {
             doc,
@@ -491,6 +510,7 @@ impl Default for CanvasApp {
             show_update_plc: false,
             update_plc_status: String::new(),
             update_plc_is_error: false,
+            plc_transfer: None,
             plc_remote_running: true,
             com_port: settings.com_port,
             baud_rate: if settings.baud_rate.trim().is_empty() {
@@ -595,7 +615,7 @@ impl CanvasApp {
         serial::list_ports().iter().map(|p| p.display()).collect()
     }
 
-    /// Find a connected Mitsubishi FX3U-40MT / Pico-PLC-FX1N USB-CDC port (e.g. `/dev/ttyACM*`, `COM*`, `/dev/cu.usbmodem*`)
+    /// Find a connected Mitsubishi FX1N / FX3U USB-CDC port (e.g. `/dev/ttyACM*`, `COM*`, `/dev/cu.usbmodem*`)
     pub fn detect_plc_usb_port() -> Option<String> {
         serial::detect_plc_port()
     }
@@ -768,7 +788,7 @@ impl CanvasApp {
         });
     }
 
-    /// Read the compiled program from the connected Mitsubishi FX3U-40MT PLC (7E1)
+    /// Read the compiled program from the connected Mitsubishi FX1N / FX3U PLC (7E1)
     /// and decompile it back into an active `LadderProgram`.
     pub fn upload_program_from_plc(&mut self) -> Result<fxladder_core::LadderProgram, String> {
         let cfg = self.plc_connection_config();
@@ -776,15 +796,18 @@ impl CanvasApp {
             .plc_conn
             .read_program(fxladder_core::FX_MAX_PROGRAM_BYTES, cfg)
             .map_err(|e| format!("FX program upload failed: {}", e))?;
-        fxladder_core::decompile_fx_to_ladder(&raw, crate::target::FX3U_40MT_TARGET_NAME)
+        fxladder_core::decompile_fx_to_ladder(&raw, self.plc_target().hardware_name())
     }
 
-    /// Compile Ladder to FX3U machine code, check PLC RUN/STOP mode, and write with readback verification.
+    /// Compile Ladder to FX machine code, check PLC RUN/STOP mode, and write with readback verification.
     ///
     /// When `force_stop_if_running` is `false` and the PLC is not in `STOP` mode, this pauses
     /// without writing and populates `self.confirm_download_while_running` so the UI displays a
     /// confirmation modal before stopping the PLC.
     fn execute_download_to_plc(&mut self, force_stop_if_running: bool) {
+        if self.plc_transfer.is_some() {
+            return;
+        }
         let val_report = fxladder_core::validate_program(&self.doc.program);
         if !val_report.can_compile() {
             self.update_plc_is_error = true;
@@ -809,11 +832,12 @@ impl CanvasApp {
             return;
         }
 
+        let target_mcu = self.plc_target().mcu_name().to_string();
         let compiled = match fxladder_core::compile_ladder_to_fx(&self.doc.program) {
             Ok(c) => c,
             Err(e) => {
                 self.update_plc_is_error = true;
-                self.update_plc_status = format!("FX3U compile error: {}", e);
+                self.update_plc_status = format!("{} compile error: {}", target_mcu, e);
                 return;
             }
         };
@@ -830,48 +854,28 @@ impl CanvasApp {
             None
         };
 
+        let total_bytes = compiled.bytes.len();
+        self.plc_transfer = Some(PlcTransferUiState {
+            direction: crate::plc_connection::TransferDirection::DownloadToPlc,
+            stage: "Preparing download...".to_string(),
+            bytes_done: 0,
+            bytes_total: total_bytes,
+            fraction: 0.02,
+            target_mcu,
+            compiled_warnings: compiled.warnings,
+            started_at: Instant::now(),
+        });
+
         let cfg = self.plc_connection_config();
-        match self.plc_conn.write_program_checked(
-            compiled.bytes.clone(),
+        if let Err(e) = self.plc_conn.start_write_program_async(
+            compiled.bytes,
             custom_hdr_opt,
             force_stop_if_running,
             cfg,
         ) {
-            Ok(crate::plc_connection::WriteProgramOutcome::NeedsStopConfirm(mode_label)) => {
-                self.plc_remote_running = mode_label == "RUN";
-                self.confirm_download_while_running = Some(mode_label.clone());
-                self.update_plc_is_error = false;
-                self.update_plc_status = format!(
-                    "PLC is currently {} — confirmation required to STOP & write program",
-                    mode_label
-                );
-            }
-            Ok(crate::plc_connection::WriteProgramOutcome::Written {
-                bytes_written,
-                port,
-                baud,
-                status_label,
-                remote_running,
-                warnings,
-            }) => {
-                self.plc_remote_running = remote_running;
-                let mut all_warnings = compiled.warnings;
-                all_warnings.extend(warnings);
-                let warn_suffix = if all_warnings.is_empty() {
-                    String::new()
-                } else {
-                    format!(" | Warning: {}", all_warnings.join(" "))
-                };
-                self.update_plc_is_error = false;
-                self.update_plc_status = format!(
-                    "Downloaded & verified {} bytes to FX3U-40MT {} @ {} 7E1 — Status: {}{}",
-                    bytes_written, port, baud, status_label, warn_suffix
-                );
-            }
-            Err(e) => {
-                self.update_plc_is_error = true;
-                self.update_plc_status = format!("FX3U download failed: {}", e);
-            }
+            self.plc_transfer = None;
+            self.update_plc_is_error = true;
+            self.update_plc_status = format!("Download failed: {}", e);
         }
     }
 
@@ -954,7 +958,8 @@ impl CanvasApp {
             }
             Err(e) => {
                 self.plc_param_is_error = true;
-                self.plc_param_status = format!("FX3U parameter write failed: {}", e);
+                self.plc_param_status =
+                    format!("{} parameter write failed: {}", self.plc_target().mcu_name(), e);
             }
         }
     }
@@ -1010,11 +1015,15 @@ impl CanvasApp {
 
     pub fn sync_online_poll_plan(&mut self) {
         let xref = fxladder_core::build_cross_reference(&self.doc.program);
-        let plan = crate::plc_connection::DynamicPollPlan::from_devices(
+        let io_monitor_visible = self.show_right_panel && self.right_panel_tab == 2;
+        let sys_panel_visible = self.show_right_panel && self.right_panel_tab == 3;
+        let plan = crate::plc_connection::DynamicPollPlan::from_devices_with_views(
             xref.entries
                 .iter()
                 .map(|e| e.address.as_str())
                 .chain(self.watch_rows.iter().map(|r| r.address.as_str())),
+            io_monitor_visible,
+            sys_panel_visible,
         );
         if plan != self.last_poll_plan {
             self.last_poll_plan = plan.clone();
@@ -1094,36 +1103,27 @@ impl CanvasApp {
     pub fn transmit_bytecode_to_plc(&mut self, cmd: fxladder_core::PlcSerialCommand) {
         match cmd {
             fxladder_core::PlcSerialCommand::UploadProgram => {
-                match self.upload_program_from_plc() {
-                    Ok(ladder) => {
-                        let n_rungs = ladder.rungs.len();
-                        self.doc.push_undo_snapshot();
-                        self.doc.program = ladder;
-                        self.sync_doc_io_mappings_from_hw_config();
-                        self.doc.selected_rung_idx = Some(0);
-                        self.doc.selected_element_id = None;
-                        self.doc.selected_element_ids.clear();
-                        self.doc.file_path = None;
-                        self.doc.is_dirty = true;
-                        self.is_example_template = false;
-                        if self.online_mode {
-                            if let Some(snap) = self.latest_snapshot.clone() {
-                                self.doc.set_online_mode(true);
-                                self.doc.apply_online_snapshot(&snap);
-                            } else {
-                                self.doc.simulator.evaluate_conduction_only(&mut self.doc.program);
-                            }
-                        }
-                        self.update_plc_is_error = false;
-                        self.update_plc_status = format!(
-                            "Successfully uploaded & decompiled program from FX3U-40MT ({} Networks)",
-                            n_rungs
-                        );
-                    }
-                    Err(e) => {
-                        self.update_plc_is_error = true;
-                        self.update_plc_status = format!("Upload from PLC failed: {}", e);
-                    }
+                if self.plc_transfer.is_some() {
+                    return;
+                }
+                self.plc_transfer = Some(PlcTransferUiState {
+                    direction: crate::plc_connection::TransferDirection::UploadFromPlc,
+                    stage: "Connecting to PLC...".to_string(),
+                    bytes_done: 0,
+                    bytes_total: 0,
+                    fraction: 0.02,
+                    target_mcu: self.plc_target().mcu_name().to_string(),
+                    compiled_warnings: Vec::new(),
+                    started_at: Instant::now(),
+                });
+                let cfg = self.plc_connection_config();
+                if let Err(e) = self
+                    .plc_conn
+                    .start_read_program_async(fxladder_core::FX_MAX_PROGRAM_BYTES, cfg)
+                {
+                    self.plc_transfer = None;
+                    self.update_plc_is_error = true;
+                    self.update_plc_status = format!("Upload from PLC failed: {}", e);
                 }
             }
             fxladder_core::PlcSerialCommand::DownloadProgram => {
@@ -1187,7 +1187,7 @@ impl CanvasApp {
             baud_rate: self.baud_rate.clone(),
             auto_reconnect: self.auto_reconnect,
             cycle_time_ms: self.doc.simulator.cycle_time_ms,
-            hardware: crate::target::FX3U_40MT_TARGET_NAME.to_string(),
+            hardware: self.plc_target().hardware_name().to_string(),
             online_target_hw: self.online_target_hw,
             window_width: self.window_width,
             window_height: self.window_height,
@@ -1218,12 +1218,22 @@ impl CanvasApp {
         self.save_settings();
     }
 
-    /// Active PLC hardware target (Mitsubishi PLC FX3U-40MT)
-    pub fn plc_target(&self) -> crate::target::PlcTarget {
-        crate::target::PlcTarget::Fx3u40Mt
+    /// Active PLC hardware target (Mitsubishi FX1N / FX3U)
+    pub fn plc_target(&self) -> PlcTarget {
+        PlcTarget::from_hardware(&self.doc.program.hardware)
     }
 
-    /// Populate `self.doc.program.io_mappings` with Mitsubishi FX3U-40MT octal I/O (`X0..X27`, `Y0..Y17`).
+    /// Switch the active PLC target series (`FX3U` / `FX1N`), marking the document dirty and persisting settings.
+    pub fn set_plc_target(&mut self, target: PlcTarget) {
+        let new_hw = target.hardware_name().to_string();
+        if self.doc.program.hardware != new_hw {
+            self.doc.program.hardware = new_hw;
+            self.doc.is_dirty = true;
+            self.save_settings();
+        }
+    }
+
+    /// Populate `self.doc.program.io_mappings` with Mitsubishi FX octal I/O (`X0..X27`, `Y0..Y17`).
     pub fn sync_doc_io_mappings_from_hw_config(&mut self) {
         let target = self.plc_target();
         let mcu = target.mcu_name();
@@ -1486,6 +1496,9 @@ impl CanvasApp {
         } else {
             self.doc.load_from_il_str(&content)?;
         }
+        self.doc.program.hardware = PlcTarget::from_hardware(&self.doc.program.hardware)
+            .hardware_name()
+            .to_string();
         self.sync_doc_io_mappings_from_hw_config();
         self.doc.file_path = Some(path.display().to_string());
         self.doc.is_dirty = false;
@@ -1858,6 +1871,9 @@ impl CanvasApp {
             self.set_last_folder_from_path(&path);
             if let Ok(content) = std::fs::read_to_string(&path) {
                 let _ = self.doc.load_from_il_str(&content);
+                self.doc.program.hardware = PlcTarget::from_hardware(&self.doc.program.hardware)
+                    .hardware_name()
+                    .to_string();
                 self.sync_doc_io_mappings_from_hw_config();
                 self.doc.file_path = Some(path.display().to_string());
                 self.doc.is_dirty = false;
@@ -2008,7 +2024,9 @@ impl CanvasApp {
             });
         if let Ok(c) = content {
             let _ = self.doc.load_from_il_str(&c);
-            self.doc.program.hardware = crate::target::FX3U_40MT_TARGET_NAME.to_string();
+            self.doc.program.hardware = PlcTarget::from_hardware(&self.doc.program.hardware)
+                .hardware_name()
+                .to_string();
             self.sync_doc_io_mappings_from_hw_config();
             self.doc.file_path = Some(path_str.to_string());
             self.doc.is_dirty = false;
@@ -2273,7 +2291,8 @@ impl CanvasApp {
             }
             self.plc_conn.set_polling(true);
             self.online_status_text = format!(
-                "Connecting to FX3U-40MT ({})...",
+                "Connecting to {} ({})...",
+                self.plc_target().mcu_name(),
                 self.com_port_display()
             );
         } else {
@@ -2297,13 +2316,13 @@ impl CanvasApp {
         };
     }
 
-    /// Returns true if Hardware Online Monitoring is currently receiving live packets within the heartbeat window (1000ms).
+    /// Returns true if Hardware Online Monitoring is currently receiving live packets within the heartbeat window (3000ms).
     pub fn is_hw_online_connected(&self) -> bool {
         self.online_mode
             && self.online_target_hw
             && self
                 .last_telemetry_rx
-                .map_or(false, |t| t.elapsed() < Duration::from_millis(1000))
+                .map_or(false, |t| t.elapsed() < Duration::from_millis(3000))
     }
 
     /// Request switching to a new work mode. If switching to `OnlineDebug` and safety has not been acknowledged,
@@ -2565,7 +2584,9 @@ impl CanvasApp {
         self.latest_snapshot = None;
         self.online_status_text = "Offline".to_string();
 
+        let active_hw = self.plc_target().hardware_name().to_string();
         self.doc.clear();
+        self.doc.program.hardware = active_hw;
         self.sync_doc_io_mappings_from_hw_config();
         self.clear_autosave_recovery();
 
@@ -2769,7 +2790,7 @@ impl eframe::App for CanvasApp {
             }
         }
 
-        // Poll background Auto-Scan (FX3U-40MT port/baud scanner)
+        // Poll background Auto-Scan (FX1N / FX3U port/baud scanner)
         if let Some(ref rx) = self.plc_conn_scan_rx {
             if let Ok(scan_res) = rx.try_recv() {
                 if let Ok(ref probe) = scan_res {
@@ -2794,6 +2815,7 @@ impl eframe::App for CanvasApp {
                     match &st {
                         crate::plc_connection::PlcConnectionState::Connected(info) => {
                             self.plc_remote_running = info.status.is_running();
+                            self.baud_rate = info.baud.to_string();
                             if !self.online_mode {
                                 self.online_status_text = format!(
                                     "Connected ({} @ {} 7E1 · {})",
@@ -2841,13 +2863,137 @@ impl eframe::App for CanvasApp {
                         self.com_port = port;
                     }
                 }
+                crate::plc_connection::PlcConnectionEvent::TransferProgress {
+                    direction,
+                    stage,
+                    bytes_done,
+                    bytes_total,
+                    fraction,
+                } => {
+                    let clamped = fraction.clamp(0.0, 1.0);
+                    if let Some(ref mut transfer) = self.plc_transfer {
+                        transfer.direction = direction;
+                        transfer.stage = stage;
+                        transfer.bytes_done = bytes_done;
+                        transfer.bytes_total = bytes_total;
+                        transfer.fraction = clamped;
+                    } else {
+                        self.plc_transfer = Some(PlcTransferUiState {
+                            direction,
+                            stage,
+                            bytes_done,
+                            bytes_total,
+                            fraction: clamped,
+                            target_mcu: self.plc_target().mcu_name().to_string(),
+                            compiled_warnings: Vec::new(),
+                            started_at: Instant::now(),
+                        });
+                    }
+                }
+                crate::plc_connection::PlcConnectionEvent::DownloadFinished(res) => {
+                    let transfer = self.plc_transfer.take();
+                    let target_mcu = transfer
+                        .as_ref()
+                        .map(|t| t.target_mcu.clone())
+                        .unwrap_or_else(|| self.plc_target().mcu_name().to_string());
+                    let compiled_warnings = transfer
+                        .map(|t| t.compiled_warnings)
+                        .unwrap_or_default();
+                    match res {
+                        Ok(crate::plc_connection::WriteProgramOutcome::NeedsStopConfirm(
+                            mode_label,
+                        )) => {
+                            self.plc_remote_running = mode_label == "RUN";
+                            self.confirm_download_while_running = Some(mode_label.clone());
+                            self.update_plc_is_error = false;
+                            self.update_plc_status = format!(
+                                "PLC is currently {} — confirmation required to STOP & write program",
+                                mode_label
+                            );
+                        }
+                        Ok(crate::plc_connection::WriteProgramOutcome::Written {
+                            bytes_written,
+                            port,
+                            baud,
+                            status_label,
+                            remote_running,
+                            warnings,
+                        }) => {
+                            self.plc_remote_running = remote_running;
+                            let mut all_warnings = compiled_warnings;
+                            all_warnings.extend(warnings);
+                            let warn_suffix = if all_warnings.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" | Warning: {}", all_warnings.join(" "))
+                            };
+                            self.update_plc_is_error = false;
+                            self.update_plc_status = format!(
+                                "Downloaded & verified {} bytes to {} {} @ {} 7E1 — Status: {}{}",
+                                bytes_written, target_mcu, port, baud, status_label, warn_suffix
+                            );
+                        }
+                        Err(e) => {
+                            self.update_plc_is_error = true;
+                            self.update_plc_status =
+                                format!("{} download failed: {}", target_mcu, e);
+                        }
+                    }
+                }
+                crate::plc_connection::PlcConnectionEvent::UploadFinished(res) => {
+                    self.plc_transfer = None;
+                    match res
+                        .map_err(|e| format!("FX program upload failed: {}", e))
+                        .and_then(|(raw, _port, _baud)| {
+                            fxladder_core::decompile_fx_to_ladder(
+                                &raw,
+                                self.plc_target().hardware_name(),
+                            )
+                        }) {
+                        Ok(ladder) => {
+                            let n_rungs = ladder.rungs.len();
+                            self.doc.push_undo_snapshot();
+                            self.doc.program = ladder;
+                            self.sync_doc_io_mappings_from_hw_config();
+                            self.doc.selected_rung_idx = Some(0);
+                            self.doc.selected_element_id = None;
+                            self.doc.selected_element_ids.clear();
+                            self.doc.file_path = None;
+                            self.doc.is_dirty = true;
+                            self.is_example_template = false;
+                            if self.online_mode {
+                                if let Some(snap) = self.latest_snapshot.clone() {
+                                    self.doc.set_online_mode(true);
+                                    self.doc.apply_online_snapshot(&snap);
+                                } else {
+                                    self.doc
+                                        .simulator
+                                        .evaluate_conduction_only(&mut self.doc.program);
+                                }
+                            }
+                            self.update_plc_is_error = false;
+                            self.update_plc_status = format!(
+                                "Successfully uploaded & decompiled program from {} ({} Networks)",
+                                self.plc_target().mcu_name(),
+                                n_rungs
+                            );
+                        }
+                        Err(e) => {
+                            self.update_plc_is_error = true;
+                            self.update_plc_status = format!("Upload from PLC failed: {}", e);
+                        }
+                    }
+                }
             }
         }
         if had_conn_events || self.plc_conn.state().is_connecting_or_reconnecting() {
             ui.ctx().request_repaint();
         }
+        if self.plc_transfer.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
+        }
 
-        // Online Monitoring Telemetry Polling (FX3U-40MT Hardware or Virtual Simulator)
+        // Online Monitoring Telemetry Polling (FX1N / FX3U Hardware or Virtual Simulator)
         if self.online_mode {
             if self.online_target_hw {
                 let is_connected = self.is_hw_online_connected();
@@ -2857,7 +3003,8 @@ impl eframe::App for CanvasApp {
                         self.doc.set_online_mode(true);
                         self.doc.apply_online_snapshot(snap);
                         self.online_status_text = format!(
-                            "Online (FX3U-40MT 7E1) | Poll #{} | {}",
+                            "Online ({} 7E1) | Poll #{} | {}",
+                            self.plc_target().mcu_name(),
                             snap.scan_count,
                             if snap.running { "RUN" } else { "STOP" }
                         );
@@ -2900,7 +3047,8 @@ impl eframe::App for CanvasApp {
             || self.show_plc_connection_dialog
             || self.show_factory_io_dialog
             || self.updater.show_window
-            || self.pending_action.is_some();
+            || self.pending_action.is_some()
+            || self.plc_transfer.is_some();
 
         self.updater.poll();
 
@@ -3262,7 +3410,8 @@ impl eframe::App for CanvasApp {
                         if is_hw_conn {
                             (
                                 format!(
-                                    "FX3U-40MT · {} @ {} 7E1",
+                                    "{} · {} @ {} 7E1",
+                                    self.plc_target().mcu_name(),
                                     self.com_port_display(),
                                     serial::parse_baud(&self.baud_rate)
                                 ),
@@ -3540,11 +3689,36 @@ impl eframe::App for CanvasApp {
                                     .spacing([12.0, 8.0])
                                     .show(ui, |ui| {
                                         ui.label("Target PLC:");
-                                        ui.label(
-                                            RichText::new("Mitsubishi PLC FX3U-40MT (38400 7E1)")
-                                                .strong()
-                                                .color(palette.accent_ok),
-                                        );
+                                        let current_target = self.plc_target();
+                                        let mut chosen_target = current_target;
+                                        egui::ComboBox::from_id_salt("settings_target_plc_combo")
+                                            .width(220.0)
+                                            .selected_text(current_target.display_label())
+                                            .show_ui(ui, |ui| {
+                                                for candidate in PlcTarget::ALL {
+                                                    let s = candidate.to_series();
+                                                    let lbl = format!(
+                                                        "{} (X0..X{:o}, M0..M{}, T0..T{})",
+                                                        candidate.display_label(),
+                                                        s.max_x_index(),
+                                                        s.max_m_index(),
+                                                        s.max_t_index(),
+                                                    );
+                                                    if ui
+                                                        .selectable_label(
+                                                            chosen_target == candidate,
+                                                            lbl,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        chosen_target = candidate;
+                                                    }
+                                                }
+                                            });
+                                        if chosen_target != current_target {
+                                            self.set_plc_target(chosen_target);
+                                            settings_changed = true;
+                                        }
                                         ui.end_row();
 
                                         ui.label("Serial Port:");
@@ -3590,14 +3764,12 @@ impl eframe::App for CanvasApp {
                                                 }
                                                 ui.separator();
                                                 if let Some(auto_port) = detected {
+                                                    let target_mcu = self.plc_target().mcu_name();
                                                     if ui
                                                         .selectable_value(
                                                             &mut self.com_port,
                                                             auto_port.clone(),
-                                                            format!(
-                                                                "{} (FX3U-40MT)",
-                                                                auto_port
-                                                            ),
+                                                            format!("{} ({})", auto_port, target_mcu),
                                                         )
                                                         .changed()
                                                     {
@@ -3645,12 +3817,20 @@ impl eframe::App for CanvasApp {
                                     });
 
                                 let target = self.plc_target();
+                                let series = target.to_series();
                                 ui.add_space(6.0);
                                 ui.label(
                                     RichText::new(format!(
-                                        "Link: {} · Capacity: {} bytes · I/O: X0..X27 (24 IN) / Y0..Y17 (16 OUT)",
+                                        "Link: {} · Max {} steps ({} B) · X0..X{:o} / Y0..Y{:o} · M0..M{} · T0..T{} · C0..C{} · D0..D{}",
                                         target.link_description(),
-                                        target.max_program_bytes()
+                                        target.max_program_steps(),
+                                        target.max_program_bytes(),
+                                        series.max_x_index(),
+                                        series.max_y_index(),
+                                        series.max_m_index(),
+                                        series.max_t_index(),
+                                        series.max_c_index(),
+                                        series.max_d_index(),
                                     ))
                                     .small()
                                     .color(palette.rung_text_dim),
@@ -3696,7 +3876,7 @@ impl eframe::App for CanvasApp {
             }
         }
 
-        // --- Mitsubishi FX3U IL Code Preview & Export Dialog ---
+        // --- Mitsubishi FX IL Code Preview & Export Dialog ---
         if self.show_code_export {
             if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.show_code_export = false;
@@ -3705,10 +3885,11 @@ impl eframe::App for CanvasApp {
             let mut close_code_export = false;
             let code = self.doc.export_to_il_str();
             let line_count = code.lines().count();
+            let target = self.plc_target();
             let max_w = (ui.ctx().content_rect().width() - 32.0).max(480.0);
             let target_w = 560.0_f32.min(max_w);
 
-            Window::new("Mitsubishi FX3U IL Code")
+            Window::new(format!("Mitsubishi {} IL Code", target.mcu_name()))
                 .order(egui::Order::Foreground)
                 .open(&mut open_code_export)
                 .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Blue))
@@ -3725,9 +3906,9 @@ impl eframe::App for CanvasApp {
                         ui,
                         palette,
                         DialogAccent::Blue,
-                        "FX3U IL",
-                        "Mitsubishi FX3U IL Code",
-                        Some(&format!("{} lines · Mitsubishi FX3U-40MT Instruction List", line_count)),
+                        &format!("{} IL", target.mcu_name()),
+                        &format!("Mitsubishi {} IL Code", target.mcu_name()),
+                        Some(&format!("{} lines · {} Instruction List", line_count, target.display_label())),
                     );
 
                     dialog_style::dialog_section_card(ui, palette, None, |ui| {
@@ -3794,9 +3975,10 @@ impl eframe::App for CanvasApp {
             }
         }
 
-        // --- Update to PLC (Mitsubishi FX3U-40MT 38400 7E1) Dialog ---
+        // --- Update to PLC (Mitsubishi FX1N / FX3U 38400 7E1) Dialog ---
         if self.show_update_plc {
             if self.confirm_download_while_running.is_none()
+                && self.plc_transfer.is_none()
                 && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
             {
                 self.show_update_plc = false;
@@ -3806,6 +3988,8 @@ impl eframe::App for CanvasApp {
             let mut open_plc_param = false;
             let mut settings_changed = false;
             let mut trigger_cmd: Option<fxladder_core::PlcSerialCommand> = None;
+            let target = self.plc_target();
+            let target_mcu = target.mcu_name();
 
             let val_report = fxladder_core::validate_program(&self.doc.program);
             let val_ok = val_report.can_compile();
@@ -3831,7 +4015,7 @@ impl eframe::App for CanvasApp {
             if can_download
                 && self.update_plc_is_error
                 && (self.update_plc_status.starts_with("Validation blocked")
-                    || self.update_plc_status.starts_with("FX3U compile error"))
+                    || self.update_plc_status.contains("compile error"))
             {
                 self.update_plc_status.clear();
                 self.update_plc_is_error = false;
@@ -3840,10 +4024,12 @@ impl eframe::App for CanvasApp {
             let max_bytes = fxladder_core::FX_MAX_PROGRAM_BYTES;
             let port_exists = serial::configured_port_available(&self.com_port);
 
-            let max_w = (ui.ctx().content_rect().width() - 32.0).max(480.0);
-            let target_w = 540.0_f32.min(max_w);
+            let max_w = (ui.ctx().content_rect().width() - 32.0).max(500.0);
+            let target_w = 560.0_f32.min(max_w);
+            let win_title = format!("Update to PLC ({})", target_mcu);
 
-            Window::new("Update to PLC (FX3U-40MT)")
+            Window::new(&win_title)
+                .id(egui::Id::unique("update_to_plc_window"))
                 .order(egui::Order::Foreground)
                 .open(&mut open_update_plc)
                 .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Orange))
@@ -3861,13 +4047,13 @@ impl eframe::App for CanvasApp {
                         palette,
                         DialogAccent::Orange,
                         "TRANSFER",
-                        "Update to PLC (FX3U-40MT)",
+                        &win_title,
                         Some("Compile Ladder, Transfer over 7E1, Verify Readback & Control RUN/STOP"),
                     );
 
                     // 1. Compact Connection Bar
                     dialog_style::dialog_section_card(ui, palette, None, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let status_color = if port_exists {
                                 palette.accent_ok
                             } else {
@@ -3888,6 +4074,34 @@ impl eframe::App for CanvasApp {
                             ui.separator();
 
                             ui.label(
+                                RichText::new("PLC")
+                                    .color(palette.rung_text_dim)
+                                    .size(11.5),
+                            );
+                            let mut chosen_target = target;
+                            egui::ComboBox::from_id_salt("update_plc_series_combo")
+                                .width(64.0)
+                                .selected_text(target_mcu)
+                                .show_ui(ui, |ui| {
+                                    for candidate in PlcTarget::ALL {
+                                        if ui
+                                            .selectable_label(
+                                                chosen_target == candidate,
+                                                candidate.mcu_name(),
+                                            )
+                                            .on_hover_text(candidate.display_label())
+                                            .clicked()
+                                        {
+                                            chosen_target = candidate;
+                                        }
+                                    }
+                                });
+                            if chosen_target != target {
+                                self.set_plc_target(chosen_target);
+                                settings_changed = true;
+                            }
+
+                            ui.label(
                                 RichText::new("Port")
                                     .color(palette.rung_text_dim)
                                     .size(11.5),
@@ -3896,7 +4110,7 @@ impl eframe::App for CanvasApp {
                                 .add(
                                     egui::TextEdit::singleline(&mut self.com_port)
                                         .hint_text("Auto")
-                                        .desired_width(110.0)
+                                        .desired_width(100.0)
                                         .font(egui::TextStyle::Monospace),
                                 )
                                 .changed()
@@ -3904,7 +4118,7 @@ impl eframe::App for CanvasApp {
                                 settings_changed = true;
                             }
                             egui::ComboBox::from_id_salt("update_plc_port_combo")
-                                .width(82.0)
+                                .width(76.0)
                                 .selected_text(if self.com_port.trim().is_empty() {
                                     "Auto"
                                 } else {
@@ -3934,7 +4148,7 @@ impl eframe::App for CanvasApp {
                                             .selectable_value(
                                                 &mut self.com_port,
                                                 auto_port.clone(),
-                                                format!("{} (FX3U-40MT)", auto_port),
+                                                format!("{} ({})", auto_port, target_mcu),
                                             )
                                             .changed()
                                         {
@@ -3958,7 +4172,7 @@ impl eframe::App for CanvasApp {
                                     .size(11.5),
                             );
                             egui::ComboBox::from_id_salt("update_plc_baud_combo")
-                                .width(72.0)
+                                .width(70.0)
                                 .selected_text(&self.baud_rate)
                                 .show_ui(ui, |ui| {
                                     for b in ["9600", "19200", "38400", "57600", "115200"] {
@@ -4014,7 +4228,7 @@ impl eframe::App for CanvasApp {
                         });
                     });
 
-                    // 2. FX3U Program Summary & Capacity Bar
+                    // 2. FX Program Summary & Capacity Bar
                     let fill_ratio = (used_bytes as f32 / max_bytes as f32).clamp(0.0, 1.0);
                     let cap_percent = (used_bytes as f32 / max_bytes as f32) * 100.0;
                     let bar_color = if !val_ok || fx_err.is_some() {
@@ -4029,7 +4243,8 @@ impl eframe::App for CanvasApp {
                         ui.horizontal(|ui| {
                             if can_download {
                                 let summary = format!(
-                                    "FX3U-40MT  ·  {}/{} B  ·  {} 7E1",
+                                    "{}  ·  {}/{} B  ·  {} 7E1",
+                                    target_mcu,
                                     used_bytes,
                                     max_bytes,
                                     serial::parse_baud(&self.baud_rate)
@@ -4060,7 +4275,7 @@ impl eframe::App for CanvasApp {
                                 );
                             } else if let Some(ref err) = fx_err {
                                 ui.label(
-                                    RichText::new(format!("FX3U Compile Error: {}", err))
+                                    RichText::new(format!("{} Compile Error: {}", target_mcu, err))
                                         .monospace()
                                         .size(11.0)
                                         .color(palette.accent_danger),
@@ -4086,8 +4301,8 @@ impl eframe::App for CanvasApp {
                             painter.rect_filled(fill_rect, 2.0, bar_color);
                         }
                         bar_resp.on_hover_text(format!(
-                            "FX3U Program Capacity: {} / {} bytes ({:.1}%)",
-                            used_bytes, max_bytes, cap_percent
+                            "{} Program Capacity: {} / {} bytes ({:.1}%)",
+                            target_mcu, used_bytes, max_bytes, cap_percent
                         ));
 
                         ui.add_space(4.0);
@@ -4126,7 +4341,7 @@ impl eframe::App for CanvasApp {
                     // 4. Collapsible FX Machine Code Hex Inspector
                     if let Some(ref raw_bytes) = fx_bytes_opt {
                         egui::CollapsingHeader::new(
-                            RichText::new(format!("FX3U Machine Code ({} bytes)", raw_bytes.len()))
+                            RichText::new(format!("{} Machine Code ({} bytes)", target_mcu, raw_bytes.len()))
                                 .small()
                                 .strong()
                                 .color(palette.rung_text_dim),
@@ -4177,11 +4392,15 @@ impl eframe::App for CanvasApp {
                     });
 
                     // 5. Action Bar
+                    let transfer_busy = self.plc_transfer.is_some();
                     ui.separator();
                     ui.horizontal(|ui| {
                         if ui
-                            .add(dialog_style::secondary_button("Read PLC", palette, 80.0))
-                            .on_hover_text("Read FX3U program from PLC and decompile to Ladder")
+                            .add_enabled(
+                                !transfer_busy,
+                                dialog_style::secondary_button("Read PLC", palette, 80.0),
+                            )
+                            .on_hover_text(format!("Read {} program from PLC and decompile to Ladder", target_mcu))
                             .clicked()
                         {
                             trigger_cmd = Some(fxladder_core::PlcSerialCommand::UploadProgram);
@@ -4206,8 +4425,8 @@ impl eframe::App for CanvasApp {
                             run_btn = run_btn.stroke(egui::Stroke::new(1.0, palette.card_border));
                         }
                         if ui
-                            .add(run_btn)
-                            .on_hover_text("Start FX3U PLC scan execution")
+                            .add_enabled(!transfer_busy, run_btn)
+                            .on_hover_text(format!("Start {} PLC scan execution", target_mcu))
                             .clicked()
                         {
                             trigger_cmd = Some(fxladder_core::PlcSerialCommand::RunStopControl);
@@ -4233,8 +4452,8 @@ impl eframe::App for CanvasApp {
                             stop_btn = stop_btn.stroke(egui::Stroke::new(1.0, palette.card_border));
                         }
                         if ui
-                            .add(stop_btn)
-                            .on_hover_text("Stop FX3U PLC scan and turn off physical outputs")
+                            .add_enabled(!transfer_busy, stop_btn)
+                            .on_hover_text(format!("Stop {} PLC scan and turn off physical outputs", target_mcu))
                             .clicked()
                         {
                             self.plc_remote_running = false;
@@ -4251,16 +4470,18 @@ impl eframe::App for CanvasApp {
                                 134.0,
                             );
 
-                            let upload_hover = if can_download {
-                                "Compile Ladder to FX3U machine code, write over 7E1, verify readback, and RUN"
+                            let upload_hover = if transfer_busy {
+                                "Transfer currently in progress...".to_string()
+                            } else if can_download {
+                                format!("Compile Ladder to {} machine code, write over 7E1, verify readback, and RUN", target_mcu)
                             } else if !val_ok {
-                                "R20/R37: Fix all validation ERRORs before downloading to PLC"
+                                "R20/R37: Fix all validation ERRORs before downloading to PLC".to_string()
                             } else {
-                                "Download disabled: resolve FX3U compile error above first"
+                                format!("Download disabled: resolve {} compile error above first", target_mcu)
                             };
 
                             if ui
-                                .add_enabled(can_download, upload_btn)
+                                .add_enabled(can_download && !transfer_busy, upload_btn)
                                 .on_hover_text(upload_hover)
                                 .clicked()
                             {
@@ -4321,7 +4542,8 @@ impl eframe::App for CanvasApp {
                         "STOP & WRITE",
                         "PLC Mode Warning",
                         Some(&format!(
-                            "Mitsubishi FX3U-40MT is currently in {} mode (not STOP)",
+                            "{} is currently in {} mode (not STOP)",
+                            self.plc_target().display_label(),
                             mode_label
                         )),
                     );
@@ -4409,7 +4631,8 @@ impl eframe::App for CanvasApp {
                         "STOP & WRITE",
                         "PLC Mode Warning",
                         Some(&format!(
-                            "Mitsubishi FX3U-40MT is currently in {} mode (not STOP)",
+                            "{} is currently in {} mode (not STOP)",
+                            self.plc_target().display_label(),
                             mode_label
                         )),
                     );
@@ -4466,6 +4689,100 @@ impl eframe::App for CanvasApp {
 
         // Auto-save crash recovery modal
         self.render_recovery_modal(&ui.ctx().clone());
+
+        // Real-time Upload / Download Transfer Progress Modal
+        if let Some(transfer) = self.plc_transfer.clone() {
+            let (accent, badge, title) = match transfer.direction {
+                crate::plc_connection::TransferDirection::DownloadToPlc => {
+                    (DialogAccent::Orange, "DOWNLOAD", "Downloading Program to PLC")
+                }
+                crate::plc_connection::TransferDirection::UploadFromPlc => {
+                    (DialogAccent::Blue, "UPLOAD", "Uploading Program from PLC")
+                }
+            };
+            let accent_color = accent.color(palette);
+            let subtitle = format!(
+                "{} · {} @ {} 7E1",
+                transfer.target_mcu,
+                self.com_port_display(),
+                self.baud_rate
+            );
+
+            Window::new(title)
+                .id(egui::Id::unique("plc_transfer_progress_window"))
+                .order(egui::Order::Foreground)
+                .frame(dialog_style::dialog_window_frame(palette, accent))
+                .title_bar(false)
+                .collapsible(false)
+                .resizable(false)
+                .default_width(420.0)
+                .min_width(420.0)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ui.ctx(), |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+
+                    dialog_style::draw_dialog_header(
+                        ui,
+                        palette,
+                        accent,
+                        badge,
+                        title,
+                        Some(&subtitle),
+                    );
+
+                    dialog_style::dialog_section_card(ui, palette, None, |ui| {
+                        ui.label(
+                            RichText::new(&transfer.stage)
+                                .size(12.5)
+                                .strong()
+                                .color(palette.text_primary),
+                        );
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::ProgressBar::new(transfer.fraction.clamp(0.0, 1.0))
+                                .desired_height(20.0)
+                                .show_percentage()
+                                .animate(true)
+                                .fill(accent_color),
+                        );
+                        ui.add_space(4.0);
+                        let bytes_label = if transfer.bytes_total > 0 {
+                            format!("{} / {} bytes", transfer.bytes_done, transfer.bytes_total)
+                        } else {
+                            format!("{} bytes read", transfer.bytes_done)
+                        };
+                        let elapsed_label =
+                            format!("{:.1}s", transfer.started_at.elapsed().as_secs_f32());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(bytes_label)
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(palette.text_primary),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(elapsed_label)
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(palette.rung_text_dim),
+                                    );
+                                },
+                            );
+                        });
+                    });
+
+                    ui.label(
+                        RichText::new(
+                            "Do not disconnect USB cable or power off PLC during transfer.",
+                        )
+                        .size(10.5)
+                        .color(palette.rung_text_dim),
+                    );
+                });
+        }
     }
 
     fn on_exit(&mut self) {
@@ -4824,12 +5141,14 @@ mod tests {
         // 1. Initial state without received telemetry: not connected
         assert!(!app.is_hw_online_connected());
 
-        // 2. Recent telemetry received: connected
+        // 2. Recent telemetry received (including 9600 bps 1500ms cadence): connected
         app.last_telemetry_rx = Some(Instant::now());
         assert!(app.is_hw_online_connected());
-
-        // 3. Telemetry expired (> 1000ms): watchdog flags disconnected
         app.last_telemetry_rx = Some(Instant::now() - Duration::from_millis(1500));
+        assert!(app.is_hw_online_connected());
+
+        // 3. Telemetry expired (> 3000ms): watchdog flags disconnected
+        app.last_telemetry_rx = Some(Instant::now() - Duration::from_millis(3500));
         assert!(!app.is_hw_online_connected());
 
         // 4. Fresh packet arrives: automatically reconnects
@@ -5143,7 +5462,7 @@ mod tests {
         // Execute New Program
         app.new_program();
 
-        // Verify all previous state is cleared (only fresh FX3U-40MT default I/O symbols remain)
+        // Verify all previous state is cleared (only fresh FX default I/O symbols remain)
         assert_eq!(app.doc.program.symbols.records.len(), 40);
         assert_eq!(app.doc.program.symbols.get_symbol("X0"), Some("X0"));
         assert_eq!(app.doc.program.symbols.get_symbol("Y0"), Some("Y0"));
@@ -5173,7 +5492,7 @@ mod tests {
     }
 
     #[test]
-    fn test_sync_doc_io_mappings_defaults_fx3u_40mt() {
+    fn test_sync_doc_io_mappings_defaults_fx() {
         let mut app = CanvasApp::default();
         app.new_program();
 
@@ -5340,5 +5659,35 @@ END
             assert!(g.coils.iter().all(|&b| !b), "all coils must be false when Simulator is Stopped");
             assert!(g.holding_regs.iter().all(|&v| v == 0), "all holding regs must be 0 when Simulator is Stopped");
         }
+    }
+
+    #[test]
+    fn test_plc_target_switching_and_settings_persistence() {
+        use crate::target::FX1N_HARDWARE_NAME;
+
+        let mut app = sample_app();
+        let orig_target = app.plc_target();
+        app.doc.is_dirty = false;
+
+        app.set_plc_target(PlcTarget::Fx1n);
+        assert_eq!(app.plc_target(), PlcTarget::Fx1n);
+        assert_eq!(app.doc.program.hardware, FX1N_HARDWARE_NAME);
+        assert!(app.doc.is_dirty);
+        assert_eq!(app.current_settings().hardware, FX1N_HARDWARE_NAME);
+
+        // Redundant switch is a no-op
+        app.doc.is_dirty = false;
+        app.set_plc_target(PlcTarget::Fx1n);
+        assert!(!app.doc.is_dirty);
+
+        // Switch back to FX3U
+        app.set_plc_target(PlcTarget::Fx3u);
+        assert_eq!(app.plc_target(), PlcTarget::Fx3u);
+        assert_eq!(app.doc.program.hardware, FX3U_HARDWARE_NAME);
+        assert!(app.doc.is_dirty);
+        assert_eq!(app.current_settings().hardware, FX3U_HARDWARE_NAME);
+
+        // Restore original user config preference
+        app.set_plc_target(orig_target);
     }
 }

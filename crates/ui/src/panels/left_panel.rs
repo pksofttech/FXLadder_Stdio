@@ -726,6 +726,10 @@ fn component_accordion_item(
     palette: ThemePalette,
 ) {
     let is_active = app.active_tool == tool;
+    let fx3u_only_blocked = match tool {
+        ActiveTool::FxFunc(op) => !app.plc_target().to_series().supports_fx_func(op),
+        _ => false,
+    };
     let width = ui.available_width();
     let height = 26.0;
     let (rect, response) =
@@ -819,7 +823,9 @@ fn component_accordion_item(
         }
 
         // Right Name text
-        let text_color = if is_active {
+        let text_color = if fx3u_only_blocked {
+            palette.rung_text_dim
+        } else if is_active {
             if palette.is_light() {
                 Color32::from_rgb(18, 25, 40)
             } else {
@@ -838,6 +844,16 @@ fn component_accordion_item(
             FontId::proportional(11.0),
             text_color,
         );
+
+        if fx3u_only_blocked {
+            painter.text(
+                Pos2::new(rect.max.x - 4.0, rect.center().y),
+                Align2::RIGHT_CENTER,
+                "FX3U",
+                FontId::monospace(8.5),
+                palette.accent_warn,
+            );
+        }
     }
 
     if response.drag_started() || (response.dragged() && app.canvas.dragging_tool.is_none()) {
@@ -851,7 +867,15 @@ fn component_accordion_item(
         }
     }
 
-    response.on_hover_text(format!("{} (Click to select, drag to canvas)", tool.name()));
+    let tooltip = if fx3u_only_blocked {
+        format!(
+            "{} (FX3U only — blocked on FX1N)\nClick to select, drag to canvas",
+            tool.name()
+        )
+    } else {
+        format!("{} (Click to select, drag to canvas)", tool.name())
+    };
+    response.on_hover_text(tooltip);
 }
 
 const CATEGORIES: &[(&str, &str, u8, bool)] = &[
@@ -884,7 +908,7 @@ impl ComponentDef {
 }
 
 const ALL_COMPONENTS: &[ComponentDef] = &[
-    // Bit Logic (FX3U-40MT)
+    // Bit Logic (FX1N / FX3U)
     ComponentDef {
         icon: Some(VectorIcon::ContactNo),
         badge: "-[ ]-",
@@ -965,11 +989,11 @@ const ALL_COMPONENTS: &[ComponentDef] = &[
         category: "Bit Logic",
         accent_kind: 5,
     },
-    // Timers & Counters (FX3U-40MT)
+    // Timers & Counters (FX1N / FX3U)
     ComponentDef {
         icon: Some(VectorIcon::Timer),
         badge: "TON",
-        name: "TON Timer (T0–T255)",
+        name: "TON Timer (T0–T511)",
         tool: ActiveTool::Ton,
         category: "Timers & Counters",
         accent_kind: 0,
@@ -977,7 +1001,7 @@ const ALL_COMPONENTS: &[ComponentDef] = &[
     ComponentDef {
         icon: Some(VectorIcon::Counter),
         badge: "CTU",
-        name: "CTU Counter (C0–C199)",
+        name: "CTU Counter (C0–C255)",
         tool: ActiveTool::Ctu,
         category: "Timers & Counters",
         accent_kind: 2,

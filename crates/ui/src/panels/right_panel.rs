@@ -1176,7 +1176,7 @@ fn render_element_inspector(
 // TAB 2: I/O PORTS & HARDWARE MONITOR
 // =============================================================================
 
-/// Parse a Mitsubishi FX3U-40MT octal I/O address (`X0..X27`, `Y0..Y17`)
+/// Parse a Mitsubishi FX1N / FX3U octal I/O address (`X0..X377`, `Y0..Y377`)
 /// into its 0-based bit index. Returns `None` for invalid octal digits (e.g. `X8`, `Y18`) or wrong prefix.
 pub(crate) fn parse_fx_io_bit_index(addr: &str, is_input: bool) -> Option<usize> {
     let trimmed = addr.trim().to_ascii_uppercase();
@@ -1244,6 +1244,12 @@ pub(crate) fn is_io_symbol_duplicated(
 }
 
 fn render_io_ports(ui: &mut Ui, app: &mut CanvasApp, palette: ThemePalette, _sim_active: bool) {
+    let target = app.plc_target();
+    let series = target.to_series();
+    let target_mcu = target.mcu_name();
+    let max_x_idx = series.max_x_index() as usize;
+    let max_y_idx = series.max_y_index() as usize;
+
     let mut toggle_port_var: Option<String> = None;
     let mut add_input_port = false;
     let mut add_output_port = false;
@@ -1299,7 +1305,7 @@ fn render_io_ports(ui: &mut Ui, app: &mut CanvasApp, palette: ThemePalette, _sim
                 ui.set_width(ui.available_width());
                 let in_count = app.doc.program.io_mappings.iter().filter(|m| m.is_input).count();
                 egui::CollapsingHeader::new(
-                    RichText::new(format!("Digital Inputs (X0–X27) [{}]", in_count))
+                    RichText::new(format!("Digital Inputs (X0–X{:o}) [{}]", max_x_idx, in_count))
                         .strong()
                         .color(palette.accent_warn),
                 )
@@ -1308,13 +1314,18 @@ fn render_io_ports(ui: &mut Ui, app: &mut CanvasApp, palette: ThemePalette, _sim
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .small_button(RichText::new("+ Input").color(palette.accent_warn))
-                                .on_hover_text("Add a new Digital Input (X0–X27)")
-                                .clicked()
-                            {
-                                add_input_port = true;
-                            }
+                            ui.add_enabled_ui(in_count < target.max_input_count(), |ui| {
+                                if ui
+                                    .small_button(RichText::new("+ Input").color(palette.accent_warn))
+                                    .on_hover_text(format!(
+                                        "Add a new {} Digital Input (X0–X{:o})",
+                                        target_mcu, max_x_idx
+                                    ))
+                                    .clicked()
+                                {
+                                    add_input_port = true;
+                                }
+                            });
                         });
                     });
                     ui.add_space(2.0);
@@ -1416,15 +1427,22 @@ fn render_io_ports(ui: &mut Ui, app: &mut CanvasApp, palette: ThemePalette, _sim
                                     .on_hover_text("Force override Input ON/OFF");
                                 }
 
-                                let addr_color = if parsed_bit.is_some() {
+                                let valid_bit = parsed_bit.is_some_and(|b| b <= max_x_idx);
+                                let addr_color = if valid_bit {
                                     palette.accent_warn
                                 } else {
                                     palette.accent_danger
                                 };
-                                let addr_hover = if parsed_bit.is_some() {
-                                    format!("FX3U-40MT Octal Input Address (X0–X27) | Pin: {}", io.hw_pin)
+                                let addr_hover = if valid_bit {
+                                    format!(
+                                        "{} Octal Input Address (X0–X{:o}) | Pin: {}",
+                                        target_mcu, max_x_idx, io.hw_pin
+                                    )
                                 } else {
-                                    "Invalid FX3U octal address (expected X0–X27, octal digits 0–7)".to_string()
+                                    format!(
+                                        "Invalid {} octal address (expected X0–X{:o}, octal digits 0–7)",
+                                        target_mcu, max_x_idx
+                                    )
                                 };
                                 if ui
                                     .add_sized(
@@ -1514,7 +1532,7 @@ fn render_io_ports(ui: &mut Ui, app: &mut CanvasApp, palette: ThemePalette, _sim
                 ui.set_width(ui.available_width());
                 let out_count = app.doc.program.io_mappings.iter().filter(|m| !m.is_input).count();
                 egui::CollapsingHeader::new(
-                    RichText::new(format!("Digital Outputs (Y0–Y17) [{}]", out_count))
+                    RichText::new(format!("Digital Outputs (Y0–Y{:o}) [{}]", max_y_idx, out_count))
                         .strong()
                         .color(palette.accent_ok),
                 )
@@ -1523,13 +1541,18 @@ fn render_io_ports(ui: &mut Ui, app: &mut CanvasApp, palette: ThemePalette, _sim
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .small_button(RichText::new("+ Output").color(palette.accent_ok))
-                                .on_hover_text("Add a new Digital Output (Y0–Y17)")
-                                .clicked()
-                            {
-                                add_output_port = true;
-                            }
+                            ui.add_enabled_ui(out_count < target.max_output_count(), |ui| {
+                                if ui
+                                    .small_button(RichText::new("+ Output").color(palette.accent_ok))
+                                    .on_hover_text(format!(
+                                        "Add a new {} Digital Output (Y0–Y{:o})",
+                                        target_mcu, max_y_idx
+                                    ))
+                                    .clicked()
+                                {
+                                    add_output_port = true;
+                                }
+                            });
                         });
                     });
                     ui.add_space(2.0);
@@ -1617,15 +1640,22 @@ fn render_io_ports(ui: &mut Ui, app: &mut CanvasApp, palette: ThemePalette, _sim
                                     .on_hover_text("Force override Output ON/OFF");
                                 }
 
-                                let addr_color = if parsed_bit.is_some() {
+                                let valid_bit = parsed_bit.is_some_and(|b| b <= max_y_idx);
+                                let addr_color = if valid_bit {
                                     palette.accent_ok
                                 } else {
                                     palette.accent_danger
                                 };
-                                let addr_hover = if parsed_bit.is_some() {
-                                    format!("FX3U-40MT Octal Output Address (Y0–Y17) | Pin: {}", io.hw_pin)
+                                let addr_hover = if valid_bit {
+                                    format!(
+                                        "{} Octal Output Address (Y0–Y{:o}) | Pin: {}",
+                                        target_mcu, max_y_idx, io.hw_pin
+                                    )
                                 } else {
-                                    "Invalid FX3U octal address (expected Y0–Y17, octal digits 0–7)".to_string()
+                                    format!(
+                                        "Invalid {} octal address (expected Y0–Y{:o}, octal digits 0–7)",
+                                        target_mcu, max_y_idx
+                                    )
                                 };
                                 if ui
                                     .add_sized(
@@ -1887,33 +1917,37 @@ fn render_io_ports(ui: &mut Ui, app: &mut CanvasApp, palette: ThemePalette, _sim
 
     if add_input_port {
         let n = next_available_io_index(&app.doc.program.io_mappings, true);
-        let plc_addr = format!("X{:o}", n);
-        let hw_pin = app.plc_target().fixed_input_pin(n).unwrap_or("-").to_string();
-        app.doc.program.io_mappings.push(fxladder_core::IOPortMapping {
-            plc_address: plc_addr.clone(),
-            iec_address: plc_addr.clone(),
-            symbol: plc_addr.clone(),
-            hw_pin,
-            description: "Digital Input".to_string(),
-            is_input: true,
-        });
-        app.doc.set_global_symbol(&plc_addr, &plc_addr, Some("Digital Input"));
-        app.doc.is_dirty = true;
+        if n <= max_x_idx {
+            let plc_addr = format!("X{:o}", n);
+            let hw_pin = target.fixed_input_pin(n).unwrap_or("-").to_string();
+            app.doc.program.io_mappings.push(fxladder_core::IOPortMapping {
+                plc_address: plc_addr.clone(),
+                iec_address: plc_addr.clone(),
+                symbol: plc_addr.clone(),
+                hw_pin,
+                description: format!("{} Digital Input", target_mcu),
+                is_input: true,
+            });
+            app.doc.set_global_symbol(&plc_addr, &plc_addr, Some("Digital Input"));
+            app.doc.is_dirty = true;
+        }
     }
     if add_output_port {
         let n = next_available_io_index(&app.doc.program.io_mappings, false);
-        let plc_addr = format!("Y{:o}", n);
-        let hw_pin = app.plc_target().fixed_output_pin(n).unwrap_or("-").to_string();
-        app.doc.program.io_mappings.push(fxladder_core::IOPortMapping {
-            plc_address: plc_addr.clone(),
-            iec_address: plc_addr.clone(),
-            symbol: plc_addr.clone(),
-            hw_pin,
-            description: "Digital Output".to_string(),
-            is_input: false,
-        });
-        app.doc.set_global_symbol(&plc_addr, &plc_addr, Some("Digital Output"));
-        app.doc.is_dirty = true;
+        if n <= max_y_idx {
+            let plc_addr = format!("Y{:o}", n);
+            let hw_pin = target.fixed_output_pin(n).unwrap_or("-").to_string();
+            app.doc.program.io_mappings.push(fxladder_core::IOPortMapping {
+                plc_address: plc_addr.clone(),
+                iec_address: plc_addr.clone(),
+                symbol: plc_addr.clone(),
+                hw_pin,
+                description: format!("{} Digital Output", target_mcu),
+                is_input: false,
+            });
+            app.doc.set_global_symbol(&plc_addr, &plc_addr, Some("Digital Output"));
+            app.doc.is_dirty = true;
+        }
     }
     if clear_all_forces {
         app.clear_all_forces();
@@ -2410,8 +2444,10 @@ fn render_special_registers(
             ui.add_space(4.0);
 
             // Memory Architecture Legend (Folded by default)
+            let target = app.plc_target();
+            let s = target.to_series();
             egui::CollapsingHeader::new(
-                RichText::new("FX3U-40MT Device Map Reference")
+                RichText::new(format!("{} Device Map Reference", target.mcu_name()))
                     .small()
                     .strong()
                     .color(palette.rung_text_dim),
@@ -2422,7 +2458,7 @@ fn render_special_registers(
                 rp_card(palette).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(
-                        RichText::new(format!("{} Device Ranges:", app.plc_target().mcu_name()))
+                        RichText::new(format!("{} Device Ranges:", target.mcu_name()))
                             .small()
                             .strong()
                             .color(palette.text_primary),
@@ -2431,36 +2467,129 @@ fn render_special_registers(
                         .num_columns(2)
                         .spacing([6.0, 3.0])
                         .show(ui, |ui| {
-                            ui.label(RichText::new("X0..X27:").small().monospace().color(palette.rung_text_dim));
-                            ui.label(RichText::new("Digital Inputs (24 Octal)").small().color(palette.text_primary));
+                            ui.label(
+                                RichText::new(format!("X0..X{:o}:", s.max_x_index()))
+                                    .small()
+                                    .monospace()
+                                    .color(palette.rung_text_dim),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "Digital Inputs ({} Octal)",
+                                    s.max_x_index() + 1
+                                ))
+                                .small()
+                                .color(palette.text_primary),
+                            );
                             ui.end_row();
 
-                            ui.label(RichText::new("Y0..Y17:").small().monospace().color(palette.rung_text_dim));
-                            ui.label(RichText::new("Digital Outputs (16 Octal)").small().color(palette.text_primary));
+                            ui.label(
+                                RichText::new(format!("Y0..Y{:o}:", s.max_y_index()))
+                                    .small()
+                                    .monospace()
+                                    .color(palette.rung_text_dim),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "Digital Outputs ({} Octal)",
+                                    s.max_y_index() + 1
+                                ))
+                                .small()
+                                .color(palette.text_primary),
+                            );
                             ui.end_row();
 
-                            ui.label(RichText::new("M0..M511:").small().monospace().color(palette.rung_text_dim));
-                            ui.label(RichText::new("Internal Relays (M64..M95 Sim RETAIN)").small().color(palette.text_primary));
+                            ui.label(
+                                RichText::new(format!("M0..M{}:", s.max_m_index()))
+                                    .small()
+                                    .monospace()
+                                    .color(palette.rung_text_dim),
+                            );
+                            ui.label(
+                                RichText::new("Internal Relays (M64..M95 Sim RETAIN)")
+                                    .small()
+                                    .color(palette.text_primary),
+                            );
                             ui.end_row();
 
-                            ui.label(RichText::new("M8000..M8255:").small().monospace().color(palette.rung_text_dim));
-                            ui.label(RichText::new("Special Relays (M8000 RUN, M8013 1s)").small().color(palette.accent_heading));
+                            ui.label(
+                                RichText::new("M8000..M8255:")
+                                    .small()
+                                    .monospace()
+                                    .color(palette.rung_text_dim),
+                            );
+                            ui.label(
+                                RichText::new("Special Relays (M8000 RUN, M8013 1s)")
+                                    .small()
+                                    .color(palette.accent_heading),
+                            );
                             ui.end_row();
 
-                            ui.label(RichText::new("T0..T255:").small().monospace().color(palette.rung_text_dim));
-                            ui.label(RichText::new("100 ms Timers (K1..K32767)").small().color(palette.text_primary));
+                            ui.label(
+                                RichText::new(format!("S0..S{}:", s.max_s_index()))
+                                    .small()
+                                    .monospace()
+                                    .color(palette.rung_text_dim),
+                            );
+                            ui.label(
+                                RichText::new("State Relays (STL Step Ladder)")
+                                    .small()
+                                    .color(palette.text_primary),
+                            );
                             ui.end_row();
 
-                            ui.label(RichText::new("C0..C199:").small().monospace().color(palette.rung_text_dim));
-                            ui.label(RichText::new("16-bit Up Counters (K1..K32767)").small().color(palette.text_primary));
+                            ui.label(
+                                RichText::new(format!("T0..T{}:", s.max_t_index()))
+                                    .small()
+                                    .monospace()
+                                    .color(palette.rung_text_dim),
+                            );
+                            ui.label(
+                                RichText::new("Timers (K1..K32767)")
+                                    .small()
+                                    .color(palette.text_primary),
+                            );
+                            ui.end_row();
+
+                            ui.label(
+                                RichText::new(format!("C0..C{}:", s.max_c_index()))
+                                    .small()
+                                    .monospace()
+                                    .color(palette.rung_text_dim),
+                            );
+                            ui.label(
+                                RichText::new("Counters (C0..C199 16-bit, C200..C255 32-bit)")
+                                    .small()
+                                    .color(palette.text_primary),
+                            );
+                            ui.end_row();
+
+                            ui.label(
+                                RichText::new(format!("D0..D{}:", s.max_d_index()))
+                                    .small()
+                                    .monospace()
+                                    .color(palette.rung_text_dim),
+                            );
+                            ui.label(
+                                RichText::new("Data Registers + D8000..D8255 (Special)")
+                                    .small()
+                                    .color(palette.text_primary),
+                            );
+                            ui.end_row();
+
+                            ui.label(
+                                RichText::new(format!("P0..P{}:", s.max_p_index()))
+                                    .small()
+                                    .monospace()
+                                    .color(palette.rung_text_dim),
+                            );
+                            ui.label(
+                                RichText::new("Pointers (CJ / CALL Labels)")
+                                    .small()
+                                    .color(palette.text_primary),
+                            );
                             ui.end_row();
                         });
-                    ui.add_space(2.0);
-                    ui.label(
-                        RichText::new("Data Registers: D0..D511 (User), D96..D127 (Sim RETAIN), D8000..D8031 (Special)")
-                            .small()
-                            .color(palette.rung_text_dim),
-                    );
                 });
             });
         });
@@ -3204,9 +3333,13 @@ mod tests {
         assert_eq!(parse_fx_io_bit_index("x7", true), Some(7));
         assert_eq!(parse_fx_io_bit_index("X10", true), Some(8));
         assert_eq!(parse_fx_io_bit_index("X27", true), Some(23));
+        assert_eq!(parse_fx_io_bit_index("X177", true), Some(127));
+        assert_eq!(parse_fx_io_bit_index("X377", true), Some(255));
 
         assert_eq!(parse_fx_io_bit_index("Y0", false), Some(0));
         assert_eq!(parse_fx_io_bit_index("Y17", false), Some(15));
+        assert_eq!(parse_fx_io_bit_index("Y177", false), Some(127));
+        assert_eq!(parse_fx_io_bit_index("Y377", false), Some(255));
 
         // Invalid octal digits, IEC aliases, wrong prefix, or empty
         assert_eq!(parse_fx_io_bit_index("%IX1.3", true), None);

@@ -1,5 +1,7 @@
 use fxladder_core::{
-    CoilMode, ContactMode, Document, IlParser, InsertPosition, LadderElement, LadderProgram, SimState, TypeTag,
+    compile_ladder_to_fx, validate_program, CoilMode, ContactMode, Document, FxSeries, IlParser,
+    InsertPosition, LadderElement, LadderProgram, SimState, TypeTag, FX1N_HARDWARE_NAME,
+    FX3U_HARDWARE_NAME,
 };
 
 #[test]
@@ -455,7 +457,7 @@ fn test_iec_61131_3_il_roundtrip() {
     let demo = LadderProgram::new_demo_program();
     let il_text = IlParser::export_il(&demo);
 
-    assert!(il_text.contains("Mitsubishi PLC FX3U-40MT Instruction List (IL) Program"));
+    assert!(il_text.contains("Mitsubishi PLC FX3U Instruction List (IL) Program"));
     assert!(il_text.contains("PROGRAM MainProgram"));
     assert!(il_text.contains("VAR"));
     assert!(il_text.contains("END_VAR"));
@@ -477,8 +479,8 @@ fn test_iec_61131_3_il_roundtrip() {
 fn test_fx3u_il_manual_script() {
     let script = r#"
 (* ==================================================================== *)
-(* Mitsubishi PLC FX3U-40MT Instruction List (IL) Program               *)
-(* Target Hardware: Mitsubishi PLC FX3U-40MT                            *)
+(* Mitsubishi PLC FX3U Instruction List (IL) Program                    *)
+(* Target Hardware: Mitsubishi PLC FX3U                                 *)
 (* ==================================================================== *)
 
 PROGRAM MainProgram
@@ -504,7 +506,7 @@ END
 "#;
 
     let prog = IlParser::parse(script).expect("Failed to parse manual FX3U IL");
-    assert_eq!(prog.hardware, "Mitsubishi PLC FX3U-40MT");
+    assert_eq!(prog.hardware, FX3U_HARDWARE_NAME);
     assert_eq!(prog.rungs.len(), 2);
     assert_eq!(prog.rungs[0].comment, "Motor Start/Stop with Self-Holding");
     assert_eq!(prog.rungs[0].elements.len(), 3);
@@ -544,6 +546,8 @@ fn test_load_all_example_il_files() {
         "11_drum_rhythm_demo",
         "12_pico_modbus_rtu_slave",
         "13_pico_modbus_rtu_master",
+        "14_fx1n_rs485_rs",
+        "15_fx1n_running_light_y0_y17",
         "17_factory_io_from_a_to_b",
     ];
 
@@ -551,13 +555,44 @@ fn test_load_all_example_il_files() {
         let il_path = example_dir.join(format!("{}.il", base));
         let il_content = std::fs::read_to_string(&il_path).expect(&format!("Failed to read {:?}", il_path));
         let prog = IlParser::parse(&il_content).expect(&format!("Failed to parse {:?}", il_path));
+        let (expected_hw, expected_series) = match base {
+            "12_pico_modbus_rtu_slave"
+            | "13_pico_modbus_rtu_master"
+            | "14_fx1n_rs485_rs"
+            | "15_fx1n_running_light_y0_y17" => {
+                (FX1N_HARDWARE_NAME, FxSeries::Fx1n)
+            }
+            _ => (FX3U_HARDWARE_NAME, FxSeries::Fx3u),
+        };
         assert_eq!(
-            prog.hardware, "Mitsubishi PLC FX3U-40MT",
+            prog.hardware, expected_hw,
             "Example {} unexpected hardware: {}",
             base, prog.hardware
         );
+        assert_eq!(
+            prog.fx_series(),
+            expected_series,
+            "Example {} unexpected FX series: {:?}",
+            base,
+            prog.fx_series()
+        );
         assert!(!prog.rungs.is_empty());
         assert!(!prog.io_mappings.is_empty());
+
+        let report = validate_program(&prog);
+        assert!(
+            report.can_compile(),
+            "Example {} failed validation: {:?}",
+            base,
+            report.issues
+        );
+        let compiled = compile_ladder_to_fx(&prog);
+        assert!(
+            compiled.is_ok(),
+            "Example {} failed FX compilation: {:?}",
+            base,
+            compiled.err()
+        );
 
         // Verify all hardware I/O mappings use pure FX3U octal X*/Y* addresses and non-empty symbols
         for io in &prog.io_mappings {
@@ -586,6 +621,8 @@ fn test_load_all_example_il_files() {
         // Re-export and verify round-trip
         let exported = IlParser::export_il(&prog);
         let reloaded = IlParser::parse(&exported).expect(&format!("Failed to reload {:?}", il_path));
+        assert_eq!(reloaded.hardware, prog.hardware);
+        assert_eq!(reloaded.fx_series(), prog.fx_series());
         assert_eq!(reloaded.rungs.len(), prog.rungs.len());
         assert_eq!(reloaded.io_mappings.len(), prog.io_mappings.len());
     }
@@ -718,7 +755,7 @@ fn test_map_io_to_fx3u_var_table() {
 #[test]
 fn test_new_program_clear_state() {
     let mut doc = Document::default();
-    doc.program.hardware = "Mitsubishi PLC FX3U-40MT".to_string();
+    doc.program.hardware = FX3U_HARDWARE_NAME.to_string();
     doc.file_path = Some("example/01_motor_start_stop.il".to_string());
     doc.add_rung();
     doc.start_simulation();
@@ -736,7 +773,7 @@ fn test_new_program_clear_state() {
     assert_eq!(doc.program.rungs.len(), 1);
     assert!(doc.program.rungs[0].elements.is_empty());
     assert!(doc.program.io_mappings.is_empty());
-    assert_eq!(doc.program.hardware, "Mitsubishi PLC FX3U-40MT");
+    assert_eq!(doc.program.hardware, FX3U_HARDWARE_NAME);
     assert!(doc.simulator.is_stopped());
     assert!(!doc.simulator.get_var_value("X0"));
     assert!(!doc.simulator.get_var_value("Y0"));
