@@ -12,7 +12,7 @@
       <img src="https://img.shields.io/badge/Website-FXLadder%20Studio-0ea5e9?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Website" />
     </a>
     <a href="https://github.com/pksofttech/FXLadder_Stdio/releases">
-      <img src="https://img.shields.io/badge/Releases-Download-22c55e?style=for-the-badge&logo=github&logoColor=white" alt="Releases" />
+      <img src="https://img.shields.io/badge/Release-v0.3.0-22c55e?style=for-the-badge&logo=github&logoColor=white" alt="Release v0.3.0" />
     </a>
     <img src="https://img.shields.io/badge/Rust%202021-egui%200.37-f97316?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 2021 / egui 0.37" />
     <img src="https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-6366f1?style=for-the-badge" alt="License: MIT OR Apache-2.0" />
@@ -21,16 +21,29 @@
 
 ---
 
+## 🚀 มีอะไรใหม่ใน v0.3 (What's New in Release v0.3)
+
+- **Dual Target PLC Series (`FX3U` ↔ `FX1N`) & Hardware Auto-Detection**: สลับโปรไฟล์ **Mitsubishi FX3U** (`X0..X377`, `Y0..Y377`, `M0..M7679`, `S0..S4095`, `T0..T511`, `D8000..D8511`) และ **FX1N** (`X0..X177`, `Y0..Y177`, `M0..M1535`, `S0..S999`, `T0..T255`, `D8000..D8255`) พร้อมตรวจจับรุ่นบอร์ดอัตโนมัติจาก `D8000–D8003` (`FxPlcIdentity`) และสวิตช์สลับ Target ได้ทันทีจาก Status Bar
+- **Auto Short PLC Tags สำหรับ `D8xxx` & `M8xxx` + Read-Only System Symbols**: แสดงชื่อ Tag สไตล์ PLC อัตโนมัติบน Ladder Canvas (`D8013:RTC_SEC`, `D8120:COM1_FMT`, `D8400:CH1_FMT`, `M8000` → `RUN_ON`, `M8013` → `CLK_1S` ฯลฯ) และใน SVG Export พร้อมล็อกช่อง `Symbol` เป็น **Read-Only** ใน Edit Dialog และ Properties Inspector สำหรับ Special Registers และ `FxFunc` (คงช่อง `Remark` ให้แก้ไขบันทึกย่อได้ตามปกติ)
+- **Programming Port (COM1) Baud Rate & Live `D8120` Decoder**: ปุ่มเลือก Baud Rate แบบ 1 คลิก (`9600` / `19200` / `38400` / `57600` / `115200` `7E1`) พร้อมปุ่ม **Apply & Reconnect** ในทั้ง PLC Connection Setup และ PLC Parameter Dialog, แสดงถอดรหัส `D8120` สด (เช่น `0x0C81` → `9600 bps · 8N1`) และ Auto-Detect สแกนทุก Baud Rate อัตโนมัติ
+- **Special Registers Reference โฉมใหม่ & ตัวอย่าง RS-485/FX1N เพิ่มเติม**: เพิ่มหมวดกรอง `RTC`, `Serial`, `Motion` พร้อมค้นหาด้วยชื่อ Tag และเพิ่มไฟล์ตัวอย่างรวมเป็น **14 ไฟล์** (`14_fx1n_rs485_rs.il`, `15_fx1n_running_light_y0_y17.il`, และอัปเดต `09_fx3u_modbus_rs485.il` ใช้ `D8400` + `ADPRW`)
+
+---
+
 ## ✨ ฟีเจอร์หลัก (Key Capabilities)
 
 ### 1. Ladder Diagram & Instruction List (`.il`) IDE
 - **องค์ประกอบวงจรครบครัน**: รองรับ Contacts (`NO`, `NC`, Rising Edge `↑` / `LDP`·`ANDP`·`ORP`, Falling Edge `↓` / `LDF`·`ANDF`·`ORF`), Coils (`OUT`, `SET`, `RST`), Timers (`TON`), Counters (`CTU`), Parallel Branches (`ORB`, `ANB`, `MPS`, `MRD`, `MPP`), Multi-line Comments และ Global Symbol Table
+- **Auto Short PLC Tags (`D8xxx`/`M8xxx`) & Read-Only System Symbol Protection**: แสดงชื่อ Tag อัตโนมัติสำหรับ Special Registers / Special Relays บน Ladder Canvas พร้อมล็อกช่อง `Symbol` เป็น Read-Only สำหรับ Special Registers และ `FxFunc` เพื่อป้องกันการแก้ทับชื่อระบบ (แก้ไข `Remark` ได้อิสระ)
 - **Bidirectional Ladder ↔ IL**: แปลงไป-กลับระหว่างผังวงจร **Ladder Diagram** และ **Instruction List (`.il`)** ได้อย่างแม่นยำ
 - **Cross-Reference (`XRef`) & Auto-Save / Crash Recovery**: ค้นหาตำแหน่งการใช้งานอุปกรณ์ทุกจุดในโปรเจกต์พร้อมแจ้งเตือน **Double-Coil** อัตโนมัติ และระบบบันทึกอัตโนมัติพร้อมกู้คืนโปรเจกต์เมื่อโปรแกรมปิดไม่ปกติ
-- **4 Schematic Styles + Export `.svg` + Theme**: รองรับ 4 รูปแบบสัญลักษณ์ (`IEC 61131-3`, `JIC / NEMA`, `European DIN / JIS`, `Push Button & Pilot Lamp`), ส่งออกผังวงจรเป็นไฟล์เวกเตอร์ **`.svg`** คมชัด และสลับธีม **Light / Dark** ได้ทันที
+- **4 Schematic Styles + Export `.svg` (พร้อม Operand Tags) + Theme**: รองรับ 4 รูปแบบสัญลักษณ์ (`IEC 61131-3`, `JIC / NEMA`, `European DIN / JIS`, `Push Button & Pilot Lamp`), ส่งออกผังวงจรเป็นไฟล์เวกเตอร์ **`.svg`** คมชัดพร้อมชื่อ Operand Tags และสลับธีม **Light / Dark** ได้ทันที
 
 ### 2. Pure Rust FX3U / FX3U Clone / FX1N Compiler & Decompiler
-- **Extended FX3U Device Map**: `X0..X27` (24 Octal Inputs), `Y0..Y17` (16 Octal Outputs), `M0..M511`, `M8000..M8255` (Special Relays), `S0..S999` (State Relays), `T0..T199` (100ms), `T200..T245` (10ms), `T246..T255` (Retentive), `C0..C199` (16-bit), `C200..C255` (32-bit), `D0..D7999`, `D8000..D8255` และ `K1..K4` Digit-Specified Bit Devices
+- **Dual-Series Device Map (FX3U & FX1N)**:
+  - **FX3U**: `X0..X377` (256 Octal), `Y0..Y377` (256 Octal), `M0..M7679`, `M8000..M8255` (Special Relays), `S0..S4095` (State Relays), `T0..T511`, `C0..C255` (`C0..C199` 16-bit, `C200..C255` 32-bit), `D0..D7999`, `D8000..D8511` (`D8400–D8439` CH1/CH2 Modbus), `P0..P4095`
+  - **FX1N**: `X0..X177` (128 Octal), `Y0..Y177` (128 Octal), `M0..M1535`, `M8000..M8255` (Special Relays), `S0..S999` (State Relays), `T0..T255`, `C0..C255` (`C0..C199` 16-bit, `C200..C255` 32-bit), `D0..D7999`, `D8000..D8255` (`D8120–D8130`), `P0..P127`
+  - รองรับ `K1..K4` Digit-Specified Bit Devices ในทั้งสองรุ่น
 - **Round-trip Machine Code**: คอมไพล์เป็น FX Machine Code (เริ่มที่แอดเดรส `0x805C`, สูงสุด 4,000 bytes) และดีคอมไพล์กลับจาก PLC เป็น Ladder Diagram ได้ครบถ้วน
 - **รองรับ 75 Applied Instructions (`FNC`) ใน 9 หมวด**:
 
@@ -48,8 +61,8 @@
 
 ### 3. Real-Time Simulator & Hardware Online Monitor
 - **Offline Simulator + Live Timing Chart (Oscilloscope)**: จำลองการทำงานของวงจรแบบเรียลไทม์พร้อมไฮไลต์กระแสไฟไหล (`Run / Stop`, `Single Step`) และ **Live Timing Chart / Signal Waveform Monitor** สำหรับดูกราฟคลื่นสัญญาณสด
-- **FX Serial Dynamic Online Monitor & Live Control**: เชื่อมต่อ **Mitsubishi FX3U / FX3U Clone** และ **Pico-PLC-FX1N** ผ่านพอร์ต Serial USB-CDC / RS-232 (`38400 7E1`) รองรับ **Download (Write)**, **Upload (Read)**, **Dynamic Online Monitor Polling** (`D0..D7999`, `M0..M511`) และ **Live HW Force Bit & Write Register**
-- **FX3U Hardware Diagnostics & Utilities**: แผงตรวจสอบสถานะและรหัส Error ของฮาร์ดแวร์ FX3U (`D8004`, `D8060–D8067`), **PLC Parameter Header Editor** (`0x8000..0x805B`) และ **PLC Real-Time Clock Sync** (`D8013..D8019`)
+- **FX Serial Dynamic Online Monitor & Live Control**: เชื่อมต่อ **Mitsubishi FX3U / FX3U Clone** และ **Pico-PLC-FX1N** ผ่านพอร์ต Serial USB-CDC / RS-232 (`9600–115200 bps, 7E1` ค่าเริ่มต้น `38400 7E1` + Multi-Baud Auto-Detect & **Apply & Reconnect**) รองรับ **Download (Write)**, **Upload (Read)**, **Dynamic Online Monitor Polling** (`D0..D7999`, `M0..M511`) และ **Live HW Force Bit & Write Register**
+- **PLC Hardware Auto-Detection, Diagnostics & Utilities**: ตรวจจับรุ่นบอร์ดอัตโนมัติจาก `D8000–D8003` (`FxPlcIdentity`), แผงตรวจสอบสถานะและรหัส Error (`D8004`, `D8060–D8067`), **PLC Parameter Header Editor** (`0x8000..0x805B`) พร้อม **Live `D8120` CH1 Comm Decoder**, และ **PLC Real-Time Clock Sync** (`D8013..D8019`)
 
 ### 4. PKS Factory Simulator & Dual-Role Modbus TCP Bridge
 - **Pure `std::net` Implementation**: พัฒนาด้วย Rust Standard Library ล้วน (Zero external dependencies) รองรับทั้ง **Modbus TCP Client** และ **Modbus TCP Server** (ค่าเริ่มต้น `127.0.0.1:1502`)
@@ -62,13 +75,16 @@
 
 ## 🔌 ฮาร์ดแวร์ที่รองรับ & การแมปขา (Hardware & Pin Mapping)
 
-### โปรไฟล์มาตรฐาน: `Mitsubishi PLC FX3U / FX3U Clone (FX3U-40MT)`
-| รายการ (Specification) | ค่ามาตรฐาน (Default) |
-| :--- | :--- |
-| **Digital I/O** | 24 DI (`X0..X27`, Octal) / 16 DO (`Y0..Y17`, Octal) |
-| **Serial Protocol** | FX Serial over USB-CDC / RS-232 (`38400 baud, 7E1`) |
-| **Program Memory** | Start Address `0x805C`, Max `4,000 bytes` |
-| **Parameter Header** | `0x8000..0x805B` |
+### ตารางเปรียบเทียบโปรไฟล์ PLC: `FX3U / FX3U Clone` vs `FX1N / Pico-PLC-FX1N`
+| รายการ (Specification) | Mitsubishi FX3U / FX3U Clone | Mitsubishi FX1N / Pico-PLC-FX1N |
+| :--- | :--- | :--- |
+| **Digital I/O (Octal)** | `X0..X377` (256 DI) / `Y0..Y377` (256 DO) | `X0..X177` (128 DI) / `Y0..Y177` (128 DO) |
+| **Internal / Special Relays** | `M0..M7679`, `M8000..M8255`, `S0..S4095` | `M0..M1535`, `M8000..M8255`, `S0..S999` |
+| **Timers / Counters** | `T0..T511` / `C0..C255` (16-bit & 32-bit) | `T0..T255` / `C0..C255` (16-bit & 32-bit) |
+| **Data / Special Registers** | `D0..D7999`, `D8000..D8511` (`D8400–D8439` CH1/CH2), `P0..P4095` | `D0..D7999`, `D8000..D8255` (`D8120–D8130`), `P0..P127` |
+| **Serial Protocol (COM1)** | FX Serial USB-CDC / RS-232 (`9600–115200 bps, 7E1`, Default `38400`) | FX Serial USB-CDC / RS-232 (`9600–115200 bps, 7E1`, Default `38400`) |
+| **Program Memory** | Start Address `0x805C` | Start Address `0x805C` |
+| **Parameter Header** | `0x8000..0x805B` (92 bytes) | `0x8000..0x805B` (92 bytes) |
 
 ### การแมปขาเริ่มต้นของ Pico-PLC-FX1N / Pico-FX3U (RP2040)
 | Device | ประเภท (Type) | GPIO Pin | หมายเหตุ (Notes) |
@@ -91,7 +107,7 @@
 
 ## 📂 ตัวอย่างวงจร (Included `.il` Examples)
 
-รวมตัวอย่างโปรแกรม `.il` ทั้งหมด **12 ไฟล์** ในโฟลเดอร์ `example/` พร้อมเปิดใช้งานและจำลองได้ทันที:
+รวมตัวอย่างโปรแกรม `.il` ทั้งหมด **14 ไฟล์** ในโฟลเดอร์ `example/` พร้อมเปิดใช้งานและจำลองได้ทันที:
 
 | # | ไฟล์ตัวอย่าง (Example File) | คำอธิบาย (Description) |
 | :-: | :--- | :--- |
@@ -101,11 +117,13 @@
 | 04 | [example/04_counter_batch_pack.il](example/04_counter_batch_pack.il) | วงจรนับจำนวนชิ้นงานและบรรจุหีบห่อด้วย Counter (`CTU`) |
 | 05 | [example/05_auto_door_control.il](example/05_auto_door_control.il) | วงจรควบคุมประตูอัตโนมัติพร้อมเซ็นเซอร์และหน่วงเวลาปิด |
 | 08 | [example/08_fx3u_demo_led_blink.il](example/08_fx3u_demo_led_blink.il) | ตัวอย่างไฟกระพริบสาธิตสำหรับบอร์ด FX3U / Pico-FX1N |
-| 09 | [example/09_fx3u_modbus_rs485.il](example/09_fx3u_modbus_rs485.il) | ตัวอย่างการสื่อสาร Modbus RTU ผ่าน RS-485 บน FX3U |
+| 09 | [example/09_fx3u_modbus_rs485.il](example/09_fx3u_modbus_rs485.il) | ตัวอย่าง Modbus RTU Master ผ่าน RS-485 บน FX3U (`D8400`/`D8401`/`D8409` + `ADPRW`) |
 | 10 | [example/10_auto_io_test.il](example/10_auto_io_test.il) | วงจรทดสอบอินพุต-เอาต์พุตอัตโนมัติ (Auto I/O Test) |
 | 11 | [example/11_drum_rhythm_demo.il](example/11_drum_rhythm_demo.il) | ตัวอย่างจังหวะไฟวิ่ง/กลองแบบลำดับเวลา (Drum Rhythm Demo) |
 | 12 | [example/12_pico_modbus_rtu_slave.il](example/12_pico_modbus_rtu_slave.il) | ตัวอย่างการตั้งค่า Pico-PLC-FX1N เป็น Modbus RTU Slave |
 | 13 | [example/13_pico_modbus_rtu_master.il](example/13_pico_modbus_rtu_master.il) | ตัวอย่างการตั้งค่า Pico-PLC-FX1N เป็น Modbus RTU Master |
+| 14 | [example/14_fx1n_rs485_rs.il](example/14_fx1n_rs485_rs.il) | ตัวอย่างการสื่อสาร RS-485 บน FX1N ด้วยคำสั่ง `RS` (`D8120`, `M8122`/`M8123`, `M8161`) |
+| 15 | [example/15_fx1n_running_light_y0_y17.il](example/15_fx1n_running_light_y0_y17.il) | ตัวอย่างไฟวิ่ง 16 เอาต์พุต (`Y0..Y17`) พร้อมปุ่ม Pause และ Lamp Test บน FX1N |
 | 17 | [example/17_factory_io_from_a_to_b.il](example/17_factory_io_from_a_to_b.il) | ตัวอย่างเชื่อมต่อ Factory I/O ฉาก From A to B ผ่าน Modbus TCP |
 
 ---
@@ -117,9 +135,9 @@ FXLadder_Stdio/
 ├── apps/
 │   └── desktop/      # Desktop application entrypoint (fxladder-studio), windowing & CLI
 ├── crates/
-│   ├── core/         # Ladder AST, IL parser/generator, FX3U/FX1N compiler/decompiler, simulator & FX protocol codec
+│   ├── core/         # Ladder AST, IL parser/generator, FX3U/FX1N compiler/decompiler, special_regs (Auto PLC Tags D8xxx/M8xxx), simulator & FX protocol codec
 │   └── ui/           # egui 0.37 Ladder canvas, 4 schematic styles, FX serial, Modbus TCP bridge, updater & hardware dialogs
-├── example/          # 12 ready-to-run .il ladder example programs
+├── example/          # 14 ready-to-run .il ladder example programs
 ├── docs/             # Protocol specs, FX3U ladder rules & RP2040 .uf2 firmware
 ├── assets/           # Brand logos, desktop icons & .desktop entry
 └── home_page/        # Static product website (GitHub Pages)

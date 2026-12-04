@@ -34,7 +34,7 @@
       "name": "pksofttech.org",
       "url": "https://pksofttech.github.io/FXLadder_Stdio/"
     },
-    "softwareVersion": "0.2.0",
+    "softwareVersion": "0.3.0",
     "downloadUrl": "https://github.com/pksofttech/FXLadder_Stdio/releases/latest",
     "description": "Free & Open-Source Mitsubishi FX3U / FX3U Clone (FX3U-14MT/24MT/40MT) Ladder Diagram IDE, Pure-Rust Compiler/Decompiler (75 FNC), Real-Time Simulator, FX Serial Online Monitor, and Dual-Role PKS Factory Simulator Modbus TCP Bridge."
   }
@@ -61,13 +61,13 @@
         <img src="assets/logo_symbol_square.png" alt="FXLadder Studio Logo" style="border-radius: 8px;" />
         <div>
           FXLadder Studio
-          <span class="brand-sub">by pksofttech.org • <span id="site-version-badge">v0.2.0</span></span>
+          <span class="brand-sub">by pksofttech.org • <span id="site-version-badge">v0.3.0</span></span>
         </div>
       </a>
 
       <ul class="nav-links" id="nav-links-menu">
         <li><a href="#features" data-i18n="nav_features">ฟีเจอร์เด่น</a></li>
-        <li><a href="#whats-new" data-i18n="nav_whatsnew">ใหม่ใน v0.2.0</a></li>
+        <li><a href="#whats-new" data-i18n="nav_whatsnew">ใหม่ใน v0.3.0</a></li>
         <li><a href="#getting-started" data-i18n="nav_getting_started">เริ่มต้นใช้งาน</a></li>
         <li><a href="#hardware" data-i18n="nav_hardware">ฮาร์ดแวร์ FX3U</a></li>
         <li><a href="#examples" data-i18n="nav_examples">ตัวอย่างวงจร</a></li>
@@ -113,7 +113,7 @@
           </h1>
 
           <p class="hero-desc" data-i18n="hero_desc">
-            FXLadder Studio โดย pksofttech.org — ซอฟต์แวร์ออกแบบ คอมไพล์ และจำลองวงจร PLC Ladder Diagram และ Instruction List (.il) สำหรับบอร์ด Mitsubishi FX3U และ FX3U Clone (FX3U-14MT/24MT/40MT) พัฒนาด้วย Rust ล้วน รองรับ 75 คำสั่ง FNC, FX Serial Online Monitor (38400 7E1) และเชื่อมต่อ PKS Factory Simulator ผ่าน Modbus TCP ในตัว
+            FXLadder Studio โดย pksofttech.org — ซอฟต์แวร์ออกแบบ คอมไพล์ และจำลองวงจร PLC Ladder Diagram และ Instruction List (.il) สำหรับบอร์ด Mitsubishi FX3U / FX3U Clone และ FX1N พัฒนาด้วย Rust ล้วน รองรับ 75 คำสั่ง FNC, FX Serial Online Monitor (9600–115200 7E1 ค่าเริ่มต้น 38400 + Multi-Baud Auto-Detect) และเชื่อมต่อ PKS Factory Simulator ผ่าน Modbus TCP ในตัว
           </p>
 
           <div class="hero-cta">
@@ -265,10 +265,10 @@
             <div class="card-icon">🔍</div>
             <h3 data-i18n="f3_title">Real-Time Simulator &amp; FX Online Monitor</h3>
             <p data-i18n="f3_desc">
-              จำลองวงจรออฟไลน์พร้อมไฮไลต์กระแสไฟไหล (Run/Stop, Single Step) หรือเชื่อมต่อบอร์ด Mitsubishi FX3U / FX3U Clone ผ่านพอร์ต RS-232 / USB-to-RS232 (38400 7E1) สำหรับ Download, Upload และ Online Monitor แบบเรียลไทม์
+              จำลองวงจรออฟไลน์พร้อมไฮไลต์กระแสไฟไหล (Run/Stop, Single Step) หรือเชื่อมต่อบอร์ด Mitsubishi FX3U / FX3U Clone และ FX1N ผ่านพอร์ต RS-232 / USB-to-RS232 (9600–115200 7E1 ค่าเริ่มต้น 38400 + Multi-Baud Auto-Detect) สำหรับ Download, Upload และ Online Monitor แบบเรียลไทม์
             </p>
             <div class="tag-list">
-              <span class="code-pill">RS-232 38400 7E1</span>
+              <span class="code-pill">9600–115200 7E1</span>
               <span class="code-pill">Download / Upload</span>
               <span class="code-pill">Live Online Monitor</span>
             </div>
@@ -276,9 +276,9 @@
 
           <div class="card">
             <div class="card-icon">🦀</div>
-            <h3 data-i18n="f4_title">Pure Rust FX3U / FX3U Clone Compiler &amp; Decompiler</h3>
+            <h3 data-i18n="f4_title">Pure Rust FX3U / FX3U Clone / FX1N Compiler &amp; Decompiler</h3>
             <p data-i18n="f4_desc">
-              คอมไพล์วงจรเป็น FX Machine Code (เริ่มที่แอดเดรส 0x805C สูงสุด 4,000 bytes) และดีคอมไพล์กลับจากบอร์ด PLC เป็นผัง Ladder Diagram ได้แบบ Round-trip รองรับ Device Map มาตรฐาน X0..X27, Y0..Y17, M0..M511, T0..T255, C0..C199, D0..D7999
+              คอมไพล์วงจรเป็น FX Machine Code (เริ่มที่ 0x805C สูงสุด 4,000 bytes) และดีคอมไพล์กลับเป็น Ladder แบบ Round-trip รองรับทั้ง FX3U (X0..X377, M0..M7679, T0..T511, D8000..D8511) และ FX1N (X0..X177, M0..M1535, T0..T255, D8000..D8255)
             </p>
             <div class="tag-list">
               <span class="code-pill">FX Machine Code</span>
@@ -316,69 +316,67 @@
       </div>
     </section>
 
-    <!-- What's New in v0.2.0 Section -->
+    <!-- What's New in v0.3.0 Section -->
     <section id="whats-new">
       <div class="container">
         <div class="section-header">
           <div class="whatsnew-header-badges">
-            <span class="section-tag" data-i18n="wn_tag">WHAT'S NEW IN v0.2.0</span>
-            <span class="whatsnew-pill" data-i18n="wn_badge">v0.2.0 PRE-RELEASE</span>
+            <span class="section-tag" data-i18n="wn_tag">WHAT'S NEW IN v0.3.0</span>
+            <span class="whatsnew-pill" data-i18n="wn_badge">v0.3.0 PRE-RELEASE</span>
           </div>
-          <h2 data-i18n="wn_title">มีอะไรใหม่ในเวอร์ชัน v0.2.0</h2>
+          <h2 data-i18n="wn_title">มีอะไรใหม่ในเวอร์ชัน v0.3.0</h2>
           <p data-i18n="wn_subtitle">
-            ก้าวสู่ IDE สำหรับบอร์ด Mitsubishi FX3U / FX3U Clone เต็มรูปแบบ พร้อม 75 คำสั่ง FNC, PKS Factory Simulator Modbus TCP Bridge, 4 สไตล์สัญลักษณ์ และชุดตัวอย่าง 12 ไฟล์ .il
+            รองรับ Dual Target PLC (FX3U ↔ FX1N) พร้อมตรวจจับรุ่นบอร์ดอัตโนมัติ (D8000–D8003), Auto Short PLC Tags สำหรับ D8xxx/M8xxx, ตั้งค่า COM1 Baud Rate 1 คลิก + ถอดรหัส D8120 สด และชุดตัวอย่าง 14 ไฟล์ .il
           </p>
         </div>
 
         <div class="grid-3">
           <div class="card whatsnew-card">
             <div class="card-icon">⚙️</div>
-            <h3 data-i18n="wn1_title">FX3U / FX3U Clone Compiler &amp; 75 FNC Instructions</h3>
+            <h3 data-i18n="wn1_title">Dual Target FX3U ↔ FX1N &amp; Hardware Auto-Detect</h3>
             <p data-i18n="wn1_desc">
-              คอมไพเลอร์และดีคอมไพเลอร์ FX3U ด้วย Pure Rust รองรับ 75 คำสั่งประยุกต์ครบ 9 หมวด พร้อมตรวจสอบโครงสร้าง Rung (STRICT_EDITOR) ก่อนคอมไพล์ลงหน่วยความจำ 0x805C
+              สลับโปรไฟล์ FX3U (X0..X377, M0..M7679, T0..T511, D8000..D8511) และ FX1N ได้จาก Status Bar พร้อมอ่านรหัสรุ่นบอร์ดอัตโนมัติจาก D8000–D8003 เมื่อเชื่อมต่อ
             </p>
             <div class="tag-list">
-              <span class="code-pill">75 FNC</span>
-              <span class="code-pill">STRICT_EDITOR</span>
-              <span class="code-pill">FX3U / FX3U Clone</span>
+              <span class="code-pill">FX3U ↔ FX1N</span>
+              <span class="code-pill">D8000–D8003 Auto-ID</span>
             </div>
           </div>
 
           <div class="card whatsnew-card">
-            <div class="card-icon">🏭</div>
-            <h3 data-i18n="wn2_title">PKS Factory Simulator Dual-Role Modbus TCP Bridge</h3>
+            <div class="card-icon">🏷️</div>
+            <h3 data-i18n="wn2_title">Auto PLC Tags (D8xxx / M8xxx) &amp; Read-Only System Symbols</h3>
             <p data-i18n="wn2_desc">
-              เชื่อมต่อโปรแกรมจำลองโรงงาน PKS Factory Simulator ได้ทันทีทั้งโหมด Client และ Server (127.0.0.1:1502) พร้อมตัวอย่างฉาก From A to B และอีก 11 ตัวอย่างมาตรฐาน
+              แสดงชื่อ Tag สไตล์ PLC อัตโนมัติบน Ladder Canvas และ SVG (เช่น D8013:RTC_SEC, D8120:COM1_FMT, D8400:CH1_FMT, M8000 RUN_ON, M8013 CLK_1S) พร้อมล็อกช่อง Symbol แบบ Read-Only กันแก้ทับชื่อระบบ
             </p>
             <div class="tag-list">
-              <span class="code-pill">Modbus TCP</span>
-              <span class="code-pill">12 .il Examples</span>
-              <span class="code-pill">PKS Factory Sim Ready</span>
+              <span class="code-pill">D8xxx/M8xxx Auto Tags</span>
+              <span class="code-pill">Read-Only System Symbol</span>
             </div>
           </div>
 
           <div class="card whatsnew-card">
-            <div class="card-icon">🎨</div>
-            <h3 data-i18n="wn3_title">4 Schematic Styles &amp; Modern Dark/Light UI</h3>
+            <div class="card-icon">🔌</div>
+            <h3 data-i18n="wn3_title">COM1 Baud Rate (1-Click) &amp; Live D8120 Decoder</h3>
             <p data-i18n="wn3_desc">
-              สลับการแสดงผลวงจรได้ 4 มาตรฐาน (IEC 61131-3, JIC/NEMA, European DIN/JIS, Push Button &amp; Pilot Lamp) พร้อมระบบ Copy/Paste, PLC Parameter Editor และ RTC Sync
+              ปุ่มเลือกความเร็วพอร์ตโหลดโปรแกรม 1 คลิก (9600–115200 7E1) พร้อม Apply &amp; Reconnect ในหน้า Connection และ PLC Parameter, แสดงถอดรหัส D8120 สด และชุดตัวอย่าง 14 โปรเจกต์ .il
             </p>
             <div class="tag-list">
-              <span class="code-pill">4 Schematic Styles</span>
-              <span class="code-pill">Clipboard Copy/Paste</span>
-              <span class="code-pill">RTC &amp; Header Tools</span>
+              <span class="code-pill">9600–115200 7E1</span>
+              <span class="code-pill">Live D8120 Decoder</span>
+              <span class="code-pill">14 .il Examples</span>
             </div>
           </div>
         </div>
 
-        <!-- Interactive IDE v0.2.0 Showcase -->
+        <!-- Interactive IDE v0.3.0 Showcase -->
         <div class="ide-showcase-card">
           <div class="ide-topbar">
             <div class="window-dots">
               <span></span><span></span><span></span>
             </div>
             <div class="ide-win-title" data-i18n="ide_win_title">
-              FXLadder Studio v0.2.0 — Modern Dark Canvas &amp; STRICT_EDITOR Preview
+              FXLadder Studio v0.3.0 — Modern Dark Canvas &amp; STRICT_EDITOR Preview
             </div>
             <div class="ide-mode-group" role="group" aria-label="Validator Demo Mode">
               <button type="button" id="btn-ide-valid" class="ide-mode-btn active" data-i18n="ide_btn_valid">✔ Valid Rung</button>
@@ -464,7 +462,7 @@
               ดาวน์โหลดไฟล์สำหรับ Windows หรือ Linux จากหน้า GitHub Releases แตกไฟล์แล้วเปิดโปรแกรม fxladder-studio ได้ทันทีโดยไม่ต้องติดตั้งไลบรารีเสริม
             </p>
             <div class="shortcut-box" data-i18n="s1_box">
-              เปิดโปรแกรมปุ๊บ → เข้าสู่หน้า New Ladder พร้อมใช้งานทันที หรือเลือกเมนู Examples เพื่อเปิดตัวอย่างวงจรมาตรฐานครบ 12 โปรเจกต์
+              เปิดโปรแกรมปุ๊บ → เข้าสู่หน้า New Ladder พร้อมใช้งานทันที หรือเลือกเมนู Examples เพื่อเปิดตัวอย่างวงจรมาตรฐานครบ 14 โปรเจกต์
             </div>
           </div>
 
@@ -494,7 +492,7 @@
             <div class="step-num">04</div>
             <h3 data-i18n="s4_title">ดาวน์โหลดลงบอร์ด FX3U / FX3U Clone</h3>
             <p data-i18n="s4_desc">
-              เชื่อมต่อบอร์ด Mitsubishi FX3U หรือ FX3U Clone (FX3U-14MT/24MT/40MT) ผ่านสาย RS-232 / USB-to-RS232 (38400 7E1) กด Write to PLC เพื่อส่ง Machine Code (0x805C) หรือ Read from PLC เพื่อดีคอมไพล์กลับเป็น Ladder
+              เชื่อมต่อบอร์ด Mitsubishi FX3U / FX3U Clone หรือ FX1N ผ่านสาย RS-232 / USB-to-RS232 (9600–115200 7E1 ค่าเริ่มต้น 38400 + Multi-Baud Auto-Detect) กด Write to PLC เพื่อส่ง Machine Code (0x805C) หรือ Read from PLC เพื่อดีคอมไพล์กลับเป็น Ladder
             </p>
             <div class="shortcut-box" data-i18n="s4_box">
               รองรับ Online Monitor สดๆ พร้อมเครื่องมือ PLC Parameter Header Editor (0x8000..0x805B) และ RTC Sync
@@ -536,22 +534,22 @@
               <tbody>
                 <tr>
                   <td><strong>Digital Inputs (Octal)</strong></td>
-                  <td><code>X0</code> – <code>X27</code></td>
-                  <td>24 Octal Inputs</td>
+                  <td><code>X0</code> – <code>X377</code> <small>(FX3U)</small> / <code>X0</code> – <code>X177</code> <small>(FX1N)</small></td>
+                  <td>256 / 128 Octal Inputs</td>
                   <td>24VDC Sink/Source (<code>S/S</code>) • Sim <code>DI 0..23</code></td>
                   <td data-i18n="hw_r1_desc">อินพุตดิจิทัล 24VDC มาตรฐาน FX3U / FX3U Clone (รองรับสวิตช์และเซนเซอร์ NPN/PNP)</td>
                 </tr>
                 <tr>
                   <td><strong>Digital Outputs (Octal)</strong></td>
-                  <td><code>Y0</code> – <code>Y17</code></td>
-                  <td>16 Octal Outputs</td>
+                  <td><code>Y0</code> – <code>Y377</code> <small>(FX3U)</small> / <code>Y0</code> – <code>Y177</code> <small>(FX1N)</small></td>
+                  <td>256 / 128 Octal Outputs</td>
                   <td>Relay (<code>MR</code>) / Transistor (<code>MT</code>) • Sim <code>DO 0..15</code></td>
                   <td data-i18n="hw_r2_desc">เอาต์พุตดิจิทัลมาตรฐาน FX3U-14MT/24MT/40MT สำหรับขับคอนแทคเตอร์ รีเลย์ และโซลินอยด์</td>
                 </tr>
                 <tr>
                   <td><strong>Auxiliary Relays</strong></td>
-                  <td><code>M0</code> – <code>M511</code></td>
-                  <td>512 General Bits</td>
+                  <td><code>M0</code> – <code>M7679</code> <small>(FX3U)</small> / <code>M0</code> – <code>M1535</code> <small>(FX1N)</small></td>
+                  <td>7,680 / 1,536 Bits</td>
                   <td>Internal PLC RAM</td>
                   <td data-i18n="hw_r3_desc">รีเลย์ช่วยภายในทั่วไปสำหรับเงื่อนไขลอจิกและสถานะการทำงาน</td>
                 </tr>
@@ -559,20 +557,20 @@
                   <td><strong>Special Relays</strong></td>
                   <td><code>M8000</code> – <code>M8255</code></td>
                   <td>System Flags</td>
-                  <td><code>M8000</code> RUN / <code>M8002</code> First Scan / <code>M8013</code> 1s</td>
+                  <td><code>M8000</code> RUN_ON / <code>M8002</code> INIT_PLS / <code>M8013</code> CLK_1S</td>
                   <td data-i18n="hw_r4_desc">รีเลย์ระบบพิเศษ เช่น Always ON, พัลส์นาฬิกา, ธง Modbus/RS-485 (M8029, M8122, M8123)</td>
                 </tr>
                 <tr>
-                  <td><strong>Timers (100ms)</strong></td>
-                  <td><code>T0</code> – <code>T255</code></td>
-                  <td>256 Timers (100ms)</td>
+                  <td><strong>Timers (100ms / 10ms)</strong></td>
+                  <td><code>T0</code> – <code>T511</code> <small>(FX3U)</small> / <code>T0</code> – <code>T255</code> <small>(FX1N)</small></td>
+                  <td>512 / 256 Timers</td>
                   <td><code>OUT T0 K30</code> (3.0s)</td>
                   <td data-i18n="hw_r5_desc">ไทเมอร์ฐานเวลา 100ms สำหรับงานหน่วงเวลา สตาร์ทมอเตอร์ และควบคุมจังหวะ</td>
                 </tr>
                 <tr>
-                  <td><strong>Counters (16-bit)</strong></td>
-                  <td><code>C0</code> – <code>C199</code></td>
-                  <td>200 Up Counters</td>
+                  <td><strong>Counters (16/32-bit)</strong></td>
+                  <td><code>C0</code> – <code>C255</code></td>
+                  <td>256 Counters (16/32-bit)</td>
                   <td><code>OUT C0 K10</code></td>
                   <td data-i18n="hw_r6_desc">เคาน์เตอร์นับขึ้น 16-bit พร้อมคำสั่งรีเซ็ตด้วย RST</td>
                 </tr>
@@ -585,10 +583,10 @@
                 </tr>
                 <tr>
                   <td><strong>Special Registers &amp; RTC</strong></td>
-                  <td><code>D8000</code> – <code>D8255</code></td>
-                  <td>System &amp; RTC</td>
-                  <td>RTC Sync <code>D8013</code>..<code>D8019</code> / RS-485 <code>D8120</code></td>
-                  <td data-i18n="hw_r8_desc">รีจิสเตอร์ระบบ นาฬิกาเวลาจริง (RTC) และการตั้งค่าพอร์ตสื่อสาร RS-485 (D8120)</td>
+                  <td><code>D8000</code> – <code>D8511</code></td>
+                  <td>System, RTC &amp; RS-485</td>
+                  <td>RTC <code>D8013</code>..<code>D8019</code> / RS-485 <code>D8120</code> / <code>D8400</code></td>
+                  <td data-i18n="hw_r8_desc">รีจิสเตอร์ระบบ D8000..D8511 พร้อม Auto PLC Tags, นาฬิกาเวลาจริง RTC (D8013..D8019) และการตั้งค่าพอร์ต RS-485 (D8120 / D8400)</td>
                 </tr>
                 <tr>
                   <td><strong>Program &amp; Parameter</strong></td>
@@ -599,7 +597,7 @@
                 </tr>
                 <tr>
                   <td><strong>FX Serial &amp; Modbus TCP</strong></td>
-                  <td><code>38400 7E1</code> / <code>Port 1502</code></td>
+                  <td><code>9600–115200 7E1</code> / <code>Port 1502</code></td>
                   <td>RS-232 &amp; TCP/IP</td>
                   <td><code>127.0.0.1:1502</code> (Client / Server)</td>
                   <td data-i18n="hw_r9_desc">พอร์ตโปรแกรม RS-232 / USB-to-RS232 (Download/Upload/Monitor) และสะพานเชื่อมต่อ PKS Factory Simulator</td>
@@ -619,7 +617,7 @@
               <div class="io-config-window-title" data-i18n="iocfg_win_title">
                 🔧 FX3U / FX3U Clone Board Profiles &amp; Serial Parameters — รุ่นบอร์ดที่รองรับและค่าพอร์ตสื่อสาร
               </div>
-              <div class="io-config-flash-badge">RS-232 38400 7E1 • 0x805C</div>
+              <div class="io-config-flash-badge">RS-232 9600–115200 7E1 • 0x805C</div>
             </div>
 
             <div class="io-config-body">
@@ -641,7 +639,7 @@
               </div>
 
               <div id="iocfg-reserved-summary" class="io-config-subtext">
-                Programming Port: RS-232 / USB-to-RS232 (38400 baud, 7E1) • Program Start: 0x805C (Max 4,000 bytes) • Parameter Header: 0x8000..0x805B • RS-485 Config: D8120
+                Programming Port: RS-232 / USB-to-RS232 (9600–115200 baud, 7E1; Default 38400) • Program Start: 0x805C (Max 4,000 bytes) • Parameter Header: 0x8000..0x805B • RS-485 Config: D8120 / D8400
               </div>
 
               <div class="io-config-grid-wrap">
@@ -726,15 +724,15 @@
 
             <div class="wiring-card">
               <span class="wiring-tag" data-i18n="wire_3_tag">03 / RS-485 MODBUS RTU (A+ / B-)</span>
-              <h3 data-i18n="wire_3_title">การต่อพอร์ต RS-485 บนบอร์ด FX3U Clone (D8120, ADPRW, RS)</h3>
+              <h3 data-i18n="wire_3_title">การต่อพอร์ต RS-485 บนบอร์ด FX3U / FX1N (D8120 / D8400, ADPRW, RS)</h3>
               <p data-i18n="wire_3_desc">
-                บอร์ด FX3U Clone มีพอร์ต RS-485 (A+ / B-) ในตัว ตั้งค่าพารามิเตอร์สื่อสารผ่าน D8120 และสั่งงานด้วยคำสั่ง ADPRW หรือ RS เพื่อเชื่อมต่ออินเวอร์เตอร์ (VFD), มิเตอร์ไฟฟ้า และเซนเซอร์อุตสาหกรรม
+                บอร์ด FX3U / FX3U Clone และ FX1N มีพอร์ต RS-485 (A+ / B-) ตั้งค่าพารามิเตอร์สื่อสารผ่าน D8120 / D8400 และสั่งงานด้วยคำสั่ง ADPRW หรือ RS เพื่อเชื่อมต่ออินเวอร์เตอร์ (VFD), มิเตอร์ไฟฟ้า และเซนเซอร์อุตสาหกรรม
               </p>
               <div class="wiring-svg-box">
                 <svg viewBox="0 0 320 110" fill="none" xmlns="http://www.w3.org/2000/svg">
                   <rect x="8" y="18" width="84" height="74" rx="8" fill="#064E3B" stroke="#22C55E" stroke-width="1.5"/>
                   <text x="50" y="44" text-anchor="middle" fill="#A7F3D0" font-family="monospace" font-size="9.5" font-weight="700">FX3U RS-485</text>
-                  <text x="50" y="60" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="8.5">D8120 Config</text>
+                  <text x="50" y="60" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="8.5">D8120 / D8400</text>
                   <text x="50" y="75" text-anchor="middle" fill="#38BDF8" font-family="monospace" font-size="8">ADPRW / RS</text>
                   <line x1="92" y1="46" x2="128" y2="46" stroke="#F59E0B" stroke-width="2"/>
                   <line x1="92" y1="64" x2="128" y2="64" stroke="#38BDF8" stroke-width="2"/>
@@ -759,7 +757,7 @@
       <div class="container">
         <div class="section-header">
           <span class="section-tag" data-i18n="ex_tag">BUNDLED FX3U EXAMPLES</span>
-          <h2 data-i18n="ex_title">ตัวอย่างวงจรมาตรฐานพร้อมใช้งาน 12 โปรเจกต์</h2>
+          <h2 data-i18n="ex_title">ตัวอย่างวงจรมาตรฐานพร้อมใช้งาน 14 โปรเจกต์</h2>
           <p data-i18n="ex_subtitle">
             คลิกเลือกดูโค้ด Instruction List (.il) ตัวอย่างจริงที่มาพร้อมกับโปรแกรมในโฟลเดอร์ example/ สามารถคัดลอกหรือเปิดจำลองการทำงานร่วมกับ PKS Factory Simulator ได้ทันที
           </p>
@@ -817,14 +815,14 @@
 
           <div class="roadmap-card current">
             <div class="roadmap-status-row">
-              <span class="roadmap-badge active" data-i18n="rm_p2_badge">🚧 กำลังดำเนินการ (v0.2.0 Pre-Release)</span>
-              <span class="roadmap-ver">Phase 02 • v0.2.0</span>
+              <span class="roadmap-badge active" data-i18n="rm_p2_badge">🚧 กำลังดำเนินการ (v0.3.0 Pre-Release)</span>
+              <span class="roadmap-ver">Phase 02 • v0.3.0</span>
             </div>
-            <h3 data-i18n="rm_p2_title">75 FNC, PKS Factory Simulator Bridge &amp; 4 Schematic Styles</h3>
+            <h3 data-i18n="rm_p2_title">Dual FX3U/FX1N, Auto D8xxx/M8xxx Tags &amp; 1-Click COM1 Baud</h3>
             <ul>
-              <li data-i18n="rm_p2_l1">รองรับ 75 คำสั่งประยุกต์ FX3U (FNC) ครบ 9 หมวด พร้อม STRICT_EDITOR Validator</li>
-              <li data-i18n="rm_p2_l2">Dual-Role Modbus TCP Bridge สำหรับ PKS Factory Simulator, Parameter Editor &amp; RTC Sync</li>
-              <li data-i18n="rm_p2_l3">รองรับ Windows 10/11 &amp; Linux (x86_64) พร้อม 4 สไตล์สัญลักษณ์และตัวอย่าง 12 โปรเจกต์</li>
+              <li data-i18n="rm_p2_l1">Dual Target FX3U ↔ FX1N + Auto-Detect (D8000–D8003), 75 คำสั่ง FNC และ Auto PLC Tags (D8xxx/M8xxx)</li>
+              <li data-i18n="rm_p2_l2">ปุ่มตั้งค่า COM1 Baud Rate 1 คลิก (9600–115200 7E1), Live D8120 Decoder &amp; PKS Factory Simulator Bridge</li>
+              <li data-i18n="rm_p2_l3">รองรับ Windows 10/11 &amp; Linux (x86_64) พร้อม 4 สไตล์สัญลักษณ์และตัวอย่าง 14 โปรเจกต์</li>
             </ul>
           </div>
 
@@ -896,11 +894,11 @@
               <ul>
                 <li data-i18n="dl_win_l1">ไฟล์โปรแกรมพร้อมรัน (fxladder-studio.exe)</li>
                 <li data-i18n="dl_win_l2">รองรับบอร์ด FX3U / FX3U Clone &amp; PKS Factory Simulator Bridge</li>
-                <li data-i18n="dl_win_l3">รวมตัวอย่างวงจร Ladder (.il) มาตรฐานครบ 12 โปรเจกต์</li>
+                <li data-i18n="dl_win_l3">รวมตัวอย่างวงจร Ladder (.il) มาตรฐานครบ 14 โปรเจกต์</li>
               </ul>
             </div>
             <div class="dl-meta-row" id="meta-dl-win"></div>
-            <a id="dl-win-link" href="https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.2.0-x86_64-pc-windows-msvc.zip" download class="btn btn-primary" data-i18n="dl_win_btn">
+            <a id="dl-win-link" href="https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.3.0-x86_64-pc-windows-msvc.zip" download class="btn btn-primary" data-i18n="dl_win_btn">
               ⬇ ดาวน์โหลดสำหรับ Windows
             </a>
           </div>
@@ -921,11 +919,11 @@
               <ul>
                 <li data-i18n="dl_lin_l1">ไบนารีเนทีฟความเร็วสูง (Rust + egui 0.37)</li>
                 <li data-i18n="dl_lin_l2">รองรับสาย USB-to-RS232 (/dev/ttyUSB*, /dev/ttyACM*) อัตโนมัติ</li>
-                <li data-i18n="dl_lin_l3">รวมตัวอย่างวงจร Ladder (.il) มาตรฐานครบ 12 โปรเจกต์</li>
+                <li data-i18n="dl_lin_l3">รวมตัวอย่างวงจร Ladder (.il) มาตรฐานครบ 14 โปรเจกต์</li>
               </ul>
             </div>
             <div class="dl-meta-row" id="meta-dl-lin"></div>
-            <a id="dl-lin-link" href="https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.2.0-x86_64-unknown-linux-gnu.tar.gz" download class="btn btn-outline" data-i18n="dl_lin_btn">
+            <a id="dl-lin-link" href="https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.3.0-x86_64-unknown-linux-gnu.tar.gz" download class="btn btn-outline" data-i18n="dl_lin_btn">
               ⬇ ดาวน์โหลดสำหรับ Linux
             </a>
           </div>
@@ -1068,7 +1066,7 @@
             </div>
 
             <div class="report-actions">
-              <a id="mailto-report-link" href="mailto:pksofttech@gmail.com?subject=%5BFXLadder%20Studio%20Bug%20Report%5D%20%E0%B9%81%E0%B8%88%E0%B9%89%E0%B8%87%E0%B8%9B%E0%B8%B1%E0%B8%8D%E0%B8%AB%E0%B8%B2%E0%B8%81%E0%B8%B2%E0%B8%A3%E0%B9%83%E0%B8%8A%E0%B9%89%E0%B8%87%E0%B8%B2%E0%B8%99&body=OS%20(Windows%20%2F%20Linux)%3A%20%0AFXLadder%20Studio%20Version%3A%20v0.2.0%0A%0A%E0%B8%A3%E0%B8%B2%E0%B8%A2%E0%B8%A5%E0%B8%B0%E0%B9%80%E0%B8%AD%E0%B8%B5%E0%B8%A2%E0%B8%94%E0%B8%9B%E0%B8%B1%E0%B8%8D%E0%B8%AB%E0%B8%B2%20(Issue%20Description)%3A%0A" class="btn btn-primary" data-i18n="rep_btn_email">
+              <a id="mailto-report-link" href="mailto:pksofttech@gmail.com?subject=%5BFXLadder%20Studio%20Bug%20Report%5D%20%E0%B9%81%E0%B8%88%E0%B9%89%E0%B8%87%E0%B8%9B%E0%B8%B1%E0%B8%8D%E0%B8%AB%E0%B8%B2%E0%B8%81%E0%B8%B2%E0%B8%A3%E0%B9%83%E0%B8%8A%E0%B9%89%E0%B8%87%E0%B8%B2%E0%B8%99&body=OS%20(Windows%20%2F%20Linux)%3A%20%0AFXLadder%20Studio%20Version%3A%20v0.3.0%0A%0A%E0%B8%A3%E0%B8%B2%E0%B8%A2%E0%B8%A5%E0%B8%B0%E0%B9%80%E0%B8%AD%E0%B8%B5%E0%B8%A2%E0%B8%94%E0%B8%9B%E0%B8%B1%E0%B8%8D%E0%B8%AB%E0%B8%B2%20(Issue%20Description)%3A%0A" class="btn btn-primary" data-i18n="rep_btn_email">
                 ✉️ ส่งอีเมลแจ้งปัญหา (pksofttech@gmail.com)
               </a>
               <a href="https://github.com/pksofttech/FXLadder_Stdio/issues/new" target="_blank" rel="noopener" class="btn btn-outline" data-i18n="rep_btn_gh">
