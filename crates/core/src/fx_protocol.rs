@@ -43,14 +43,16 @@ pub enum FxMemoryCapacity {
     Steps4000 = 0x04,
     Steps8000 = 0x08,
     Steps16000 = 0x10,
+    Steps32000 = 0x20,
 }
 
 impl FxMemoryCapacity {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Steps2000,
         Self::Steps4000,
         Self::Steps8000,
         Self::Steps16000,
+        Self::Steps32000,
     ];
 
     pub fn from_byte(b: u8) -> Option<Self> {
@@ -59,6 +61,7 @@ impl FxMemoryCapacity {
             0x04 => Some(Self::Steps4000),
             0x08 => Some(Self::Steps8000),
             0x10 => Some(Self::Steps16000),
+            0x20 => Some(Self::Steps32000),
             _ => None,
         }
     }
@@ -69,6 +72,7 @@ impl FxMemoryCapacity {
             Self::Steps4000 => 4000,
             Self::Steps8000 => 8000,
             Self::Steps16000 => 16000,
+            Self::Steps32000 => 32000,
         }
     }
 
@@ -78,6 +82,7 @@ impl FxMemoryCapacity {
             Self::Steps4000 => "4000 steps (0x04)",
             Self::Steps8000 => "8000 steps (0x08)",
             Self::Steps16000 => "16000 steps (0x10)",
+            Self::Steps32000 => "32000 steps (0x20)",
         }
     }
 
@@ -189,9 +194,9 @@ impl FxParameterHeader {
             ));
         }
         let cap_byte = self.raw[0];
-        if cap_byte == 0x00 || cap_byte > 0x10 {
+        if cap_byte == 0x00 || cap_byte > 0x20 {
             return Err(format!(
-                "Invalid memory capacity byte 0x{:02X} at 0x8000 (must be 0x01..=0x10 to avoid firmware boot fault)",
+                "Invalid memory capacity byte 0x{:02X} at 0x8000 (must be 0x01..=0x20 to avoid firmware boot fault)",
                 cap_byte
             ));
         }
@@ -362,7 +367,7 @@ pub struct FxRtcDateTime {
     pub day: u16,
     /// `D8017`: Month (`1..=12`).
     pub month: u16,
-    /// `D8018`: Year (`0..=99` representing `2000..=2099`).
+    /// `D8018`: Year (`0..=99` or `2000..=2099`).
     pub year: u16,
     /// `D8019`: Day of week (`0 = Sun .. 6 = Sat`).
     pub weekday: u16,
@@ -462,21 +467,38 @@ impl FxRtcDateTime {
         }
     }
 
+    pub fn full_year(&self) -> u16 {
+        if (2000..=2099).contains(&self.year) {
+            self.year
+        } else {
+            2000u16.saturating_add(self.year)
+        }
+    }
+
+    pub fn year_two_digit(&self) -> u16 {
+        if (2000..=2099).contains(&self.year) {
+            self.year - 2000
+        } else {
+            self.year
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
-        if self.year > 99 {
-            return Err(format!("Year D8018 ({}) must be in 0..=99 (2000..=2099)", self.year));
+        if !(self.year <= 99 || (2000..=2099).contains(&self.year)) {
+            return Err(format!(
+                "Year D8018 ({}) must be in 0..=99 or 2000..=2099",
+                self.year
+            ));
         }
         if !(1..=12).contains(&self.month) {
             return Err(format!("Month D8017 ({}) must be in 1..=12", self.month));
         }
-        let max_day = Self::days_in_month(2000 + self.year, self.month);
+        let full_year = self.full_year();
+        let max_day = Self::days_in_month(full_year, self.month);
         if self.day < 1 || self.day > max_day {
             return Err(format!(
                 "Day D8016 ({}) out of range 1..={} for {:04}-{:02}",
-                self.day,
-                max_day,
-                2000 + self.year,
-                self.month
+                self.day, max_day, full_year, self.month
             ));
         }
         if self.hour > 23 {
@@ -500,7 +522,7 @@ impl FxRtcDateTime {
     pub fn format_display(&self) -> String {
         format!(
             "{:04}-{:02}-{:02} ({}) {:02}:{:02}:{:02}",
-            2000u16.saturating_add(self.year),
+            self.full_year(),
             self.month,
             self.day,
             Self::weekday_name(self.weekday),
@@ -614,6 +636,100 @@ pub struct FxProgramBackup {
     pub start_addr: u16,
     pub bytes: Vec<u8>,
     pub checksum: u16,
+}
+
+/// Decoded Mitsubishi FX PLC model, firmware version, and hardware specifications
+/// derived from `D8000..D8003` and model ID (`00E0202` / `D8001`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FxPlcIdentity {
+    pub d8001: u16,
+    pub series_name: String,
+    pub detected_series: Option<crate::ladder::FxSeries>,
+    pub firmware_version: String,
+    pub memory_steps: Option<u32>,
+    pub watchdog_ms: Option<u16>,
+    pub memory_type: Option<u16>,
+    pub spec_summary: String,
+}
+
+impl FxPlcIdentity {
+    pub fn from_d8001(d8001: u16) -> Self {
+        use crate::ladder::FxSeries;
+
+        let series_code = d8001 / 1000;
+        let ver = d8001 % 1000;
+        let firmware_version = format!("v{}.{:02}", ver / 100, ver % 100);
+        let (series_name, detected_series) = match series_code {
+            20 => ("FX0", Some(FxSeries::Fx1n)),
+            21 => ("FX0S", Some(FxSeries::Fx1n)),
+            22 => ("FX2 / FX2C", Some(FxSeries::Fx1n)),
+            23 => ("FX0N", Some(FxSeries::Fx1n)),
+            24 => ("FX3U / FX3UC", Some(FxSeries::Fx3u)),
+            25 => ("FX2N / FX2NC", Some(FxSeries::Fx1n)),
+            26 => ("FX1N / FX1NC", Some(FxSeries::Fx1n)),
+            27 => ("FX1S", Some(FxSeries::Fx1n)),
+            28 => ("FX3G / FX3GA", Some(FxSeries::Fx3u)),
+            29 => ("FX3S", Some(FxSeries::Fx1n)),
+            _ => ("Unknown FX", None),
+        };
+        let spec_summary = match detected_series {
+            Some(FxSeries::Fx3u) => {
+                "X0..X377 · Y0..Y377 · M0..M7679 · S0..S4095 · T0..T511 · C0..C255 · D0..D7999 · D8000..D8511"
+            }
+            Some(FxSeries::Fx1n) => {
+                "X0..X177 · Y0..Y177 · M0..M1535 · S0..S999 · T0..T255 · C0..C255 · D0..D7999 · D8000..D8255"
+            }
+            None => "Generic Mitsubishi FX Device Map",
+        };
+        Self {
+            d8001,
+            series_name: series_name.to_string(),
+            detected_series,
+            firmware_version,
+            memory_steps: None,
+            watchdog_ms: None,
+            memory_type: None,
+            spec_summary: spec_summary.to_string(),
+        }
+    }
+
+    pub fn from_model_bytes(bytes: &[u8]) -> Self {
+        if bytes.len() >= 2 {
+            Self::from_d8001(u16::from_le_bytes([bytes[0], bytes[1]]))
+        } else {
+            Self::from_d8001(0)
+        }
+    }
+
+    pub fn short_label(&self) -> String {
+        if let Some(steps) = self.memory_steps {
+            if steps >= 1000 && steps % 1000 == 0 {
+                format!(
+                    "{} {} ({}K steps)",
+                    self.series_name,
+                    self.firmware_version,
+                    steps / 1000
+                )
+            } else {
+                format!(
+                    "{} {} ({} steps)",
+                    self.series_name, self.firmware_version, steps
+                )
+            }
+        } else {
+            format!("{} {}", self.series_name, self.firmware_version)
+        }
+    }
+
+    pub fn memory_type_label(&self) -> &'static str {
+        match self.memory_type {
+            Some(0x0001) => "EEPROM Cassette",
+            Some(0x0002) => "Built-in RAM / Flash",
+            Some(0x0004) => "EPROM Cassette",
+            Some(0x0010) => "Internal Flash-ROM",
+            _ => "Internal Memory",
+        }
+    }
 }
 
 /// Mitsubishi FX3U PLC diagnostics & error code registers (`D8004`, `D8060..D8067`).
@@ -1062,6 +1178,37 @@ impl<T: FxTransport> FxClient<T> {
         self.send_framed_read(b"00E0202", 2)
     }
 
+    /// Decode PLC identity from `model_id_bytes` (`00E0202`) and enrich with a best-effort
+    /// read of `D8000..D8003` (`E000E0008`). Never fails on older clones where `E000E0008`
+    /// might return NAK.
+    pub fn read_plc_identity(&mut self, model_id_bytes: &[u8]) -> FxPlcIdentity {
+        let mut id = FxPlcIdentity::from_model_bytes(model_id_bytes);
+        if let Ok(raw) = self.send_framed_read(b"E000E0008", 8) {
+            if raw.len() == 8 {
+                let d8000 = u16::from_le_bytes([raw[0], raw[1]]);
+                let d8001 = u16::from_le_bytes([raw[2], raw[3]]);
+                let d8002 = u16::from_le_bytes([raw[4], raw[5]]);
+                let d8003 = u16::from_le_bytes([raw[6], raw[7]]);
+                if d8000 > 0 {
+                    id.watchdog_ms = Some(d8000);
+                }
+                if id.d8001 == 0 && d8001 > 0 {
+                    id = FxPlcIdentity::from_d8001(d8001);
+                    if d8000 > 0 {
+                        id.watchdog_ms = Some(d8000);
+                    }
+                }
+                if (1..=128).contains(&d8002) {
+                    id.memory_steps = Some(u32::from(d8002) * 1000);
+                }
+                if d8003 > 0 {
+                    id.memory_type = Some(d8003);
+                }
+            }
+        }
+        id
+    }
+
     /// Read `1..=32` raw protocol bytes starting at protocol byte address `addr`.
     pub fn read_bytes(&mut self, addr: u16, len: u8) -> Result<Vec<u8>, FxError> {
         if len == 0 || usize::from(len) > FX_MAX_CHUNK_BYTES {
@@ -1138,11 +1285,13 @@ impl<T: FxTransport> FxClient<T> {
         Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
     }
 
-    /// Poll timer `T0..T(count-1)` current values (`01000<len>`, protocol byte address `0x1000`,
-    /// `count.clamp(1, 16) * 2` bytes = little-endian `u16` K-ticks), leaving remaining entries `0`.
+    /// Poll timer `T0..T(count-1)` current values via FX2N/FX3U extended read (`E001000<len>`,
+    /// protocol byte address `0x1000`, `count.clamp(1, 16) * 2` bytes = little-endian `u16` K-ticks),
+    /// leaving remaining entries `0`. Uses extended read (`E00`) so FX3U clones read timer current
+    /// values at `0x1000` instead of data registers `D0..`.
     pub fn poll_timer_values_count(&mut self, count: usize) -> Result<[u16; 16], FxError> {
         let n = count.clamp(1, 16);
-        let body = format!("01000{:02X}", n * 2);
+        let body = format!("E001000{:02X}", n * 2);
         let bytes = self.send_framed_read(body.as_bytes(), n * 2)?;
         let mut out = [0u16; 16];
         for (i, chunk) in bytes.chunks_exact(2).enumerate() {
@@ -1151,8 +1300,8 @@ impl<T: FxTransport> FxClient<T> {
         Ok(out)
     }
 
-    /// Poll timer T0..T15 current values (`0100020`, protocol byte address `0x1000`, 32 bytes = 16 × little-endian `u16` K-ticks).
-    /// Hardware-verified on Pico-PLC-FX1N V1.08.
+    /// Poll timer T0..T15 current values (`E00100020`, protocol byte address `0x1000`, 32 bytes = 16 × little-endian `u16` K-ticks).
+    /// Hardware-verified on Pico-PLC-FX1N V1.08 and FX3U clones.
     pub fn poll_timer_values(&mut self) -> Result<[u16; 16], FxError> {
         self.poll_timer_values_count(16)
     }
@@ -1689,7 +1838,7 @@ impl<T: FxTransport> FxClient<T> {
             && (readback.hour == rtc.hour || (wrapped_min && rtc.minute == 59))
             && (readback.day == rtc.day || (wrapped_min && rtc.minute == 59 && rtc.hour == 23))
             && readback.month == rtc.month
-            && readback.year == rtc.year
+            && readback.full_year() == rtc.full_year()
             && readback.weekday == rtc.weekday;
 
         if !fields_ok {
@@ -1709,10 +1858,16 @@ impl<T: FxTransport> FxClient<T> {
         Ok(readback)
     }
 
-    /// Clear Forced STOP (`E8250E`, Force OFF `M8037`), send Forced RUN (`E7240E`, Force ON `M8036`),
-    /// and read back firmware status (`E0001C001`).
+    /// Perform the FX3U remote RUN handshake:
+    /// 1. Force OFF `M8037` (`E8250E`) — clear Forced STOP
+    /// 2. Force OFF `M8036` (`E8240E`) — reset Forced RUN rising edge
+    /// 3. Force ON `M8035` (`E7230E`) — enable Forced RUN mode
+    /// 4. Force ON `M8036` (`E7240E`) — trigger Forced RUN
+    /// 5. Read back firmware status (`E0001C001`)
     pub fn request_run(&mut self) -> Result<FxStatus, FxError> {
         self.send_framed_control(b"E8250E")?;
+        self.send_framed_control(b"E8240E")?;
+        self.send_framed_control(b"E7230E")?;
         self.send_framed_control(b"E7240E")?;
         self.read_status()
     }
@@ -1962,7 +2117,7 @@ mod tests {
             } else if body_str == "E00020002" {
                 // T0..T15 done bits 2 bytes LE at 0x0200 (T0, T2, T15 ON = 0x8005)
                 self.push_reply_bytes(&[0x05, 0x80]);
-            } else if body_str == "0100020" {
+            } else if body_str == "E00100020" {
                 // T0..T15 current values 32 bytes (16 × u16 LE) at 0x1000
                 let mut buf = [0u8; 32];
                 for i in 0..16u16 {
@@ -2040,8 +2195,8 @@ mod tests {
                     buf[i * 2 + 1] = le[1];
                 }
                 self.push_reply_bytes(&buf);
-            } else if body_str == "E8250E" {
-                // Force OFF M8037 (clear Forced STOP)
+            } else if body_str == "E8250E" || body_str == "E8240E" || body_str == "E7230E" {
+                // Force OFF M8037 / Force OFF M8036 / Force ON M8035 (FX3U Remote RUN handshake)
                 self.rx_queue.push_back(FX_ACK);
             } else if body_str == "E7240E" {
                 // Force ON M8036 (Forced RUN)
@@ -2298,11 +2453,13 @@ mod tests {
         assert_eq!(st, FxStatus::Run);
         assert!(st.is_running());
 
-        // Verify E8250E + E7240E + E0001C001 frames were sent in order
+        // Verify E8250E -> E8240E -> E7230E -> E7240E + E0001C001 frames were sent in order
         let reqs = &client.transport().requests;
         let idx_e825 = reqs.iter().position(|r| r == &encode_frame(b"E8250E")).unwrap();
+        let idx_e824 = reqs.iter().position(|r| r == &encode_frame(b"E8240E")).unwrap();
+        let idx_e723 = reqs.iter().position(|r| r == &encode_frame(b"E7230E")).unwrap();
         let idx_e724 = reqs.iter().position(|r| r == &encode_frame(b"E7240E")).unwrap();
-        assert!(idx_e825 < idx_e724);
+        assert!(idx_e825 < idx_e824 && idx_e824 < idx_e723 && idx_e723 < idx_e724);
 
         // Request STOP (E7250E + E0001C001 -> 0x00 -> FxStatus::Stop)
         let st_stop = client.request_stop().unwrap();
@@ -2535,14 +2692,32 @@ mod tests {
         let parsed = FxParameterHeader::from_hex_string(&hex).unwrap();
         assert_eq!(parsed, hdr);
 
-        // Reject boot-unsafe capacity bytes 0x00 and 0x20
+        // 32000 steps (0x20) is valid and emits the > 2000 steps warning
+        assert_eq!(
+            FxMemoryCapacity::from_byte(0x20),
+            Some(FxMemoryCapacity::Steps32000)
+        );
+        assert_eq!(FxMemoryCapacity::Steps32000.steps(), 32000);
+        assert_eq!(FxMemoryCapacity::Steps32000.label(), "32000 steps (0x20)");
+        let mut cap32k = hdr.clone();
+        cap32k.set_memory_capacity(FxMemoryCapacity::Steps32000);
+        assert_eq!(cap32k.memory_capacity(), Some(FxMemoryCapacity::Steps32000));
+        let warns_32k = cap32k.validate().unwrap();
+        assert_eq!(warns_32k.len(), 1);
+        assert!(warns_32k[0].contains("2000 steps"));
+
+        // Reject boot-unsafe capacity bytes 0x00 and > 0x20 (e.g., 0x21, 0x40)
         let mut bad0 = hdr.clone();
         bad0.raw[0] = 0x00;
         assert!(bad0.validate().is_err());
 
-        let mut bad20 = hdr.clone();
-        bad20.raw[0] = 0x20;
-        assert!(bad20.validate().is_err());
+        let mut bad21 = hdr.clone();
+        bad21.raw[0] = 0x21;
+        assert!(bad21.validate().is_err());
+
+        let mut bad40 = hdr.clone();
+        bad40.raw[0] = 0x40;
+        assert!(bad40.validate().is_err());
 
         // Reject inverted latch range
         let mut inv = FxParameterHeader::default_fx3u();
@@ -2613,6 +2788,69 @@ mod tests {
         assert!(FxRtcDateTime { hour: 24, ..rtc }.validate().is_err());
         assert!(FxRtcDateTime { second: 60, ..rtc }.validate().is_err());
         assert!(FxRtcDateTime { weekday: 7, ..rtc }.validate().is_err());
+
+        // 4-digit year support (e.g., FX3U clones reporting 2016 = 0x07E0 in D8018)
+        let rtc_4digit = FxRtcDateTime {
+            second: 25,
+            minute: 0,
+            hour: 0,
+            day: 1,
+            month: 1,
+            year: 2016,
+            weekday: 5, // Fri
+        };
+        assert_eq!(rtc_4digit.full_year(), 2016);
+        assert_eq!(rtc_4digit.year_two_digit(), 16);
+        assert_eq!(rtc_4digit.format_display(), "2016-01-01 (Fri) 00:00:25");
+        assert!(rtc_4digit.validate().is_ok());
+        let raw_4digit = rtc_4digit.to_bytes();
+        assert_eq!(&raw_4digit[10..12], &0x07E0u16.to_le_bytes());
+        assert_eq!(FxRtcDateTime::from_bytes(&raw_4digit).unwrap(), rtc_4digit);
+
+        // 2-digit year helpers
+        assert_eq!(rtc.full_year(), 2026);
+        assert_eq!(rtc.year_two_digit(), 26);
+
+        // Reject out-of-range years (100, 1999, 2100)
+        assert!(FxRtcDateTime { year: 100, ..rtc }.validate().is_err());
+        assert!(FxRtcDateTime { year: 1999, ..rtc }.validate().is_err());
+        assert!(FxRtcDateTime { year: 2100, ..rtc }.validate().is_err());
+    }
+
+    #[test]
+    fn write_rtc_checked_accepts_4digit_year_readback_for_2digit_write() {
+        let target = FxRtcDateTime {
+            second: 10,
+            minute: 30,
+            hour: 9,
+            day: 15,
+            month: 5,
+            year: 26,
+            weekday: 5,
+        };
+        let mut readback_rtc = target;
+        readback_rtc.year = 2026;
+        let readback_frame = encode_frame(encode_hex_upper(&readback_rtc.to_bytes()).as_bytes());
+
+        let transport = ScriptedTransport::new(vec![
+            // E70F0E (ENQ->ACK, frame->ACK)
+            Ok(vec![FX_ACK]),
+            Ok(vec![FX_ACK]),
+            // E100E1A0E... (ENQ->ACK, frame->ACK)
+            Ok(vec![FX_ACK]),
+            Ok(vec![FX_ACK]),
+            // E80F0E (ENQ->ACK, frame->ACK)
+            Ok(vec![FX_ACK]),
+            Ok(vec![FX_ACK]),
+            // E000E1A0E readback (ENQ->ACK, framed 4-digit year reply)
+            Ok(vec![FX_ACK]),
+            Ok(readback_frame),
+        ]);
+        let mut client = FxClient::new(transport);
+        let res = client.write_rtc_checked(&target).unwrap();
+        assert_eq!(res.year, 2026);
+        assert_eq!(res.full_year(), 2026);
+        assert_eq!(res.year_two_digit(), 26);
     }
 
     #[test]
@@ -2691,7 +2929,7 @@ mod tests {
         assert_eq!(reqs[0], vec![FX_ENQ]);
         assert_eq!(reqs[1], encode_frame(b"E00020002"));
         assert_eq!(reqs[2], vec![FX_ENQ]);
-        assert_eq!(reqs[3], encode_frame(b"0100020"));
+        assert_eq!(reqs[3], encode_frame(b"E00100020"));
         assert_eq!(reqs[4], vec![FX_ENQ]);
         assert_eq!(reqs[5], encode_frame(b"E0001E002"));
         assert_eq!(reqs[6], vec![FX_ENQ]);
@@ -3006,6 +3244,35 @@ mod tests {
         assert_eq!(t_vals[0], 25);
         assert_eq!(t_vals[1], 300);
         assert_eq!(&t_vals[2..], &[0u16; 14]);
-        assert_eq!(timer_client.transport().written, vec![encode_frame(b"0100004")]);
+        assert_eq!(
+            timer_client.transport().written,
+            vec![encode_frame(b"E00100004")]
+        );
+    }
+
+    #[test]
+    fn decode_plc_identity_real_hardware_codes() {
+        use crate::ladder::FxSeries;
+
+        let mut fx3u = FxPlcIdentity::from_model_bytes(&[0x00, 0x5F]);
+        assert_eq!(fx3u.d8001, 24320);
+        assert_eq!(fx3u.series_name, "FX3U / FX3UC");
+        assert_eq!(fx3u.firmware_version, "v3.20");
+        assert_eq!(fx3u.detected_series, Some(FxSeries::Fx3u));
+        assert_eq!(fx3u.short_label(), "FX3U / FX3UC v3.20");
+        fx3u.memory_steps = Some(32000);
+        assert_eq!(fx3u.short_label(), "FX3U / FX3UC v3.20 (32K steps)");
+
+        let fx1n_v3 = FxPlcIdentity::from_model_bytes(&[0xBE, 0x66]);
+        assert_eq!(fx1n_v3.d8001, 26302);
+        assert_eq!(fx1n_v3.series_name, "FX1N / FX1NC");
+        assert_eq!(fx1n_v3.firmware_version, "v3.02");
+        assert_eq!(fx1n_v3.detected_series, Some(FxSeries::Fx1n));
+
+        let fx1n_v2 = FxPlcIdentity::from_model_bytes(&[0x62, 0x66]);
+        assert_eq!(fx1n_v2.d8001, 26210);
+        assert_eq!(fx1n_v2.series_name, "FX1N / FX1NC");
+        assert_eq!(fx1n_v2.firmware_version, "v2.10");
+        assert_eq!(fx1n_v2.detected_series, Some(FxSeries::Fx1n));
     }
 }

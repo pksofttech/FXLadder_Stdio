@@ -489,12 +489,15 @@ impl Document {
         self.program.resolve_symbol(address).map(|s| s.to_string())
     }
 
-    /// Resolve display symbol for an element: checks GlobalSymbolTable, then IO table, then elem.symbol.
+    /// Resolve display symbol for an element: checks user GlobalSymbolTable / IO table first,
+    /// then element's explicit symbol, then built-in FX special register auto-tag, then elem.name.
     pub fn resolve_element_symbol<'a>(&'a self, elem: &'a LadderElement) -> &'a str {
-        if let Some(sym) = self.program.resolve_symbol(&elem.name) {
+        if let Some(sym) = self.program.resolve_user_symbol(&elem.name) {
             sym
-        } else if !elem.symbol.is_empty() {
+        } else if !elem.symbol.is_empty() && !elem.symbol.eq_ignore_ascii_case(&elem.name) {
             &elem.symbol
+        } else if let Some(tag) = crate::special_regs::special_register_auto_tag(&elem.name) {
+            tag
         } else {
             &elem.name
         }
@@ -990,10 +993,17 @@ impl Document {
     }
 
     fn insert_existing_element(&mut self, mut elem: LadderElement, pos: InsertPosition) {
-        // Resolve symbol from Global Symbol Table (Single Source of Truth) if present
-        if let Some(sym) = self.program.resolve_symbol(&elem.name) {
-            if !sym.is_empty() {
-                elem.symbol = sym.to_string();
+        // Resolve symbol from Global Symbol Table (Single Source of Truth) or special register auto-tag.
+        // Skip symbol overwrite for FxFunc elements whose `symbol` holds the instruction mnemonic.
+        if elem.element_type != TypeTag::FxFunc {
+            if let Some(sym) = self.program.resolve_user_symbol(&elem.name) {
+                if !sym.is_empty() {
+                    elem.symbol = sym.to_string();
+                }
+            } else if elem.symbol.is_empty() || elem.symbol.eq_ignore_ascii_case(&elem.name) {
+                if let Some(tag) = crate::special_regs::special_register_auto_tag(&elem.name) {
+                    elem.symbol = tag.to_string();
+                }
             }
         }
 

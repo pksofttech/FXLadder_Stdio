@@ -1217,5 +1217,91 @@ fn test_multiline_network_comment_il_roundtrip() {
     assert_eq!(reloaded.program.rungs[0].comment, multi_comment);
 }
 
+#[test]
+fn test_special_register_auto_tag_resolution_and_override() {
+    use fxladder_core::{export_program_to_svg, FxFuncOp, SvgExportOptions};
+
+    let mut doc = Document::new_empty();
+
+    // Built-in auto-tag resolution for D8xxx and M8xxx
+    assert_eq!(
+        doc.resolve_symbol_for_address("D8013"),
+        Some("RTC_SEC".to_string())
+    );
+    assert_eq!(
+        doc.resolve_symbol_for_address("D8000"),
+        Some("WDT_TIME".to_string())
+    );
+    assert_eq!(
+        doc.resolve_symbol_for_address("D8120"),
+        Some("COM1_FMT".to_string())
+    );
+    assert_eq!(
+        doc.resolve_symbol_for_address("M8000"),
+        Some("RUN_ON".to_string())
+    );
+    assert_eq!(
+        doc.resolve_symbol_for_address("M8013"),
+        Some("CLK_1S".to_string())
+    );
+
+    // Inserting a Contact with M8000 and empty symbol auto-fills "RUN_ON"
+    let id_auto = doc.program.alloc_id();
+    let auto_contact = LadderElement::new_contact(id_auto, "M8000", "", ContactMode::NormallyOpen);
+    doc.insert_element(auto_contact, InsertPosition::AppendRung);
+    let inserted_auto = doc.element_by_id(id_auto).expect("auto M8000 contact inserted");
+    assert_eq!(inserted_auto.symbol, "RUN_ON");
+    assert_eq!(doc.resolve_element_symbol(inserted_auto), "RUN_ON");
+
+    // Inserting a Contact with M8000 and explicit custom symbol keeps "CUSTOM_RUN"
+    let id_custom = doc.program.alloc_id();
+    let custom_contact =
+        LadderElement::new_contact(id_custom, "M8000", "CUSTOM_RUN", ContactMode::NormallyOpen);
+    doc.insert_element(custom_contact, InsertPosition::AppendRung);
+    let inserted_custom = doc
+        .element_by_id(id_custom)
+        .expect("custom M8000 contact inserted");
+    assert_eq!(inserted_custom.symbol, "CUSTOM_RUN");
+    assert_eq!(doc.resolve_element_symbol(inserted_custom), "CUSTOM_RUN");
+
+    // Custom Global Symbol Table entry overrides built-in auto-tag
+    doc.set_global_symbol("D8013", "MY_RTC_SEC", None);
+    assert_eq!(
+        doc.resolve_symbol_for_address("D8013"),
+        Some("MY_RTC_SEC".to_string())
+    );
+
+    // SVG export renders "RUN_ON" for M8000 contact and "D8013:RTC_SEC" for [ MOV D8013 D0 ]
+    let mut svg_doc = Document::new_empty();
+    let c_id = svg_doc.program.alloc_id();
+    let mut mov_el = LadderElement::new_fx_func(svg_doc.program.alloc_id(), FxFuncOp::Mov);
+    if let Some(ref mut fx) = mov_el.fx_func {
+        fx.args[0] = "D8013".to_string();
+        fx.args[1] = "D0".to_string();
+    }
+    mov_el.name = "D0".to_string();
+    mov_el.target_reg = "D0".to_string();
+    svg_doc.program.rungs[0]
+        .elements
+        .push(LadderElement::new_contact(
+            c_id,
+            "M8000",
+            "",
+            ContactMode::NormallyOpen,
+        ));
+    svg_doc.program.rungs[0].elements.push(mov_el);
+
+    let svg = export_program_to_svg(&svg_doc.program, &SvgExportOptions::default());
+    assert!(
+        svg.contains("RUN_ON"),
+        "SVG export should render RUN_ON tag for M8000 contact"
+    );
+    assert!(
+        svg.contains("D8013:RTC_SEC"),
+        "SVG export should render D8013:RTC_SEC tag for [ MOV D8013 D0 ]"
+    );
+}
+
+
 
 

@@ -88,6 +88,115 @@ fn parse_fx_const_operand(arg: &str) -> Option<i32> {
     }
 }
 
+fn resolve_fx_operand_tags(
+    fx: &fxladder_core::FxFuncParams,
+    program: &fxladder_core::LadderProgram,
+) -> Vec<(String, String)> {
+    let mut result: Vec<(String, String)> = Vec::new();
+    for arg in fx.active_args() {
+        let trimmed = arg.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let canon = fxladder_core::LadderProgram::canonical_address(trimmed);
+        if result.iter().any(|(a, _)| a == &canon) {
+            continue;
+        }
+        if let Some(sym) = program.resolve_symbol(&canon) {
+            if !sym.is_empty() {
+                result.push((canon, sym.to_string()));
+            }
+        }
+    }
+    result
+}
+
+fn draw_hover_info_tooltip(
+    painter: &Painter,
+    anchor_rect: Rect,
+    tip_lines: &[(String, Color32, bool)],
+    layer_salt: &str,
+    palette: ThemePalette,
+) {
+    if tip_lines.is_empty() {
+        return;
+    }
+    let header_font = FontId::proportional(11.0);
+    let body_font = FontId::monospace(10.5);
+    let line_h = 15.0_f32;
+    let pad_x = 9.0_f32;
+    let pad_y = 6.0_f32;
+    let max_line_w = tip_lines
+        .iter()
+        .map(|(txt, col, is_hdr)| {
+            let font = if *is_hdr {
+                header_font.clone()
+            } else {
+                body_font.clone()
+            };
+            painter
+                .layout_no_wrap(txt.clone(), font, *col)
+                .size()
+                .x
+        })
+        .fold(110.0_f32, f32::max)
+        .min(460.0);
+    let tip_w = max_line_w + pad_x * 2.0;
+    let tip_h = tip_lines.len() as f32 * line_h + pad_y * 2.0;
+
+    let clip = painter.clip_rect();
+    let bx = (anchor_rect.center().x - tip_w * 0.5).clamp(
+        clip.min.x + 6.0,
+        (clip.max.x - tip_w - 6.0).max(clip.min.x + 6.0),
+    );
+    let above_y = anchor_rect.min.y - tip_h - 6.0;
+    let by = if above_y >= clip.min.y + 6.0 {
+        above_y
+    } else {
+        (anchor_rect.max.y + 6.0).clamp(
+            clip.min.y + 6.0,
+            (clip.max.y - tip_h - 6.0).max(clip.min.y + 6.0),
+        )
+    };
+    let tip_rect = Rect::from_min_size(pos2(bx, by), vec2(tip_w, tip_h));
+    let tip_painter = painter.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        painter.layer_id().id.with(layer_salt),
+    ));
+    tip_painter.add(
+        egui::Shadow {
+            offset: [0, 3],
+            blur: 10,
+            spread: 0,
+            color: Color32::from_black_alpha(if palette.is_light() { 36 } else { 115 }),
+        }
+        .as_shape(tip_rect, CornerRadius::same(4)),
+    );
+    tip_painter.rect_filled(tip_rect, CornerRadius::same(4), palette.card_bg);
+    tip_painter.rect_stroke(
+        tip_rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0, palette.card_border),
+        StrokeKind::Inside,
+    );
+    let text_clip = tip_rect.shrink(3.0);
+    for (i, (txt, col, is_hdr)) in tip_lines.iter().enumerate() {
+        let y = tip_rect.min.y + pad_y + (i as f32 + 0.5) * line_h;
+        let font = if *is_hdr {
+            header_font.clone()
+        } else {
+            body_font.clone()
+        };
+        tip_painter.with_clip_rect(text_clip).text(
+            pos2(tip_rect.min.x + pad_x, y),
+            Align2::LEFT_CENTER,
+            txt,
+            font,
+            *col,
+        );
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 pub enum MouseWheelMode {
     #[default]
@@ -1840,6 +1949,7 @@ impl CanvasViewport {
                         &painter,
                         origin,
                         r_idx,
+                        &doc.program,
                         elem,
                         pos2(cur_x, rung_start_y),
                         cell_w,
@@ -3670,6 +3780,7 @@ impl CanvasViewport {
         painter: &Painter,
         origin: Pos2,
         rung_idx: usize,
+        program: &fxladder_core::LadderProgram,
         elem: &LadderElement,
         start_world: Pos2,
         cell_w: f32,
@@ -3744,6 +3855,7 @@ impl CanvasViewport {
                         painter,
                         origin,
                         rung_idx,
+                        program,
                         sub,
                         pos2(path_x, cur_branch_y),
                         cell_w,
@@ -4042,6 +4154,7 @@ impl CanvasViewport {
             self.draw_modern_element(
                 painter,
                 rect_screen,
+                program,
                 elem,
                 is_selected,
                 is_cross_ref,
@@ -4080,6 +4193,7 @@ impl CanvasViewport {
         &self,
         painter: &Painter,
         rect_screen: Rect,
+        program: &fxladder_core::LadderProgram,
         elem: &LadderElement,
         is_selected: bool,
         is_cross_ref: bool,
@@ -4690,8 +4804,12 @@ impl CanvasViewport {
 
                 // Bottom Symbol Tag
                 let is_memory = elem.name.trim_start_matches('%').starts_with('M');
-                let bottom_text = if !elem.symbol.is_empty() && elem.symbol != elem.name {
+                let bottom_text = if let Some(user_sym) = program.resolve_user_symbol(&elem.name) {
+                    user_sym
+                } else if !elem.symbol.is_empty() && !elem.symbol.eq_ignore_ascii_case(&elem.name) {
                     elem.symbol.as_str()
+                } else if let Some(tag) = fxladder_core::special_register_auto_tag(&elem.name) {
+                    tag
                 } else if is_memory {
                     match elem.contact_mode {
                         ContactMode::NormallyOpen => "Memory (NO)",
@@ -4714,6 +4832,26 @@ impl CanvasViewport {
                     self.font_prop(10.5),
                     palette.symbol_subtext,
                 );
+
+                if is_hovered && elem_validation.is_none() {
+                    if let Some(sr) = fxladder_core::lookup_special_register(&elem.name) {
+                        let tip_lines = vec![
+                            (
+                                format!("{} [{}] — {}", sr.address, sr.tag, sr.name),
+                                palette.accent_heading,
+                                true,
+                            ),
+                            (sr.description.to_string(), palette.text_primary, false),
+                        ];
+                        draw_hover_info_tooltip(
+                            painter,
+                            rect_screen,
+                            &tip_lines,
+                            "special_reg_contact_tooltip",
+                            palette,
+                        );
+                    }
+                }
             }
 
             TypeTag::Coil => {
@@ -4960,8 +5098,12 @@ impl CanvasViewport {
 
                 // Bottom Symbol Tag
                 let is_memory = elem.name.trim_start_matches('%').starts_with('M');
-                let bottom_text = if !elem.symbol.is_empty() && elem.symbol != elem.name {
+                let bottom_text = if let Some(user_sym) = program.resolve_user_symbol(&elem.name) {
+                    user_sym
+                } else if !elem.symbol.is_empty() && !elem.symbol.eq_ignore_ascii_case(&elem.name) {
                     elem.symbol.as_str()
+                } else if let Some(tag) = fxladder_core::special_register_auto_tag(&elem.name) {
+                    tag
                 } else if is_memory {
                     match elem.coil_mode {
                         CoilMode::Normal => "Memory Relay (M)",
@@ -4988,6 +5130,26 @@ impl CanvasViewport {
                     self.font_prop(10.5),
                     palette.symbol_subtext,
                 );
+
+                if is_hovered && elem_validation.is_none() {
+                    if let Some(sr) = fxladder_core::lookup_special_register(&elem.name) {
+                        let tip_lines = vec![
+                            (
+                                format!("{} [{}] — {}", sr.address, sr.tag, sr.name),
+                                palette.accent_heading,
+                                true,
+                            ),
+                            (sr.description.to_string(), palette.text_primary, false),
+                        ];
+                        draw_hover_info_tooltip(
+                            painter,
+                            rect_screen,
+                            &tip_lines,
+                            "special_reg_coil_tooltip",
+                            palette,
+                        );
+                    }
+                }
             }
 
             TypeTag::Ton => {
@@ -5605,18 +5767,76 @@ impl CanvasViewport {
                         );
                     }
                 } else {
-                    let cat_txt = elem
+                    let op_tags = elem
                         .fx_func
                         .as_ref()
-                        .map(|f| f.op.category().label().to_string())
-                        .unwrap_or_else(|| "FX3U FNC".to_string());
-                    painter.with_clip_rect(elem_rect).text(
-                        pos2(box_rect.min.x + 4.0 * self.zoom, badge_cy),
-                        Align2::LEFT_CENTER,
-                        cat_txt,
-                        self.font_mono(9.0),
-                        palette.symbol_subtext,
-                    );
+                        .map(|f| resolve_fx_operand_tags(f, program))
+                        .unwrap_or_default();
+                    if !op_tags.is_empty() {
+                        let labels: Vec<String> = op_tags
+                            .iter()
+                            .map(|(addr, tag)| format!("{}:{}", addr, tag))
+                            .collect();
+                        let gap = 4.0 * self.zoom;
+                        let raw_widths: Vec<f32> = labels
+                            .iter()
+                            .map(|lbl| (lbl.len() as f32 * 6.4 + 10.0) * self.zoom)
+                            .collect();
+                        let total_gap = gap * (labels.len().saturating_sub(1) as f32);
+                        let raw_sum: f32 = raw_widths.iter().sum();
+                        let raw_total = raw_sum + total_gap;
+                        let scale = if raw_total > box_w && raw_sum > 0.0 {
+                            ((box_w - total_gap).max(16.0) / raw_sum).min(1.0)
+                        } else {
+                            1.0
+                        };
+                        let widths: Vec<f32> = raw_widths.iter().map(|bw| bw * scale).collect();
+                        let mut cur_bx = box_rect.min.x + 2.0 * self.zoom;
+
+                        let badge_fill = palette.accent_heading.gamma_multiply(0.14);
+                        let badge_stroke = Stroke::new(
+                            (1.0 * self.zoom).max(0.75),
+                            palette.accent_heading.gamma_multiply(0.45),
+                        );
+                        let badge_fg = palette.accent_heading;
+
+                        for (lbl, bw) in labels.iter().zip(widths.iter().copied()) {
+                            let badge_rect = Rect::from_center_size(
+                                pos2(cur_bx + bw * 0.5, badge_cy),
+                                vec2(bw, badge_h),
+                            );
+                            painter.rect_filled(badge_rect, 3.0 * self.zoom, badge_fill);
+                            painter.rect_stroke(
+                                badge_rect,
+                                3.0 * self.zoom,
+                                badge_stroke,
+                                StrokeKind::Inside,
+                            );
+                            self.draw_fitted_card_text(
+                                painter,
+                                badge_rect,
+                                badge_rect.center(),
+                                lbl,
+                                9.5,
+                                (bw - 4.0 * self.zoom).max(8.0),
+                                badge_fg,
+                            );
+                            cur_bx += bw + gap;
+                        }
+                    } else {
+                        let cat_txt = elem
+                            .fx_func
+                            .as_ref()
+                            .map(|f| f.op.category().label().to_string())
+                            .unwrap_or_else(|| "FX3U FNC".to_string());
+                        painter.with_clip_rect(elem_rect).text(
+                            pos2(box_rect.min.x + 4.0 * self.zoom, badge_cy),
+                            Align2::LEFT_CENTER,
+                            cat_txt,
+                            self.font_mono(9.0),
+                            palette.symbol_subtext,
+                        );
+                    }
                 }
 
                 // Rich Hover Tooltip for FX3U Function Box (only when no validation tooltip)
@@ -5635,95 +5855,43 @@ impl CanvasViewport {
                             let up = trimmed.to_ascii_uppercase();
                             let is_d_reg = up.starts_with('D')
                                 && up.as_bytes().get(1).is_some_and(|b| b.is_ascii_digit());
+                            let user_sym = program.resolve_user_symbol(trimmed);
+                            let special_reg = fxladder_core::lookup_special_register(trimmed);
+                            let tag_suffix = if let Some(sym) = user_sym {
+                                format!(" [{}]", sym)
+                            } else if let Some(sr) = special_reg {
+                                format!(" [{}] — {}", sr.tag, sr.name)
+                            } else {
+                                String::new()
+                            };
                             let line = if sim_active && is_d_reg {
                                 let val = sim.read_word(trimmed);
-                                format!("{}: {} = {} (0x{:04X})", label, trimmed, val, val as u16)
+                                let short_tag = if let Some(sym) = user_sym {
+                                    format!(" [{}]", sym)
+                                } else if let Some(sr) = special_reg {
+                                    format!(" [{}]", sr.tag)
+                                } else {
+                                    String::new()
+                                };
+                                format!(
+                                    "{}: {}{} = {} (0x{:04X})",
+                                    label, trimmed, short_tag, val, val as u16
+                                )
                             } else if let Some(v) = parse_fx_const_operand(trimmed) {
                                 format!("{}: {} (dec {} / 0x{:04X})", label, trimmed, v, v as u16)
                             } else {
-                                format!("{}: {}", label, trimmed)
+                                format!("{}: {}{}", label, trimmed, tag_suffix)
                             };
                             tip_lines.push((line, palette.text_primary, false));
                         }
 
-                        let header_font = FontId::proportional(11.0);
-                        let body_font = FontId::monospace(10.5);
-                        let line_h = 15.0_f32;
-                        let pad_x = 9.0_f32;
-                        let pad_y = 6.0_f32;
-                        let max_line_w = tip_lines
-                            .iter()
-                            .map(|(txt, col, is_hdr)| {
-                                let font = if *is_hdr {
-                                    header_font.clone()
-                                } else {
-                                    body_font.clone()
-                                };
-                                painter
-                                    .layout_no_wrap(txt.clone(), font, *col)
-                                    .size()
-                                    .x
-                            })
-                            .fold(110.0_f32, f32::max)
-                            .min(380.0);
-                        let tip_w = max_line_w + pad_x * 2.0;
-                        let tip_h = tip_lines.len() as f32 * line_h + pad_y * 2.0;
-
-                        let clip = painter.clip_rect();
-                        let bx = (box_rect.center().x - tip_w * 0.5).clamp(
-                            clip.min.x + 6.0,
-                            (clip.max.x - tip_w - 6.0).max(clip.min.x + 6.0),
+                        draw_hover_info_tooltip(
+                            painter,
+                            box_rect,
+                            &tip_lines,
+                            "fx_func_hover_tooltip",
+                            palette,
                         );
-                        let above_y = box_rect.min.y - tip_h - 6.0;
-                        let by = if above_y >= clip.min.y + 6.0 {
-                            above_y
-                        } else {
-                            (box_rect.max.y + 6.0).clamp(
-                                clip.min.y + 6.0,
-                                (clip.max.y - tip_h - 6.0).max(clip.min.y + 6.0),
-                            )
-                        };
-                        let tip_rect = Rect::from_min_size(pos2(bx, by), vec2(tip_w, tip_h));
-                        let tip_painter = painter.ctx().layer_painter(egui::LayerId::new(
-                            egui::Order::Tooltip,
-                            painter.layer_id().id.with("fx_func_hover_tooltip"),
-                        ));
-                        tip_painter.add(
-                            egui::Shadow {
-                                offset: [0, 3],
-                                blur: 10,
-                                spread: 0,
-                                color: Color32::from_black_alpha(if palette.is_light() {
-                                    36
-                                } else {
-                                    115
-                                }),
-                            }
-                            .as_shape(tip_rect, CornerRadius::same(4)),
-                        );
-                        tip_painter.rect_filled(tip_rect, CornerRadius::same(4), palette.card_bg);
-                        tip_painter.rect_stroke(
-                            tip_rect,
-                            CornerRadius::same(4),
-                            Stroke::new(1.0, palette.card_border),
-                            StrokeKind::Inside,
-                        );
-                        let text_clip = tip_rect.shrink(3.0);
-                        for (i, (txt, col, is_hdr)) in tip_lines.iter().enumerate() {
-                            let y = tip_rect.min.y + pad_y + (i as f32 + 0.5) * line_h;
-                            let font = if *is_hdr {
-                                header_font.clone()
-                            } else {
-                                body_font.clone()
-                            };
-                            tip_painter.with_clip_rect(text_clip).text(
-                                pos2(tip_rect.min.x + pad_x, y),
-                                Align2::LEFT_CENTER,
-                                txt,
-                                font,
-                                *col,
-                            );
-                        }
                     }
                 }
             }

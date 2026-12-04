@@ -45,14 +45,60 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
 
+            let connected_info = app.plc_conn.state().connected_info().cloned();
+            let model_title = match &connected_info {
+                Some(info) => format!("{} PLC Diagnostics & Error Codes", info.identity.series_name),
+                None => format!("{} PLC Diagnostics & Error Codes", app.plc_target().mcu_name()),
+            };
+            let header_sub = match &connected_info {
+                Some(info) => {
+                    let wdt_suffix = info
+                        .identity
+                        .watchdog_ms
+                        .map(|ms| format!(" · WDT {} ms", ms))
+                        .unwrap_or_default();
+                    format!(
+                        "{}{} · D8004 (Error Flag) & D8060–D8067 (Error Codes)",
+                        info.identity.short_label(),
+                        wdt_suffix
+                    )
+                }
+                None => {
+                    "Special Data Registers D8004 (Error Flag) & D8060–D8067 (Error Codes)"
+                        .to_string()
+                }
+            };
+
             dialog_style::draw_dialog_header(
                 ui,
                 palette,
                 accent,
                 "DIAGNOSTICS",
-                "FX3U PLC Diagnostics & Error Codes",
-                Some("Special Data Registers D8004 (Error Flag) & D8060–D8067 (Error Codes)"),
+                &model_title,
+                Some(&header_sub),
             );
+
+            if let Some(info) = &connected_info {
+                let wdt_str = info
+                    .identity
+                    .watchdog_ms
+                    .map(|ms| format!("  ·  WDT: {} ms", ms))
+                    .unwrap_or_default();
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "Hardware: {}{}  ·  {}",
+                            info.identity.short_label(),
+                            wdt_str,
+                            info.identity.spec_summary
+                        ))
+                        .monospace()
+                        .size(10.0)
+                        .color(palette.rung_text_dim),
+                    )
+                    .wrap(),
+                );
+            }
 
             // 1. Overall Health Banner
             match app.plc_diagnostics.as_ref() {

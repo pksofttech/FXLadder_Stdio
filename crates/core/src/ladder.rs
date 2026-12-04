@@ -90,6 +90,13 @@ impl FxSeries {
         }
     }
 
+    pub const fn max_special_d_index(self) -> u16 {
+        match self {
+            Self::Fx1n => 8255,
+            Self::Fx3u => 8511,
+        }
+    }
+
     pub const fn max_p_index(self) -> u16 {
         match self {
             Self::Fx1n => 127,
@@ -1148,8 +1155,8 @@ impl LadderProgram {
         }
     }
 
-    /// Resolve symbol for an address: checks GlobalSymbolTable first, then io_mappings.
-    pub fn resolve_symbol(&self, addr: &str) -> Option<&str> {
+    /// Resolve user-defined symbol for an address: checks GlobalSymbolTable first, then io_mappings.
+    pub fn resolve_user_symbol(&self, addr: &str) -> Option<&str> {
         let clean = addr.trim();
         if clean.is_empty() {
             return None;
@@ -1172,6 +1179,13 @@ impl LadderProgram {
             }
         }
         None
+    }
+
+    /// Resolve symbol for an address: checks user-defined symbols (GlobalSymbolTable / io_mappings)
+    /// first, then falls back to built-in FX1N/FX3U special register auto-tags (`M8xxx` / `D8xxx`).
+    pub fn resolve_symbol(&self, addr: &str) -> Option<&str> {
+        self.resolve_user_symbol(addr)
+            .or_else(|| crate::special_regs::special_register_auto_tag(addr))
     }
 
     /// Harvest and synchronize symbols from `io_mappings` and all ladder elements

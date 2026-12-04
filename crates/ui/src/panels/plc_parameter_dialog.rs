@@ -24,6 +24,9 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
     let mut trigger_backup = false;
     let mut trigger_restore = false;
     let mut trigger_reset = false;
+    let mut trigger_baud_changed = false;
+    let mut trigger_reconnect = false;
+    let mut trigger_open_conn = false;
     let mut close_clicked = false;
 
     let validation_res = app.plc_param_draft.validate();
@@ -59,6 +62,51 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                 "PLC Parameter Header",
                 Some("Memory Capacity & Latch Ranges · 0x8000–0x805B (92 bytes)"),
             );
+
+            if let Some(info) = app.plc_conn.state().connected_info().cloned() {
+                dialog_style::dialog_section_card(
+                    ui,
+                    palette,
+                    Some("Detected PLC Hardware (D8000–D8003)"),
+                    |ui| {
+                        let mem_steps = info
+                            .identity
+                            .memory_steps
+                            .map(|s| format!("{} steps", s))
+                            .unwrap_or_else(|| "N/A".to_string());
+                        let wdt = info
+                            .identity
+                            .watchdog_ms
+                            .map(|ms| format!("{} ms", ms))
+                            .unwrap_or_else(|| "N/A".to_string());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "{}  ·  D8001={} ({})  ·  Mem: {} ({})  ·  WDT: {}",
+                                    info.identity.short_label(),
+                                    info.identity.d8001,
+                                    info.model_id_hex,
+                                    mem_steps,
+                                    info.identity.memory_type_label(),
+                                    wdt,
+                                ))
+                                .size(11.0)
+                                .color(palette.text_primary),
+                            )
+                            .wrap(),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&info.identity.spec_summary)
+                                    .monospace()
+                                    .size(10.0)
+                                    .color(palette.rung_text_dim),
+                            )
+                            .wrap(),
+                        );
+                    },
+                );
+            }
 
             // 1. Memory Capacity & Project Title Card
             dialog_style::dialog_section_card(
@@ -96,7 +144,9 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                                         }
                                     });
 
-                                if app.plc_param_draft.memory_capacity_byte() > 0x02 {
+                                if app.plc_target().to_series() == fxladder_core::FxSeries::Fx1n
+                                    && app.plc_param_draft.memory_capacity_byte() > 0x02
+                                {
                                     egui::Frame::NONE
                                         .fill(Color32::from_rgba_unmultiplied(241, 196, 15, 34))
                                         .stroke(Stroke::new(1.0, palette.accent_warn))
@@ -134,6 +184,167 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                             }
                             ui.end_row();
                         });
+                },
+            );
+
+            // 1b. Programming Port (COM1) Baud Rate Card
+            dialog_style::dialog_section_card(
+                ui,
+                palette,
+                Some("Programming Port (COM1) Baud Rate"),
+                |ui| {
+                    egui::Grid::new("fx_param_com1_grid")
+                        .num_columns(2)
+                        .spacing([12.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("COM1 Baud (7E1)")
+                                    .size(11.5)
+                                    .color(palette.text_primary),
+                            );
+                            ui.vertical(|ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    for &b in crate::serial::FX_BAUD_LABELS {
+                                        let hint = crate::serial::baud_rate_hint(
+                                            crate::serial::parse_baud(b),
+                                        );
+                                        if ui
+                                            .selectable_label(
+                                                app.baud_rate == b,
+                                                RichText::new(b).monospace().size(11.0),
+                                            )
+                                            .on_hover_text(format!("{} bps · 7-E-1 ({})", b, hint))
+                                            .clicked()
+                                        {
+                                            app.baud_rate = b.to_string();
+                                            trigger_baud_changed = true;
+                                        }
+                                    }
+                                });
+                                ui.label(
+                                    RichText::new(format!(
+                                        "7-E-1 · {}",
+                                        crate::serial::baud_rate_hint(crate::serial::parse_baud(
+                                            &app.baud_rate
+                                        ))
+                                    ))
+                                    .size(10.0)
+                                    .color(palette.rung_text_dim),
+                                );
+                            });
+                            ui.end_row();
+
+                            ui.label(
+                                RichText::new("Active Link")
+                                    .size(11.5)
+                                    .color(palette.text_primary),
+                            );
+                            let connected_info = app.plc_conn.state().connected_info().cloned();
+                            ui.horizontal_wrapped(|ui| {
+                                if let Some(ref info) = connected_info {
+                                    let sel_baud = crate::serial::parse_baud(&app.baud_rate);
+                                    if sel_baud == info.baud {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "● {} @ {} 7E1",
+                                                info.port, info.baud
+                                            ))
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(palette.accent_ok),
+                                        );
+                                    } else {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "● {} @ {} → {} 7E1",
+                                                info.port, info.baud, sel_baud
+                                            ))
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(palette.accent_warn),
+                                        );
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("Apply & Reconnect")
+                                                        .size(10.5)
+                                                        .strong(),
+                                                )
+                                                .corner_radius(CornerRadius::same(4)),
+                                            )
+                                            .clicked()
+                                        {
+                                            trigger_reconnect = true;
+                                        }
+                                    }
+                                } else {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "○ Disconnected · {} @ {} 7E1",
+                                            app.com_port_display(),
+                                            app.baud_rate
+                                        ))
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(palette.rung_text_dim),
+                                    );
+                                    if ui.small_button("Connection Setup...").clicked() {
+                                        trigger_open_conn = true;
+                                    }
+                                }
+                            });
+                            ui.end_row();
+
+                            if connected_info.is_some() {
+                                let d8120 = app
+                                    .doc
+                                    .simulator
+                                    .registers
+                                    .get("D8120")
+                                    .copied()
+                                    .map(|v| v as u16);
+                                let d8121 = app
+                                    .doc
+                                    .simulator
+                                    .registers
+                                    .get("D8121")
+                                    .copied()
+                                    .map(|v| v as u16);
+                                if let Some(fmt) = d8120 {
+                                    ui.label(
+                                        RichText::new("CH1 Comm (D8120)")
+                                            .size(11.5)
+                                            .color(palette.text_primary),
+                                    );
+                                    let stn_suffix = d8121
+                                        .filter(|&s| s > 0)
+                                        .map(|s| format!(" · Station {}", s))
+                                        .unwrap_or_default();
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "0x{:04X} ({}){}",
+                                            fmt,
+                                            crate::serial::decode_fx_comm_format(fmt),
+                                            stn_suffix
+                                        ))
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(palette.text_primary),
+                                    );
+                                    ui.end_row();
+                                }
+                            }
+                        });
+
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(
+                            "Programming Port baud rate is stored in uPLC Studio settings (separate from the 92-byte 0x8000–0x805B Flash header).",
+                        )
+                        .size(10.0)
+                        .color(palette.rung_text_dim),
+                    );
                 },
             );
 
@@ -533,5 +744,17 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
 
     if trigger_write {
         app.execute_write_plc_parameter(false);
+    }
+
+    if trigger_baud_changed {
+        app.save_settings();
+    }
+
+    if trigger_reconnect {
+        app.connect_plc();
+    }
+
+    if trigger_open_conn {
+        app.open_plc_connection_dialog();
     }
 }

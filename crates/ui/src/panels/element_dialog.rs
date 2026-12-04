@@ -128,10 +128,23 @@ impl ElementConfigModal {
                                 );
                                 if resp.changed() {
                                     self.draft.name = self.draft.name.to_ascii_uppercase();
-                                    // Auto-resolve symbol from Global Symbol Table if present
-                                    if let Some(sym) = doc.resolve_symbol_for_address(&self.draft.name) {
-                                        if !sym.is_empty() {
-                                            self.draft.symbol = sym;
+                                    // Auto-resolve symbol from Special Register table or Global Symbol Table
+                                    if self.draft.element_type != TypeTag::FxFunc {
+                                        if let Some(sr) =
+                                            fxladder_core::lookup_special_register(&self.draft.name)
+                                        {
+                                            self.draft.symbol = sr.tag.to_string();
+                                        } else if let Some(sym) =
+                                            doc.resolve_symbol_for_address(&self.draft.name)
+                                        {
+                                            if !sym.is_empty() {
+                                                self.draft.symbol = sym;
+                                            }
+                                        } else if fxladder_core::FX_SPECIAL_REGISTERS
+                                            .iter()
+                                            .any(|s| s.tag == self.draft.symbol)
+                                        {
+                                            self.draft.symbol.clear();
                                         }
                                     }
                                 }
@@ -177,11 +190,140 @@ impl ElementConfigModal {
 
                             ui.label(RichText::new("Symbol").color(palette.rung_text_dim));
                             let sym_w = (ui.available_width() - 4.0).max(200.0);
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.draft.symbol)
-                                    .hint_text("e.g. START_PB, MOTOR_RUN")
-                                    .desired_width(sym_w),
-                            );
+                            let is_fx_func = self.draft.element_type == TypeTag::FxFunc;
+                            let special_reg =
+                                fxladder_core::lookup_special_register(&self.draft.name);
+                            if is_fx_func {
+                                let mut sr_ops: Vec<&'static fxladder_core::SpecialRegisterInfo> =
+                                    Vec::new();
+                                if let Some(ref fx) = self.draft.fx_func {
+                                    for arg in fx.active_args() {
+                                        if let Some(sr) =
+                                            fxladder_core::lookup_special_register(arg.trim())
+                                        {
+                                            if !sr_ops
+                                                .iter()
+                                                .any(|existing| existing.address == sr.address)
+                                            {
+                                                sr_ops.push(sr);
+                                            }
+                                        }
+                                    }
+                                }
+                                let resp = egui::Frame::new()
+                                    .fill(palette.pill_bg)
+                                    .stroke(Stroke::new(1.0, palette.card_border))
+                                    .corner_radius(CornerRadius::same(4))
+                                    .inner_margin(egui::Margin::symmetric(8, 4))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width((sym_w - 16.0).max(160.0));
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            if !sr_ops.is_empty() {
+                                                ui.label(
+                                                    RichText::new("AUTO")
+                                                        .small()
+                                                        .strong()
+                                                        .color(palette.rung_text_dim),
+                                                );
+                                                let summary = sr_ops
+                                                    .iter()
+                                                    .map(|sr| format!("{}:{}", sr.address, sr.tag))
+                                                    .collect::<Vec<_>>()
+                                                    .join(" · ");
+                                                ui.label(
+                                                    RichText::new(summary)
+                                                        .monospace()
+                                                        .strong()
+                                                        .color(palette.text_primary),
+                                                );
+                                            } else {
+                                                let mnemonic = self
+                                                    .draft
+                                                    .fx_func
+                                                    .as_ref()
+                                                    .map(|f| f.op.mnemonic())
+                                                    .unwrap_or(self.draft.symbol.as_str());
+                                                ui.label(
+                                                    RichText::new("FNC")
+                                                        .small()
+                                                        .strong()
+                                                        .color(palette.rung_text_dim),
+                                                );
+                                                ui.label(
+                                                    RichText::new(mnemonic)
+                                                        .monospace()
+                                                        .strong()
+                                                        .color(palette.text_primary),
+                                                );
+                                            }
+                                        });
+                                    })
+                                    .response;
+                                if !sr_ops.is_empty() {
+                                    let hover = sr_ops
+                                        .iter()
+                                        .map(|sr| {
+                                            format!(
+                                                "{} [{}] — {}\n{}",
+                                                sr.address, sr.tag, sr.name, sr.description
+                                            )
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join("\n\n");
+                                    resp.on_hover_text(hover);
+                                } else {
+                                    resp.on_hover_text(
+                                        "Instruction mnemonic is fixed by the selected FX3U function.",
+                                    );
+                                }
+                            } else if let Some(sr) = special_reg {
+                                if self.draft.symbol != sr.tag {
+                                    self.draft.symbol = sr.tag.to_string();
+                                }
+                                egui::Frame::new()
+                                    .fill(palette.accent_heading.gamma_multiply(0.10))
+                                    .stroke(Stroke::new(
+                                        1.0,
+                                        palette.accent_heading.gamma_multiply(0.45),
+                                    ))
+                                    .corner_radius(CornerRadius::same(4))
+                                    .inner_margin(egui::Margin::symmetric(8, 4))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width((sym_w - 16.0).max(160.0));
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            ui.label(
+                                                RichText::new("SYSTEM")
+                                                    .small()
+                                                    .strong()
+                                                    .color(palette.accent_heading),
+                                            );
+                                            ui.label(
+                                                RichText::new(sr.tag)
+                                                    .monospace()
+                                                    .strong()
+                                                    .color(palette.text_primary),
+                                            );
+                                            ui.label(
+                                                RichText::new(format!("· {}", sr.name))
+                                                    .small()
+                                                    .color(palette.rung_text_dim),
+                                            );
+                                        });
+                                    })
+                                    .response
+                                    .on_hover_text(format!(
+                                        "{} [{}] — {}\n{}\nSystem tag is fixed automatically. Use Remark below for local notes.",
+                                        sr.address, sr.tag, sr.name, sr.description
+                                    ));
+                            } else {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.draft.symbol)
+                                        .hint_text("e.g. START_PB, MOTOR_RUN")
+                                        .desired_width(sym_w),
+                                );
+                            }
                             ui.end_row();
                         });
 
@@ -206,17 +348,41 @@ impl ElementConfigModal {
                     .find(|a| is_retain_address(a))
                     .cloned();
 
+                    let is_fx_func = self.draft.element_type == TypeTag::FxFunc;
+                    let special_reg = fxladder_core::lookup_special_register(&self.draft.name);
+                    let show_special_strip = is_fx_func && special_reg.is_some();
                     let usages = doc.find_address_usages(&self.draft.name);
                     let has_refs = usages.len() > 1;
-                    let has_conflict = doc
-                        .program
-                        .symbols
-                        .is_symbol_taken_by_other(&self.draft.symbol, &self.draft.name);
+                    let has_conflict = !is_fx_func
+                        && special_reg.is_none()
+                        && doc
+                            .program
+                            .symbols
+                            .is_symbol_taken_by_other(&self.draft.symbol, &self.draft.name);
 
-                    if hw_pin.is_some() || retain_addr.is_some() || has_refs || has_conflict {
+                    if hw_pin.is_some()
+                        || retain_addr.is_some()
+                        || show_special_strip
+                        || has_refs
+                        || has_conflict
+                    {
                         ui.add_space(6.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
+                            if show_special_strip {
+                                if let Some(sr) = special_reg {
+                                    ui.label(
+                                        RichText::new(format!("SPECIAL: {} — {}", sr.tag, sr.name))
+                                            .small()
+                                            .strong()
+                                            .color(palette.accent_heading)
+                                            .background_color(
+                                                palette.accent_heading.gamma_multiply(0.14),
+                                            ),
+                                    )
+                                    .on_hover_text(sr.description);
+                                }
+                            }
                             if let Some(pin_text) = hw_pin {
                                 ui.label(
                                     RichText::new(pin_text)
@@ -490,22 +656,62 @@ impl ElementConfigModal {
                                 .show(ui, |ui| {
                                     for idx in 0..arity {
                                         ui.label(RichText::new(labels[idx]).size(11.5));
-                                        if ui
-                                            .add(
-                                                egui::TextEdit::singleline(&mut fx.args[idx])
-                                                    .hint_text(defs[idx])
-                                                    .font(egui::TextStyle::Monospace)
-                                                    .desired_width(140.0),
-                                            )
-                                            .changed()
-                                        {
-                                            fx.args[idx] = fx.args[idx].to_ascii_uppercase();
-                                            if idx == primary_idx {
-                                                let d = fx.args[idx].trim().to_string();
-                                                self.draft.name = d.clone();
-                                                self.draft.target_reg = d;
+                                        ui.horizontal(|ui| {
+                                            if ui
+                                                .add(
+                                                    egui::TextEdit::singleline(&mut fx.args[idx])
+                                                        .hint_text(defs[idx])
+                                                        .font(egui::TextStyle::Monospace)
+                                                        .desired_width(140.0),
+                                                )
+                                                .changed()
+                                            {
+                                                fx.args[idx] = fx.args[idx].to_ascii_uppercase();
+                                                if idx == primary_idx {
+                                                    let d = fx.args[idx].trim().to_string();
+                                                    self.draft.name = d.clone();
+                                                    self.draft.target_reg = d;
+                                                }
                                             }
-                                        }
+                                            let trimmed_arg = fx.args[idx].trim();
+                                            if let Some(tag) =
+                                                doc.resolve_symbol_for_address(trimmed_arg)
+                                            {
+                                                let pill_resp = egui::Frame::new()
+                                                    .fill(
+                                                        palette
+                                                            .accent_heading
+                                                            .gamma_multiply(0.14),
+                                                    )
+                                                    .stroke(Stroke::new(
+                                                        1.0,
+                                                        palette
+                                                            .accent_heading
+                                                            .gamma_multiply(0.5),
+                                                    ))
+                                                    .corner_radius(CornerRadius::same(3))
+                                                    .inner_margin(egui::Margin::symmetric(5, 1))
+                                                    .show(ui, |ui| {
+                                                        ui.label(
+                                                            RichText::new(&tag)
+                                                                .monospace()
+                                                                .small()
+                                                                .strong()
+                                                                .color(palette.accent_heading),
+                                                        );
+                                                    });
+                                                if let Some(sr) =
+                                                    fxladder_core::lookup_special_register(
+                                                        trimmed_arg,
+                                                    )
+                                                {
+                                                    pill_resp.response.on_hover_text(format!(
+                                                        "{} ({}) — {}",
+                                                        sr.address, sr.name, sr.description
+                                                    ));
+                                                }
+                                            }
+                                        });
                                         ui.end_row();
                                     }
                                 });
@@ -650,17 +856,30 @@ impl ElementConfigModal {
             let clean_name = self.draft.name.trim().replace(' ', "_");
             let clean_symbol = self.draft.symbol.trim().to_string();
 
+            let special_reg = if self.draft.element_type != TypeTag::FxFunc {
+                fxladder_core::lookup_special_register(&clean_name)
+            } else {
+                None
+            };
+
             if let Some(target) = doc.element_by_id_mut(self.target_id) {
                 let mut updated = self.draft.clone();
                 if !clean_name.is_empty() {
                     updated.name = clean_name.clone();
                 }
-                updated.symbol = clean_symbol.clone();
+                if let Some(sr) = special_reg {
+                    updated.symbol = sr.tag.to_string();
+                } else {
+                    updated.symbol = clean_symbol.clone();
+                }
                 *target = updated;
             }
 
             // Global Symbol Table (Single Source of Truth) update & cascade propagate to all elements with this address
-            if !clean_name.is_empty() && self.draft.element_type != TypeTag::FxFunc {
+            if !clean_name.is_empty()
+                && self.draft.element_type != TypeTag::FxFunc
+                && special_reg.is_none()
+            {
                 doc.set_global_symbol(&clean_name, &clean_symbol, Some(&self.draft.comment));
             }
 

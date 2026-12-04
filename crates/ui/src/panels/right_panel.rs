@@ -484,6 +484,8 @@ fn render_element_inspector(
                 None
             };
 
+            let mut addr_auto_resolve: Option<String> = None;
+
             if app.doc.selected_element_ids.len() > 1 {
                 // Multi-Element Selection Mode
                 rp_card(palette).show(ui, |ui| {
@@ -604,16 +606,155 @@ fn render_element_inspector(
                             );
                             if resp.changed() {
                                 elem.name = elem.name.to_ascii_uppercase();
+                                if elem.element_type != TypeTag::FxFunc {
+                                    if let Some(sr) =
+                                        fxladder_core::lookup_special_register(&elem.name)
+                                    {
+                                        elem.symbol = sr.tag.to_string();
+                                    } else {
+                                        if fxladder_core::FX_SPECIAL_REGISTERS
+                                            .iter()
+                                            .any(|s| s.tag == elem.symbol)
+                                        {
+                                            elem.symbol.clear();
+                                        }
+                                        addr_auto_resolve = Some(elem.name.clone());
+                                    }
+                                }
                             }
                             ui.end_row();
 
                             ui.label(RichText::new("Symbol:").color(palette.text_primary));
                             let field_w = (ui.available_width() - 4.0).max(115.0);
-                            ui.add(
-                                egui::TextEdit::singleline(&mut elem.symbol)
-                                    .hint_text("e.g. START_PB")
-                                    .desired_width(field_w)
-                            );
+                            let is_fx_func = elem.element_type == TypeTag::FxFunc;
+                            let special_reg = fxladder_core::lookup_special_register(&elem.name);
+                            if is_fx_func {
+                                let mut sr_ops: Vec<&'static fxladder_core::SpecialRegisterInfo> =
+                                    Vec::new();
+                                if let Some(ref fx) = elem.fx_func {
+                                    for arg in fx.active_args() {
+                                        if let Some(sr) =
+                                            fxladder_core::lookup_special_register(arg.trim())
+                                        {
+                                            if !sr_ops
+                                                .iter()
+                                                .any(|existing| existing.address == sr.address)
+                                            {
+                                                sr_ops.push(sr);
+                                            }
+                                        }
+                                    }
+                                }
+                                let resp = egui::Frame::new()
+                                    .fill(palette.pill_bg)
+                                    .stroke(Stroke::new(1.0, palette.card_border))
+                                    .corner_radius(CornerRadius::same(4))
+                                    .inner_margin(egui::Margin::symmetric(6, 3))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width((field_w - 12.0).max(95.0));
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 5.0;
+                                            if !sr_ops.is_empty() {
+                                                ui.label(
+                                                    RichText::new("AUTO")
+                                                        .small()
+                                                        .strong()
+                                                        .color(palette.rung_text_dim),
+                                                );
+                                                let summary = sr_ops
+                                                    .iter()
+                                                    .map(|sr| format!("{}:{}", sr.address, sr.tag))
+                                                    .collect::<Vec<_>>()
+                                                    .join(" · ");
+                                                ui.label(
+                                                    RichText::new(summary)
+                                                        .monospace()
+                                                        .small()
+                                                        .strong()
+                                                        .color(palette.text_primary),
+                                                );
+                                            } else {
+                                                let mnemonic = elem
+                                                    .fx_func
+                                                    .as_ref()
+                                                    .map(|f| f.op.mnemonic())
+                                                    .unwrap_or(elem.symbol.as_str());
+                                                ui.label(
+                                                    RichText::new("FNC")
+                                                        .small()
+                                                        .strong()
+                                                        .color(palette.rung_text_dim),
+                                                );
+                                                ui.label(
+                                                    RichText::new(mnemonic)
+                                                        .monospace()
+                                                        .small()
+                                                        .strong()
+                                                        .color(palette.text_primary),
+                                                );
+                                            }
+                                        });
+                                    })
+                                    .response;
+                                if !sr_ops.is_empty() {
+                                    let hover = sr_ops
+                                        .iter()
+                                        .map(|sr| {
+                                            format!(
+                                                "{} ({}) — {}",
+                                                sr.address, sr.name, sr.description
+                                            )
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join("\n");
+                                    resp.on_hover_text(hover);
+                                } else {
+                                    resp.on_hover_text(
+                                        "Instruction mnemonic is fixed by the selected FX3U function.",
+                                    );
+                                }
+                            } else if let Some(sr) = special_reg {
+                                if elem.symbol != sr.tag {
+                                    elem.symbol = sr.tag.to_string();
+                                }
+                                egui::Frame::new()
+                                    .fill(palette.accent_heading.gamma_multiply(0.10))
+                                    .stroke(Stroke::new(
+                                        1.0,
+                                        palette.accent_heading.gamma_multiply(0.45),
+                                    ))
+                                    .corner_radius(CornerRadius::same(4))
+                                    .inner_margin(egui::Margin::symmetric(6, 3))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width((field_w - 12.0).max(95.0));
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 5.0;
+                                            ui.label(
+                                                RichText::new("SYS")
+                                                    .small()
+                                                    .strong()
+                                                    .color(palette.accent_heading),
+                                            );
+                                            ui.label(
+                                                RichText::new(sr.tag)
+                                                    .monospace()
+                                                    .strong()
+                                                    .color(palette.text_primary),
+                                            );
+                                        });
+                                    })
+                                    .response
+                                    .on_hover_text(format!(
+                                        "{} ({}) — {}\nSystem tag is fixed automatically. Edit Remark for local notes.",
+                                        sr.address, sr.name, sr.description
+                                    ));
+                            } else {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut elem.symbol)
+                                        .hint_text("e.g. START_PB")
+                                        .desired_width(field_w),
+                                );
+                            }
                             ui.end_row();
 
                             ui.label(RichText::new("Remark:").color(palette.text_primary));
@@ -870,22 +1011,58 @@ fn render_element_inspector(
                                                 .small()
                                                 .color(palette.text_primary),
                                         );
-                                        if ui
-                                            .add(
-                                                egui::TextEdit::singleline(&mut fx.args[idx])
-                                                    .hint_text(defs[idx])
-                                                    .font(egui::TextStyle::Monospace)
-                                                    .desired_width(110.0),
-                                            )
-                                            .changed()
-                                        {
-                                            fx.args[idx] = fx.args[idx].to_ascii_uppercase();
-                                            if idx == primary_idx {
-                                                let d = fx.args[idx].trim().to_string();
-                                                elem.name = d.clone();
-                                                elem.target_reg = d;
+                                        ui.horizontal(|ui| {
+                                            if ui
+                                                .add(
+                                                    egui::TextEdit::singleline(&mut fx.args[idx])
+                                                        .hint_text(defs[idx])
+                                                        .font(egui::TextStyle::Monospace)
+                                                        .desired_width(110.0),
+                                                )
+                                                .changed()
+                                            {
+                                                fx.args[idx] = fx.args[idx].to_ascii_uppercase();
+                                                if idx == primary_idx {
+                                                    let d = fx.args[idx].trim().to_string();
+                                                    elem.name = d.clone();
+                                                    elem.target_reg = d;
+                                                }
                                             }
-                                        }
+                                            if let Some(sr) =
+                                                fxladder_core::lookup_special_register(
+                                                    fx.args[idx].trim(),
+                                                )
+                                            {
+                                                egui::Frame::new()
+                                                    .fill(
+                                                        palette
+                                                            .accent_heading
+                                                            .gamma_multiply(0.14),
+                                                    )
+                                                    .stroke(Stroke::new(
+                                                        1.0,
+                                                        palette
+                                                            .accent_heading
+                                                            .gamma_multiply(0.5),
+                                                    ))
+                                                    .corner_radius(CornerRadius::same(3))
+                                                    .inner_margin(egui::Margin::symmetric(4, 1))
+                                                    .show(ui, |ui| {
+                                                        ui.label(
+                                                            RichText::new(sr.tag)
+                                                                .monospace()
+                                                                .small()
+                                                                .strong()
+                                                                .color(palette.accent_heading),
+                                                        );
+                                                    })
+                                                    .response
+                                                    .on_hover_text(format!(
+                                                        "{} ({}) — {}",
+                                                        sr.address, sr.name, sr.description
+                                                    ));
+                                            }
+                                        });
                                         ui.end_row();
                                     }
                                 });
@@ -1106,12 +1283,18 @@ fn render_element_inspector(
             }
             if let Some((addr, sym)) = quick_assign {
                 app.doc.push_undo_snapshot();
+                let is_special = fxladder_core::lookup_special_register(&addr).is_some();
+                let effective_sym = fxladder_core::lookup_special_register(&addr)
+                    .map(|sr| sr.tag.to_string())
+                    .unwrap_or(sym);
                 if let Some(elem) = app.doc.selected_element_mut() {
                     elem.name = addr.clone();
-                    elem.symbol = sym.clone();
+                    elem.symbol = effective_sym.clone();
                     app.doc.is_dirty = true;
                 }
-                app.doc.set_global_symbol(&addr, &sym, None);
+                if !is_special {
+                    app.doc.set_global_symbol(&addr, &effective_sym, None);
+                }
             }
             if let Some(val) = set_preset {
                 app.doc.push_undo_snapshot();
@@ -1136,12 +1319,33 @@ fn render_element_inspector(
                 app.open_config_for_selected();
             }
 
+            let did_addr_auto_resolve = addr_auto_resolve.is_some();
+            if let Some(new_addr) = addr_auto_resolve {
+                let resolved = app.doc.resolve_symbol_for_address(&new_addr);
+                if let Some(sym) = resolved {
+                    if !sym.is_empty() {
+                        if let Some(elem) = app.doc.selected_element_mut() {
+                            elem.symbol = sym;
+                        }
+                    }
+                }
+            }
+
             // Detect any inline DragValue / TextEdit changes to active element or network comment
             if let Some(ref init_el) = initial_elem {
                 let sym_diff = if let Some(curr_el) = app.doc.selected_element() {
                     if curr_el != init_el {
-                        let diff = if curr_el.symbol != init_el.symbol || curr_el.name != init_el.name {
-                            Some((curr_el.name.clone(), curr_el.symbol.clone(), curr_el.comment.clone()))
+                        let diff = if curr_el.element_type != TypeTag::FxFunc
+                            && !did_addr_auto_resolve
+                            && fxladder_core::lookup_special_register(&curr_el.name).is_none()
+                            && (curr_el.symbol != init_el.symbol
+                                || curr_el.comment != init_el.comment)
+                        {
+                            Some((
+                                curr_el.name.clone(),
+                                curr_el.symbol.clone(),
+                                curr_el.comment.clone(),
+                            ))
                         } else {
                             None
                         };
@@ -1971,167 +2175,29 @@ fn render_io_ports(ui: &mut Ui, app: &mut CanvasApp, palette: ThemePalette, _sim
 // TAB 3: SPECIAL REGISTERS & SYSTEM RELAYS (M8000+ / D8000+)
 // =============================================================================
 #[derive(Clone, Copy)]
-struct SpecialRegisterDef {
+struct SpecialRegisterCardItem {
     addr: &'static str,
+    tag: &'static str,
     name: &'static str,
-    category_id: u8, // 1: Flags, 2: Clocks, 3: Diagnostics, 4: Registers, 5: Latch
+    category_id: u8, // 1: Flags, 2: Clocks, 3: Diagnostics, 4: System, 5: Latch, 6: RTC, 7: Serial, 8: Motion
     desc: &'static str,
     is_bit: bool,
     default_hint: &'static str,
 }
 
-const SPECIAL_REGISTERS: &[SpecialRegisterDef] = &[
-    // Flags (M8000..M8002)
-    SpecialRegisterDef {
-        addr: "M8000",
-        name: "Always ON",
-        category_id: 1,
-        desc: "Continuously energized contact (PLC RUN status monitor / power rail)",
-        is_bit: true,
-        default_hint: "TRUE (1)",
-    },
-    SpecialRegisterDef {
-        addr: "M8001",
-        name: "Always OFF",
-        category_id: 1,
-        desc: "Continuously de-energized contact (Inverted RUN / disconnect rung)",
-        is_bit: true,
-        default_hint: "FALSE (0)",
-    },
-    SpecialRegisterDef {
-        addr: "M8002",
-        name: "First Scan Pulse",
-        category_id: 1,
-        desc: "Initial pulse: ON for exactly 1 scan cycle on STOP->RUN transition",
-        is_bit: true,
-        default_hint: "Pulse (Scan #1)",
-    },
-    // Clock Pulses (M8011..M8014)
-    SpecialRegisterDef {
-        addr: "M8011",
-        name: "10ms Clock Pulse",
-        category_id: 2,
-        desc: "10ms period oscillator (5ms ON / 5ms OFF, 100 Hz square wave)",
-        is_bit: true,
-        default_hint: "100 Hz Clock",
-    },
-    SpecialRegisterDef {
-        addr: "M8012",
-        name: "100ms Clock Pulse",
-        category_id: 2,
-        desc: "100ms period oscillator (50ms ON / 50ms OFF, 10 Hz square wave)",
-        is_bit: true,
-        default_hint: "10 Hz Clock",
-    },
-    SpecialRegisterDef {
-        addr: "M8013",
-        name: "1s Clock Pulse",
-        category_id: 2,
-        desc: "1s period blinker (0.5s ON / 0.5s OFF, 1 Hz) for alarms & indicators",
-        is_bit: true,
-        default_hint: "1 Hz Blinker",
-    },
-    SpecialRegisterDef {
-        addr: "M8014",
-        name: "1min Clock Pulse",
-        category_id: 2,
-        desc: "1 minute period clock (30s ON / 30s OFF) for logging & telemetry",
-        is_bit: true,
-        default_hint: "1 min Clock",
-    },
-    // Diagnostics (M8004, M8020)
-    SpecialRegisterDef {
-        addr: "M8004",
-        name: "System Error",
-        category_id: 3,
-        desc: "Hardware or execution runtime error flag",
-        is_bit: true,
-        default_hint: "0 (OK)",
-    },
-    SpecialRegisterDef {
-        addr: "M8020",
-        name: "Zero Flag",
-        category_id: 3,
-        desc: "Zero result flag for ADD/SUB/SFWR/SFRD instructions",
-        is_bit: true,
-        default_hint: "0 (OK)",
-    },
-    // Special Registers (D8000..D8012)
-    SpecialRegisterDef {
-        addr: "D8000",
-        name: "Watchdog Preset",
-        category_id: 4,
-        desc: "Max scan execution duration in ms before Watchdog trip (Default: 100 ms)",
-        is_bit: false,
-        default_hint: "100 ms",
-    },
-    SpecialRegisterDef {
-        addr: "D8010",
-        name: "Current Scan Time",
-        category_id: 4,
-        desc: "Execution duration of the most recent PLC scan cycle in microseconds",
-        is_bit: false,
-        default_hint: "Dynamic (µs)",
-    },
-    SpecialRegisterDef {
-        addr: "D8011",
-        name: "Min Scan Time",
-        category_id: 4,
-        desc: "Minimum recorded scan cycle execution time in microseconds",
-        is_bit: false,
-        default_hint: "Dynamic (µs)",
-    },
-    SpecialRegisterDef {
-        addr: "D8012",
-        name: "Max Scan Time",
-        category_id: 4,
-        desc: "Peak recorded scan cycle execution time in microseconds",
-        is_bit: false,
-        default_hint: "Dynamic (µs)",
-    },
-    SpecialRegisterDef {
-        addr: "D8004",
-        name: "Scan Counter (Low)",
-        category_id: 4,
-        desc: "Lower 16 bits of total PLC scan cycles executed since boot",
-        is_bit: false,
-        default_hint: "Low Word",
-    },
-    SpecialRegisterDef {
-        addr: "D8005",
-        name: "Scan Counter (High)",
-        category_id: 4,
-        desc: "Upper 16 bits of total PLC scan cycles executed since boot",
-        is_bit: false,
-        default_hint: "High Word",
-    },
-    SpecialRegisterDef {
-        addr: "D8006",
-        name: "CPU Temperature",
-        category_id: 3,
-        desc: "MCU on-chip junction temperature in 0.1 °C units (e.g. 265 = 26.5 °C)",
-        is_bit: false,
-        default_hint: "0.1 °C",
-    },
-    SpecialRegisterDef {
-        addr: "D8007",
-        name: "RETAIN Save Count",
-        category_id: 5,
-        desc: "Number of times the RETAIN area (M64..M95, D96..D127) has been written",
-        is_bit: false,
-        default_hint: "Saves",
-    },
-    // Retentive Memory Ranges
-    SpecialRegisterDef {
+const RETAIN_RANGE_CARDS: &[SpecialRegisterCardItem] = &[
+    SpecialRegisterCardItem {
         addr: "M64..M95",
+        tag: "RETAIN_M",
         name: "Latch Bit Relays",
         category_id: 5,
         desc: "32 RETAIN Bit Relays preserved across STOP/RUN cycles",
         is_bit: true,
         default_hint: "Retentive",
     },
-    SpecialRegisterDef {
+    SpecialRegisterCardItem {
         addr: "D96..D127",
+        tag: "RETAIN_D",
         name: "Latch Word Registers",
         category_id: 5,
         desc: "32 RETAIN Word Registers preserved across STOP/RUN cycles",
@@ -2276,8 +2342,11 @@ fn render_special_registers(
                         (1u8, "Flags"),
                         (2u8, "Clocks"),
                         (3u8, "Diag"),
-                        (4u8, "Registers"),
+                        (4u8, "System"),
                         (5u8, "Latch"),
+                        (6u8, "RTC"),
+                        (7u8, "Serial"),
+                        (8u8, "Motion"),
                     ] {
                         if ui
                             .selectable_label(app.special_reg_filter_cat == cat_id, RichText::new(lbl).small())
@@ -2292,7 +2361,7 @@ fn render_special_registers(
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut app.special_reg_filter_text)
-                            .hint_text("Filter M8000, M8013, D8000, Scan...")
+                            .hint_text("Filter M8000, RTC_SEC, D8120, Scan...")
                             .desired_width(ui.available_width() - 28.0),
                     );
                     if !app.special_reg_filter_text.is_empty() {
@@ -2314,17 +2383,28 @@ fn render_special_registers(
             let query = app.special_reg_filter_text.trim().to_uppercase();
             let cat_filter = app.special_reg_filter_cat;
 
-            let filtered_items: Vec<&SpecialRegisterDef> = SPECIAL_REGISTERS
+            let filtered_items: Vec<SpecialRegisterCardItem> = fxladder_core::FX_SPECIAL_REGISTERS
                 .iter()
+                .map(|sr| SpecialRegisterCardItem {
+                    addr: sr.address,
+                    tag: sr.tag,
+                    name: sr.name,
+                    category_id: sr.category.filter_id(),
+                    desc: sr.description,
+                    is_bit: sr.is_bit,
+                    default_hint: sr.default_hint,
+                })
+                .chain(RETAIN_RANGE_CARDS.iter().copied())
                 .filter(|item| {
                     if cat_filter != 0 && item.category_id != cat_filter {
                         return false;
                     }
                     if !query.is_empty() {
                         let match_addr = item.addr.to_uppercase().contains(&query);
+                        let match_tag = item.tag.to_uppercase().contains(&query);
                         let match_name = item.name.to_uppercase().contains(&query);
                         let match_desc = item.desc.to_uppercase().contains(&query);
-                        if !match_addr && !match_name && !match_desc {
+                        if !match_addr && !match_tag && !match_name && !match_desc {
                             return false;
                         }
                     }
@@ -2352,7 +2432,7 @@ fn render_special_registers(
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
 
-                            // Row 1: FX3U Address Badge + Name + Live Value
+                            // Row 1: FX3U Address Badge + Short PLC Tag Pill + Name + Live Value
                             ui.horizontal(|ui| {
                                 let badge_color = if item.is_bit {
                                     palette.accent_ok
@@ -2366,6 +2446,21 @@ fn render_special_registers(
                                     .inner_margin(egui::Margin::symmetric(4, 1))
                                     .show(ui, |ui| {
                                         ui.label(RichText::new(item.addr).monospace().small().strong().color(badge_color));
+                                    });
+
+                                egui::Frame::new()
+                                    .fill(palette.pill_bg)
+                                    .stroke(Stroke::new(1.0, palette.card_border.gamma_multiply(0.8)))
+                                    .corner_radius(CornerRadius::same(3))
+                                    .inner_margin(egui::Margin::symmetric(4, 1))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(item.tag)
+                                                .monospace()
+                                                .size(10.0)
+                                                .strong()
+                                                .color(palette.text_primary),
+                                        );
                                     });
 
                                 ui.label(RichText::new(item.name).strong().small().color(palette.text_primary));
@@ -2596,8 +2691,49 @@ fn render_special_registers(
 
     // Apply any pending address assignment to selected element
     if let Some(addr) = assign_address {
+        app.doc.push_undo_snapshot();
+        let auto_tag = app.doc.resolve_symbol_for_address(&addr);
+        let sr_info = fxladder_core::lookup_special_register(&addr);
         if let Some(elem) = app.doc.selected_element_mut() {
-            elem.name = addr;
+            if elem.element_type == TypeTag::FxFunc {
+                if let Some(ref mut fx) = elem.fx_func {
+                    let arity = fx.op.arity();
+                    let primary_idx = fx.op.primary_dest_arg_index();
+                    let target_slot = if arity == 1 {
+                        0
+                    } else if arity >= 2
+                        && sr_info.is_some_and(|s| s.is_writable_config)
+                        && !matches!(
+                            fx.op,
+                            FxFuncOp::Cmp
+                                | FxFuncOp::Dcmp
+                                | FxFuncOp::Zcp
+                                | FxFuncOp::CmpEq
+                                | FxFuncOp::CmpGt
+                                | FxFuncOp::CmpLt
+                                | FxFuncOp::CmpNe
+                                | FxFuncOp::CmpLe
+                                | FxFuncOp::CmpGe
+                        )
+                    {
+                        primary_idx
+                    } else {
+                        0
+                    };
+                    if target_slot < fx.args.len() {
+                        fx.args[target_slot] = addr.clone();
+                    }
+                    if target_slot == primary_idx {
+                        elem.name = addr.clone();
+                        elem.target_reg = addr;
+                    }
+                }
+            } else {
+                elem.name = addr;
+                if let Some(tag) = auto_tag {
+                    elem.symbol = tag;
+                }
+            }
             app.doc.is_dirty = true;
         }
     }

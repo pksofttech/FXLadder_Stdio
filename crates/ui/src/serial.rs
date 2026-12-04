@@ -19,6 +19,52 @@ pub const FX_BAUD_RATES: &[u32] = &[38_400, 9_600, 19_200, 57_600, 115_200];
 /// Baud rate labels shown in serial ComboBoxes.
 pub const FX_BAUD_LABELS: &[&str] = &["9600", "19200", "38400", "57600", "115200"];
 
+/// Human-readable hint describing typical Mitsubishi FX usage for a baud rate.
+pub fn baud_rate_hint(baud: u32) -> &'static str {
+    match baud {
+        9_600 => "Classic FX1N / FX2N / RS-232",
+        19_200 => "Standard FX1N / FX3U",
+        38_400 => "FX1N / FX3U Default",
+        57_600 => "High-Speed FX3U",
+        115_200 => "High-Speed USB / FX3U",
+        _ => "Custom 7E1",
+    }
+}
+
+/// Decode a Mitsubishi FX serial format word (`D8120` / `D8400` / `D8420`) into a concise
+/// human-readable string such as `"9600 bps · 8N1"` or `"Default (0x0000)"`.
+pub fn decode_fx_comm_format(word: u16) -> String {
+    if word == 0 {
+        return "Default (0x0000)".to_string();
+    }
+    let data_bits = if (word & 0x01) != 0 { 8 } else { 7 };
+    let parity = match (word >> 1) & 0x03 {
+        0b00 => 'N',
+        0b01 => 'O',
+        0b11 => 'E',
+        _ => '?',
+    };
+    let stop_bits = if (word & 0x08) != 0 { 2 } else { 1 };
+    let baud = match (word >> 4) & 0x0F {
+        0x3 => Some(300u32),
+        0x4 => Some(600),
+        0x5 => Some(1_200),
+        0x6 => Some(2_400),
+        0x7 => Some(4_800),
+        0x8 => Some(9_600),
+        0x9 => Some(19_200),
+        0xA => Some(38_400),
+        0xB => Some(57_600),
+        0xC => Some(115_200),
+        _ => None,
+    };
+    if let Some(b) = baud {
+        format!("{} bps · {}{}{}", b, data_bits, parity, stop_bits)
+    } else {
+        format!("Custom · {}{}{}", data_bits, parity, stop_bits)
+    }
+}
+
 /// Product-string keywords identifying an FXLadder Studio / Micro-VM board.
 const PLC_KEYWORDS: [&str; 5] = ["fxladder", "laduino", "uplc", "rp2040", "pico"];
 
@@ -342,6 +388,7 @@ pub struct FxProbeResult {
     pub baud: u32,
     pub model_id: Vec<u8>,
     pub model_id_hex: String,
+    pub identity: fxladder_core::FxPlcIdentity,
     pub status: fxladder_core::FxStatus,
     pub latency_ms: u32,
 }
@@ -373,6 +420,7 @@ pub fn probe_fx_port(port: &str, baud: u32, timeout_ms: u64) -> Result<FxProbeRe
     let status = client
         .read_status()
         .map_err(|e| format!("Status read failed on {} @ {}: {}", port, baud, e))?;
+    let identity = client.read_plc_identity(&model_id);
     let latency_ms = start.elapsed().as_millis() as u32;
 
     Ok(FxProbeResult {
@@ -380,6 +428,7 @@ pub fn probe_fx_port(port: &str, baud: u32, timeout_ms: u64) -> Result<FxProbeRe
         baud,
         model_id_hex: format_model_id_hex(&model_id),
         model_id,
+        identity,
         status,
         latency_ms,
     })
@@ -590,5 +639,20 @@ mod tests {
         let names: Vec<_> = ordered.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, vec![dev("ttyUSB0"), dev("ttyACM1"), dev("ttyS0")]);
         assert_eq!(format_model_id_hex(&[0x62, 0x66]), "62 66");
+    }
+
+    #[test]
+    fn baud_rate_hint_and_decode_fx_comm_format_work() {
+        assert_eq!(baud_rate_hint(9_600), "Classic FX1N / FX2N / RS-232");
+        assert_eq!(baud_rate_hint(19_200), "Standard FX1N / FX3U");
+        assert_eq!(baud_rate_hint(38_400), "FX1N / FX3U Default");
+        assert_eq!(baud_rate_hint(57_600), "High-Speed FX3U");
+        assert_eq!(baud_rate_hint(115_200), "High-Speed USB / FX3U");
+        assert_eq!(baud_rate_hint(230_400), "Custom 7E1");
+
+        assert_eq!(decode_fx_comm_format(0x0000), "Default (0x0000)");
+        assert_eq!(decode_fx_comm_format(0x0C81), "9600 bps · 8N1");
+        assert_eq!(decode_fx_comm_format(0x30A7), "38400 bps · 8E1");
+        assert_eq!(decode_fx_comm_format(0x0086), "9600 bps · 7E1");
     }
 }

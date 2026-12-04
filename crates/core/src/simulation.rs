@@ -7,7 +7,7 @@ use crate::plc_state::PlcStatusSnapshot;
 enum WordKey {
     /// Data registers `D0..D7999`
     D(usize),
-    /// Special data registers `D8000..D8255`
+    /// Special data registers `D8000..D8511`
     Sd(usize),
     /// Timer current value `T0..T511`
     Timer(usize),
@@ -27,7 +27,7 @@ fn classify_word(name: &str) -> Option<WordKey> {
     let s = name.trim().to_ascii_uppercase();
     if let Some(r) = s.strip_prefix('D') {
         let n = parse_digits(r)?;
-        if (8000..=8255).contains(&n) {
+        if (8000..=8511).contains(&n) {
             return Some(WordKey::Sd(n - 8000));
         } else if n <= 7999 {
             return Some(WordKey::D(n));
@@ -209,7 +209,7 @@ pub struct PlcSimulator {
     pub timers: HashMap<String, (u32, bool)>,
     // Counter states: (count, done, last_input_edge)
     pub counters: HashMap<String, (i32, bool, bool)>,
-    // Data & special registers D0..D7999, D8000..D8255
+    // Data & special registers D0..D7999, D8000..D8511
     pub registers: HashMap<String, i32>,
     // Edge detection states keyed by element ID
     pub edge_states: HashMap<u64, bool>,

@@ -462,8 +462,9 @@ fn validate_fx_device_range(raw: &str, series: FxSeries) -> Option<(String, Stri
         }
         'D' => {
             let max_d = u32::from(series.max_d_index());
+            let max_sd = u32::from(series.max_special_d_index());
             let val = rest.parse::<u32>().ok();
-            if val.map_or(true, |v| !(v <= max_d || (8000..=8255).contains(&v))) {
+            if val.map_or(true, |v| !(v <= max_d || (8000..=max_sd).contains(&v))) {
                 return Some((
                     format!(
                         "Invalid {} data register address '{}': out of supported range",
@@ -471,9 +472,10 @@ fn validate_fx_device_range(raw: &str, series: FxSeries) -> Option<(String, Stri
                         raw.trim()
                     ),
                     format!(
-                        "Use valid {} data registers: D0..D{} or special registers D8000..D8255",
+                        "Use valid {} data registers: D0..D{} or special registers D8000..D{}",
                         sn,
-                        series.max_d_index()
+                        series.max_d_index(),
+                        series.max_special_d_index()
                     ),
                 ));
             }
@@ -1074,15 +1076,17 @@ fn validate_fx_func_device_range(raw: &str, series: FxSeries) -> Option<String> 
         }
         'D' => {
             let max_d = u32::from(series.max_d_index());
+            let max_sd = u32::from(series.max_special_d_index());
             if rest
                 .parse::<u32>()
-                .map_or(true, |v| !(v <= max_d || (8000..=8255).contains(&v)))
+                .map_or(true, |v| !(v <= max_d || (8000..=max_sd).contains(&v)))
             {
                 return Some(format!(
-                    "Invalid {} data register '{}': use D0..D{} or D8000..D8255",
+                    "Invalid {} data register '{}': use D0..D{} or D8000..D{}",
                     sn,
                     raw.trim(),
-                    series.max_d_index()
+                    series.max_d_index(),
+                    series.max_special_d_index()
                 ));
             }
         }
@@ -1285,10 +1289,16 @@ fn validate_fx_func_element(
                 continue;
             }
             if let Some(('D', n)) = parse_fx_func_device(trimmed) {
-                fn is_writable_fx_special_d(n: u32) -> bool {
+                fn is_writable_fx_special_d(n: u32, series: FxSeries) -> bool {
                     (8120..=8130).contains(&n)
+                        || (series == FxSeries::Fx3u && (8400..=8439).contains(&n))
                 }
-                if n >= 8000 && !is_writable_fx_special_d(n) {
+                if n >= 8000 && !is_writable_fx_special_d(n, series) {
+                    let comm_hint = if series == FxSeries::Fx3u {
+                        "D8120..D8130, D8400..D8439"
+                    } else {
+                        "D8120..D8130"
+                    };
                     issues.push(ValidationIssue {
                         rule_id: "R26",
                         severity: ValidationSeverity::Error,
@@ -1300,8 +1310,9 @@ fn validate_fx_func_element(
                             trimmed
                         ),
                         suggestion: format!(
-                            "Use writable data registers D0..D{} or comm registers D8120..D8130",
-                            series.max_d_index()
+                            "Use writable data registers D0..D{} or comm registers {}",
+                            series.max_d_index(),
+                            comm_hint
                         ),
                     });
                     continue;

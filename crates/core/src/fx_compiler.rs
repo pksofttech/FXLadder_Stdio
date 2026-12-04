@@ -735,7 +735,7 @@ fn encode_fx_func_operand(
             let v = rest.parse::<u16>().map_err(|_| {
                 format!("Rung {}: invalid data register '{}'", rung_num, raw.trim())
             })?;
-            if (8000..=8255).contains(&v) {
+            if (8000..=series.max_special_d_index()).contains(&v) {
                 let byte_off: u16 = (v - 8000) * 2;
                 let b = byte_off.to_le_bytes();
                 bytes.extend_from_slice(&[b[0], 0x86, b[1], 0x80]);
@@ -748,11 +748,12 @@ fn encode_fx_func_operand(
                 return Ok(());
             } else {
                 return Err(format!(
-                    "Rung {}: data register '{}' out of {} range (D0..D{}, D8000..D8255)",
+                    "Rung {}: data register '{}' out of {} range (D0..D{}, D8000..D{})",
                     rung_num,
                     raw.trim(),
                     sn,
-                    series.max_d_index()
+                    series.max_d_index(),
+                    series.max_special_d_index()
                 ));
             }
         }
@@ -861,7 +862,7 @@ fn decode_fx_func_operand(
         let val = u16::from_le_bytes([b0, b1]);
         return match tag1 {
             0x80 => {
-                if val % 2 == 0 && (val / 2) <= 255 {
+                if val % 2 == 0 && (val / 2) <= 511 {
                     Ok((format!("D{}", 8000 + val / 2), 4))
                 } else {
                     Err(format!(
@@ -2458,7 +2459,7 @@ mod tests {
         }
 
         // Out-of-range FX3U Applied Instruction operands must be rejected
-        for bad_dest in ["D9999", "D8256", "X400", "Y400", "T512", "M7680", "M8256", "C256", "S4096"] {
+        for bad_dest in ["D9999", "D8512", "X400", "Y400", "T512", "M7680", "M8256", "C256", "S4096"] {
             let mut mov = LadderElement::new_fx_func(2, FxFuncOp::Mov);
             mov.fx_func = Some(FxFuncParams {
                 op: FxFuncOp::Mov,
@@ -2869,5 +2870,63 @@ mod tests {
         );
         let r3u = compile_ladder_to_fx(&d3u).expect("FX3U extended recompile");
         assert_eq!(r3u.bytes, c3u.bytes);
+    }
+
+    #[test]
+    fn fx3u_special_comm_d8400_roundtrip_and_fx1n_reject() {
+        use crate::ladder::{FxFuncOp, FxFuncParams};
+
+        let mut mov = LadderElement::new_fx_func(2, FxFuncOp::Mov);
+        mov.fx_func = Some(FxFuncParams {
+            op: FxFuncOp::Mov,
+            args: [
+                "H3081".into(),
+                "D8400".into(),
+                "".into(),
+                "".into(),
+                "".into(),
+            ],
+        });
+
+        let mut prog_fx3u = program_with_rungs(vec![vec![
+            LadderElement::new_contact(1, "M8002", "M8002", ContactMode::NormallyOpen),
+            mov.clone(),
+        ]]);
+        prog_fx3u.set_fx_series(FxSeries::Fx3u);
+
+        let compiled =
+            compile_ladder_to_fx(&prog_fx3u).expect("FX3U MOV H3081 D8400 should compile");
+        assert_eq!(
+            compiled.bytes,
+            vec![
+                0x02, 0x2F, 0x28, 0x00, 0x81, 0x82, 0x30, 0x82, 0x20, 0x86, 0x03, 0x80, 0x0F, 0x00
+            ]
+        );
+
+        let decompiled = decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME)
+            .expect("FX3U MOV H3081 D8400 should decompile");
+        assert_eq!(decompiled.rungs.len(), 1);
+        let dec_fx = decompiled.rungs[0].elements[1]
+            .fx_func
+            .as_ref()
+            .expect("decompiled MOV element");
+        assert_eq!(dec_fx.op, FxFuncOp::Mov);
+        assert_eq!(dec_fx.args[0], "H3081");
+        assert_eq!(dec_fx.args[1], "D8400");
+        assert_eq!(dec_fx.format_instruction(), "MOV H3081 D8400");
+
+        let recompiled = compile_ladder_to_fx(&decompiled).expect("FX3U recompile");
+        assert_eq!(recompiled.bytes, compiled.bytes);
+
+        let mut prog_fx1n = program_with_rungs(vec![vec![
+            LadderElement::new_contact(1, "M8002", "M8002", ContactMode::NormallyOpen),
+            mov,
+        ]]);
+        prog_fx1n.set_fx_series(FxSeries::Fx1n);
+        let err = compile_ladder_to_fx(&prog_fx1n).unwrap_err();
+        assert!(
+            err.contains("FX1N") && err.contains("D8400"),
+            "Expected FX1N rejection for D8400, got: {err}"
+        );
     }
 }

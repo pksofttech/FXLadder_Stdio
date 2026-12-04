@@ -233,7 +233,7 @@ pub fn render_plc_rtc_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                 ui.add_space(6.0);
 
                 let mut date_changed = false;
-                let mut full_year = 2000u16.saturating_add(app.plc_rtc_draft.year.min(99));
+                let mut full_year = app.plc_rtc_draft.full_year().clamp(2000, 2099);
 
                 egui::Grid::new("fx_rtc_manual_grid")
                     .num_columns(3)
@@ -251,7 +251,11 @@ pub fn render_plc_rtc_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                             .add(egui::DragValue::new(&mut full_year).range(2000..=2099))
                             .changed()
                         {
-                            app.plc_rtc_draft.year = full_year.saturating_sub(2000);
+                            app.plc_rtc_draft.year = if app.plc_rtc_draft.year >= 2000 {
+                                full_year
+                            } else {
+                                full_year.saturating_sub(2000)
+                            };
                             date_changed = true;
                         }
                         ui.end_row();
@@ -274,7 +278,7 @@ pub fn render_plc_rtc_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
 
                         // Clamp day to days_in_month whenever year/month changes
                         let max_day = FxRtcDateTime::days_in_month(
-                            2000u16.saturating_add(app.plc_rtc_draft.year.min(99)),
+                            app.plc_rtc_draft.full_year().clamp(2000, 2099),
                             app.plc_rtc_draft.month.clamp(1, 12),
                         );
                         if app.plc_rtc_draft.day > max_day {
@@ -305,7 +309,7 @@ pub fn render_plc_rtc_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
 
                         if date_changed && app.plc_rtc_auto_weekday {
                             app.plc_rtc_draft.weekday = FxRtcDateTime::compute_weekday(
-                                2000u16.saturating_add(app.plc_rtc_draft.year.min(99)),
+                                app.plc_rtc_draft.full_year().clamp(2000, 2099),
                                 app.plc_rtc_draft.month,
                                 app.plc_rtc_draft.day,
                             );

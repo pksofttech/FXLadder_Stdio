@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use egui::{CornerRadius, RichText, Window};
+use egui::{Color32, CornerRadius, RichText, Stroke, Window};
 
 use crate::app::CanvasApp;
 use crate::panels::dialog_style::{self, DialogAccent};
@@ -29,6 +29,7 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
     let mut trigger_auto_scan = false;
     let mut trigger_test = false;
     let mut trigger_toggle_connect = false;
+    let mut trigger_reconnect = false;
 
     let target = app.plc_target();
     let max_w = (ctx.content_rect().width() - 32.0).max(480.0);
@@ -63,8 +64,10 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                     DialogAccent::Green,
                     format!("● Connected — {} @ {} 7E1", info.port, info.baud),
                     Some(format!(
-                        "Model ID: {}  ·  PLC Mode: {}  ·  Latency: {} ms",
+                        "{}  ·  ID: {} (D8001={})  ·  Mode: {}  ·  Latency: {} ms",
+                        info.identity.short_label(),
                         info.model_id_hex,
+                        info.identity.d8001,
                         info.status.label(),
                         info.latency_ms
                     )),
@@ -109,6 +112,78 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                 &title_line,
                 detail_line.as_deref(),
             );
+
+            // 1b. Detected PLC Hardware & Spec Card (when connected)
+            let mut switch_target_to: Option<crate::target::PlcTarget> = None;
+            if let PlcConnectionState::Connected(info) = app.plc_conn.state() {
+                dialog_style::dialog_section_card(
+                    ui,
+                    palette,
+                    Some("Detected PLC Hardware & Spec"),
+                    |ui| {
+                        let wdt_str = info
+                            .identity
+                            .watchdog_ms
+                            .map(|ms| format!("  ·  WDT: {} ms", ms))
+                            .unwrap_or_default();
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "{}{}  ·  Memory: {}",
+                                    info.identity.short_label(),
+                                    wdt_str,
+                                    info.identity.memory_type_label(),
+                                ))
+                                .strong()
+                                .size(11.0)
+                                .color(palette.text_primary),
+                            )
+                            .wrap(),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&info.identity.spec_summary)
+                                    .monospace()
+                                    .size(10.0)
+                                    .color(palette.rung_text_dim),
+                            )
+                            .wrap(),
+                        );
+
+                        if let Some(det) = info.identity.detected_series {
+                            if det != target.to_series() {
+                                let det_target = crate::target::PlcTarget::from_series(det);
+                                ui.add_space(4.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "⚠ Connected PLC is {} but project target is {}",
+                                            det_target.mcu_name(),
+                                            target.mcu_name()
+                                        ))
+                                        .size(10.5)
+                                        .strong()
+                                        .color(DialogAccent::Orange.color(palette)),
+                                    );
+                                    if ui
+                                        .button(format!(
+                                            "Switch Target to {}",
+                                            det_target.mcu_name()
+                                        ))
+                                        .clicked()
+                                    {
+                                        switch_target_to = Some(det_target);
+                                    }
+                                });
+                            }
+                        }
+                    },
+                );
+            }
+            if let Some(new_target) = switch_target_to {
+                app.set_plc_target(new_target);
+                settings_changed = true;
+            }
 
             // 2. Serial Port & Protocol Settings Card
             dialog_style::dialog_section_card(
@@ -225,42 +300,99 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                             ui.end_row();
 
                             ui.label(
-                                RichText::new("Baud Rate")
+                                RichText::new("Programming Port Baud")
                                     .size(11.5)
                                     .color(palette.text_primary),
                             );
-                            ui.horizontal(|ui| {
-                                egui::ComboBox::from_id_salt("plc_conn_baud_combo")
-                                    .width(100.0)
-                                    .selected_text(&app.baud_rate)
-                                    .show_ui(ui, |ui| {
-                                        for &b in serial::FX_BAUD_LABELS {
-                                            if ui
-                                                .selectable_value(
-                                                    &mut app.baud_rate,
-                                                    b.to_string(),
-                                                    b,
-                                                )
-                                                .changed()
-                                            {
-                                                settings_changed = true;
-                                            }
+                            ui.vertical(|ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    for &b in serial::FX_BAUD_LABELS {
+                                        let hint = serial::baud_rate_hint(serial::parse_baud(b));
+                                        if ui
+                                            .selectable_label(
+                                                app.baud_rate == b,
+                                                RichText::new(b).monospace().size(11.0),
+                                            )
+                                            .on_hover_text(format!("{} bps · 7-E-1 ({})", b, hint))
+                                            .clicked()
+                                        {
+                                            app.baud_rate = b.to_string();
+                                            settings_changed = true;
                                         }
-                                    });
+                                    }
+                                });
                                 ui.label(
-                                    RichText::new("7-E-1 (7 data, Even parity, 1 stop, No flow)")
-                                        .size(10.5)
-                                        .color(palette.rung_text_dim),
+                                    RichText::new(format!(
+                                        "7-E-1 (7 data, Even parity, 1 stop) · {}",
+                                        serial::baud_rate_hint(serial::parse_baud(&app.baud_rate))
+                                    ))
+                                    .size(10.0)
+                                    .color(palette.rung_text_dim),
                                 );
                             });
                             ui.end_row();
                         });
+
+                    if let PlcConnectionState::Connected(info) = app.plc_conn.state() {
+                        let sel_baud = serial::parse_baud(&app.baud_rate);
+                        let port_changed = !app.com_port.trim().is_empty()
+                            && !serial::same_port(&info.port, &app.com_port);
+                        if sel_baud != info.baud || port_changed {
+                            ui.add_space(4.0);
+                            egui::Frame::NONE
+                                .fill(Color32::from_rgba_unmultiplied(230, 126, 34, 24))
+                                .stroke(Stroke::new(1.0, palette.accent_warn))
+                                .corner_radius(CornerRadius::same(4))
+                                .inner_margin(egui::Margin::symmetric(8, 5))
+                                .show(ui, |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "Active: {} @ {} 7E1  →  Selected: {} @ {} 7E1",
+                                                info.port,
+                                                info.baud,
+                                                app.com_port_display(),
+                                                sel_baud
+                                            ))
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(palette.accent_warn),
+                                        );
+                                        if ui
+                                            .add_enabled(
+                                                !app.plc_conn_scan_in_progress,
+                                                egui::Button::new(
+                                                    RichText::new("Apply & Reconnect")
+                                                        .size(10.5)
+                                                        .strong(),
+                                                )
+                                                .corner_radius(CornerRadius::same(4)),
+                                            )
+                                            .clicked()
+                                        {
+                                            trigger_reconnect = true;
+                                        }
+                                    });
+                                });
+                        }
+                    }
 
                     ui.add_space(4.0);
                     if ui
                         .checkbox(
                             &mut app.auto_reconnect,
                             RichText::new("Auto-Reconnect on disconnect / PLC reset").size(11.5),
+                        )
+                        .changed()
+                    {
+                        settings_changed = true;
+                    }
+                    if ui
+                        .checkbox(
+                            &mut app.auto_switch_target,
+                            RichText::new("Auto-switch Target PLC (FX1N / FX3U) on connect")
+                                .size(11.5),
                         )
                         .changed()
                     {
@@ -299,18 +431,32 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                     ui.add_space(4.0);
                     match res {
                         Ok(probe) => {
-                            ui.label(
-                                RichText::new(format!(
-                                    "OK — FX PLC detected on {} @ {} 7E1 | Model: {} | Mode: {} | Latency: {} ms",
-                                    probe.port,
-                                    probe.baud,
-                                    probe.model_id_hex,
-                                    probe.status.label(),
-                                    probe.latency_ms
-                                ))
-                                .monospace()
-                                .size(10.5)
-                                .color(palette.accent_ok),
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "OK — {} detected on {} @ {} 7E1 | ID: {} (D8001={}) | Mode: {} | Latency: {} ms",
+                                        probe.identity.short_label(),
+                                        probe.port,
+                                        probe.baud,
+                                        probe.model_id_hex,
+                                        probe.identity.d8001,
+                                        probe.status.label(),
+                                        probe.latency_ms
+                                    ))
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(palette.accent_ok),
+                                )
+                                .wrap(),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&probe.identity.spec_summary)
+                                        .monospace()
+                                        .size(10.0)
+                                        .color(palette.rung_text_dim),
+                                )
+                                .wrap(),
                             );
                         }
                         Err(err) => {
@@ -363,6 +509,10 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
 
     if settings_changed {
         app.save_settings();
+    }
+
+    if trigger_reconnect {
+        app.connect_plc();
     }
 
     if trigger_refresh {

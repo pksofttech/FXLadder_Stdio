@@ -6,48 +6,47 @@
 
 PROGRAM MainProgram
 VAR
-    (* --- Digital Inputs (X0..X3) --- *)
-    MB_WRITE_PB AT X0 : BOOL; (* Pin: X0 | Symbol: MB_WRITE_PB | Modbus FC06 Write Trigger *)
-    MB_READ_PB AT X1 : BOOL; (* Pin: X1 | Symbol: MB_READ_PB | Modbus FC03 Read Trigger *)
-    RS_SEND_PB AT X2 : BOOL; (* Pin: X2 | Symbol: RS_SEND_PB | RS-485 Transmit Trigger (SET M8122) *)
-    RS_RST_PB AT X3 : BOOL; (* Pin: X3 | Symbol: RS_RST_PB | RS-485 Recv Complete Reset (RST M8123) *)
+    (* --- Digital Inputs (X0..X1) --- *)
+    MB_WRITE_PB AT X0 : BOOL; (* Pin: X0 | Symbol: MB_WRITE_PB | Trigger Modbus FC06 Write D20 -> Slave 1 Reg 0 *)
+    MB_READ_PB AT X1 : BOOL; (* Pin: X1 | Symbol: MB_READ_PB | Manual Modbus FC03 Read Slave 1 Reg 0..1 -> D10..D11 *)
 
-    (* --- Digital Outputs (Y0..Y3) --- *)
-    MB_DONE_LAMP AT Y0 : BOOL; (* Pin: Y0 | Symbol: MB_DONE_LAMP | Modbus Done Indicator (M8029) *)
-    RS_RECV_LAMP AT Y1 : BOOL; (* Pin: Y1 | Symbol: RS_RECV_LAMP | RS-485 Recv Complete (M8123) *)
+    (* --- Digital Outputs (Y0..Y1) --- *)
+    MB_DONE_LAMP AT Y0 : BOOL; (* Pin: Y0 | Symbol: MB_DONE_LAMP | Modbus Instruction Complete M8029 *)
+    MB_HEARTBEAT AT Y1 : BOOL; (* Pin: Y1 | Symbol: MB_HEARTBEAT | 1s PLC RUN Heartbeat LED M8013 *)
 END_VAR
 
-(* Network 01: Load sample setpoint K1234 into D20 for Modbus Write *)
-    LD   M8000
+(* Network 01: FX3U Ch1: 9600 bps, 8N1, Modbus RTU *)
+    LD   M8002
+    MOV  H3081 D8400
+
+(* Network 02: FX3U Ch1: Modbus RTU Master *)
+    LD   M8002
+    MOV  H0000 D8401
+
+(* Network 03: FX3U Ch1: Response Timeout = 500ms *)
+    LD   M8002
+    MOV  H0032 D8409
+
+(* Network 04: Preload default write value D20 = 1234 on first scan *)
+    LD   M8002
     MOV  K1234 D20
 
-(* Network 02: Modbus RTU Master FC06 - Write D20 to Slave 1 Register 0 when X0 is ON *)
+(* Network 05: Modbus FC06 Write D20 to Slave 1 Addr 0 (trigger via X0 or Online Force M0) *)
     LD   X0
+    OR   M0
     ADPRW K1 H06 K0 K1 D20
 
-(* Network 03: Modbus RTU Master FC03 - Read 2 Registers from Slave 1 into D10..D11 *)
+(* Network 06: Modbus FC03 Read 2 regs from Slave 1 Addr 0 into D10..D11 *)
     LD   X1
     OR   M8013
     ADPRW K1 H03 K0 K2 D10
 
-(* Network 04: Modbus Instruction Execution Complete Indicator (M8029 -> Y0) *)
+(* Network 07: Modbus Instruction Complete Indicator (M8029 -> Y0) *)
     LD   M8029
     OUT  Y0
 
-(* Network 05: RS-485 Trigger Transmit (X2 -> SET M8122) *)
-    LD   X2
-    SET  M8122
-
-(* Network 06: RS-485 Clear Receive Complete Flag (X3 -> RST M8123) *)
-    LD   X3
-    RST  M8123
-
-(* Network 07: RS-485 Serial Send/Receive (FNC 80) - Tx D100 (4 words) / Rx D200 (4 words) *)
-    LD   M8000
-    RS   D100 K4 D200 K4
-
-(* Network 08: RS-485 Reception Complete Indicator (M8123 -> Y1) *)
-    LD   M8123
+(* Network 08: 1s PLC RUN Heartbeat LED (M8013 -> Y1) *)
+    LD   M8013
     OUT  Y1
 
 END

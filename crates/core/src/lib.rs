@@ -8,6 +8,7 @@ pub mod ladder;
 pub mod plc_state;
 pub mod shape;
 pub mod simulation;
+pub mod special_regs;
 pub mod svg_export;
 pub mod validator;
 
@@ -18,9 +19,10 @@ pub use document::Document;
 pub use fx_compiler::{compile_ladder_to_fx, decompile_fx_to_ladder, FxCompiledProgram};
 pub use fx_protocol::{
     fx_force_bit_address, FxClient, FxDiagnostics, FxError, FxMemoryCapacity, FxParameterHeader,
-    FxProgramBackup, FxRtcDateTime, FxStatus, FxTransferProgress, FxTransport, FxWriteReport,
-    FX_MAX_CHUNK_BYTES, FX_MAX_PROGRAM_BYTES, FX_MIN_FLASH_WRITE_LEN, FX_PARAM_HEADER_LEN,
-    FX_PARAM_START_ADDR, FX_PROGRAM_START_ADDR, FX_RTC_BYTE_LEN, FX_RTC_START_ADDR,
+    FxPlcIdentity, FxProgramBackup, FxRtcDateTime, FxStatus, FxTransferProgress, FxTransport,
+    FxWriteReport, FX_MAX_CHUNK_BYTES, FX_MAX_PROGRAM_BYTES, FX_MIN_FLASH_WRITE_LEN,
+    FX_PARAM_HEADER_LEN, FX_PARAM_START_ADDR, FX_PROGRAM_START_ADDR, FX_RTC_BYTE_LEN,
+    FX_RTC_START_ADDR,
 };
 pub use il_format::{IlParser, LdParser};
 pub use ladder::{
@@ -34,6 +36,10 @@ pub use plc_state::{
 };
 pub use shape::{ColorRgb, Point2D, Shape, ShapeKind};
 pub use simulation::{PlcSimulator, SimState};
+pub use special_regs::{
+    lookup_special_register, special_register_auto_tag, SpecialRegCategory, SpecialRegisterInfo,
+    FX_SPECIAL_REGISTERS,
+};
 pub use svg_export::{export_program_to_svg, SvgExportOptions};
 pub use validator::{
     branch_contains_any_coil, is_parallel_output_branch, is_structural_topology_rule,

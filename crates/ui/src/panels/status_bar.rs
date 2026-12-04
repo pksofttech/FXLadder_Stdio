@@ -27,10 +27,16 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                             Some("Disconnected — auto-reconnecting...".to_string()),
                         )
                     } else if app.plc_remote_running {
+                        let active_baud = app
+                            .plc_conn
+                            .state()
+                            .connected_info()
+                            .map(|i| i.baud)
+                            .unwrap_or_else(|| crate::serial::parse_baud(&app.baud_rate));
                         (
                             "● ONLINE · RUN",
                             palette.accent_ok,
-                            Some(format!("{} (38400 7E1)", app.plc_target().mcu_name())),
+                            Some(format!("{} ({} 7E1)", app.plc_target().mcu_name(), active_baud)),
                         )
                     } else {
                         (
@@ -111,12 +117,14 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                     palette.accent_warn
                 },
                 format!(
-                    "Connected to {} ({})\nModel ID: {} | Mode: {} | Latency: {} ms\nClick to open PLC Connection Setup",
-                    app.doc.program.hardware,
+                    "Connected: {} ({})\nModel ID: {} (D8001={}) | Mode: {} | Latency: {} ms\nSpec: {}\nClick to open PLC Connection Setup",
+                    info.identity.short_label(),
                     target.link_description(),
                     info.model_id_hex,
+                    info.identity.d8001,
                     info.status.label(),
-                    info.latency_ms
+                    info.latency_ms,
+                    info.identity.spec_summary,
                 ),
             ),
             crate::plc_connection::PlcConnectionState::Reconnecting {

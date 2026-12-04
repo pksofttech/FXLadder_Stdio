@@ -11,8 +11,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use fxladder_core::{
-    fx_force_bit_address, FxClient, FxDiagnostics, FxError, FxParameterHeader, FxRtcDateTime,
-    FxStatus, FxTransport, PlcStatusSnapshot, FX_MAX_PROGRAM_BYTES,
+    fx_force_bit_address, FxClient, FxDiagnostics, FxError, FxParameterHeader, FxPlcIdentity,
+    FxRtcDateTime, FxStatus, FxTransport, PlcStatusSnapshot, FX_MAX_PROGRAM_BYTES,
 };
 
 use crate::serial::{self, FxProbeResult, SerialFxTransport};
@@ -39,6 +39,7 @@ pub struct PlcConnectionInfo {
     pub port: String,
     pub baud: u32,
     pub model_id_hex: String,
+    pub identity: FxPlcIdentity,
     pub status: FxStatus,
     pub latency_ms: u32,
 }
@@ -785,6 +786,7 @@ fn open_fx_session(
     let status = client
         .read_status()
         .map_err(|e| format!("Status read failed on {} @ {}: {}", port, baud, e))?;
+    let identity = client.read_plc_identity(&model_id);
     client.set_fast_reads(true);
     let latency_ms = start.elapsed().as_millis() as u32;
 
@@ -792,6 +794,7 @@ fn open_fx_session(
         port,
         baud,
         model_id_hex: serial::format_model_id_hex(&model_id),
+        identity,
         status,
         latency_ms,
     };
@@ -1250,12 +1253,14 @@ impl WorkerState {
                             c.handshake()?;
                             let model_id = c.read_model_id()?;
                             let status = c.read_status()?;
+                            let identity = c.read_plc_identity(&model_id);
                             let latency_ms = start.elapsed().as_millis() as u32;
                             Ok(FxProbeResult {
                                 port: info_port,
                                 baud,
                                 model_id_hex: serial::format_model_id_hex(&model_id),
                                 model_id,
+                                identity,
                                 status,
                                 latency_ms,
                             })
@@ -1707,6 +1712,7 @@ mod tests {
             port: "/dev/ttyACM0".to_string(),
             baud: 38_400,
             model_id_hex: "62 66".to_string(),
+            identity: FxPlcIdentity::from_model_bytes(&[0x62, 0x66]),
             status: FxStatus::Run,
             latency_ms: 12,
         };

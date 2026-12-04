@@ -123,6 +123,8 @@ pub struct AppSettings {
     pub baud_rate: String,
     #[serde(default = "default_auto_reconnect")]
     pub auto_reconnect: bool,
+    #[serde(default = "default_true")]
+    pub auto_switch_target: bool,
     pub cycle_time_ms: u32,
     pub hardware: String,
     pub online_target_hw: bool,
@@ -155,6 +157,10 @@ pub struct AppSettings {
 }
 
 fn default_auto_reconnect() -> bool {
+    true
+}
+
+fn default_true() -> bool {
     true
 }
 
@@ -204,6 +210,7 @@ impl Default for AppSettings {
             com_port: String::new(), // empty = auto-detect
             baud_rate: "38400".to_string(),
             auto_reconnect: true,
+            auto_switch_target: true,
             cycle_time_ms: 10,
             hardware: FX3U_HARDWARE_NAME.to_string(),
             online_target_hw: false,
@@ -416,6 +423,7 @@ pub struct CanvasApp {
     pub latest_snapshot: Option<PlcStatusSnapshot>,
     pub last_telemetry_rx: Option<Instant>,
     pub auto_reconnect: bool,
+    pub auto_switch_target: bool,
     pub plc_conn: crate::plc_connection::PlcConnectionManager,
     pub show_plc_connection_dialog: bool,
     pub plc_conn_test_result: Option<Result<crate::serial::FxProbeResult, String>>,
@@ -537,6 +545,7 @@ impl Default for CanvasApp {
             latest_snapshot: None,
             last_telemetry_rx: None,
             auto_reconnect: settings.auto_reconnect,
+            auto_switch_target: settings.auto_switch_target,
             plc_conn: crate::plc_connection::PlcConnectionManager::new(),
             show_plc_connection_dialog: false,
             plc_conn_test_result: None,
@@ -1186,6 +1195,7 @@ impl CanvasApp {
             com_port: self.com_port.clone(),
             baud_rate: self.baud_rate.clone(),
             auto_reconnect: self.auto_reconnect,
+            auto_switch_target: self.auto_switch_target,
             cycle_time_ms: self.doc.simulator.cycle_time_ms,
             hardware: self.plc_target().hardware_name().to_string(),
             online_target_hw: self.online_target_hw,
@@ -2791,19 +2801,35 @@ impl eframe::App for CanvasApp {
         }
 
         // Poll background Auto-Scan (FX1N / FX3U port/baud scanner)
-        if let Some(ref rx) = self.plc_conn_scan_rx {
-            if let Ok(scan_res) = rx.try_recv() {
-                if let Ok(ref probe) = scan_res {
-                    self.com_port = probe.port.clone();
-                    self.baud_rate = probe.baud.to_string();
-                    self.plc_remote_running = probe.status.is_running();
-                    self.save_settings();
+        let scan_res_opt = self
+            .plc_conn_scan_rx
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok());
+        if let Some(scan_res) = scan_res_opt {
+            if let Ok(ref probe) = scan_res {
+                self.com_port = probe.port.clone();
+                self.baud_rate = probe.baud.to_string();
+                self.plc_remote_running = probe.status.is_running();
+                if self.auto_switch_target {
+                    if let Some(det) = probe.identity.detected_series {
+                        let det_target = crate::target::PlcTarget::from_series(det);
+                        if self.plc_target() != det_target {
+                            self.set_plc_target(det_target);
+                            self.update_plc_is_error = false;
+                            self.update_plc_status = format!(
+                                "Auto-switched Target PLC to {} ({})",
+                                det_target.mcu_name(),
+                                probe.identity.short_label()
+                            );
+                        }
+                    }
                 }
-                self.plc_conn_test_result = Some(scan_res);
-                self.plc_conn_scan_in_progress = false;
-                self.plc_conn_scan_rx = None;
-                ui.ctx().request_repaint();
+                self.save_settings();
             }
+            self.plc_conn_test_result = Some(scan_res);
+            self.plc_conn_scan_in_progress = false;
+            self.plc_conn_scan_rx = None;
+            ui.ctx().request_repaint();
         }
 
         // Drain persistent PLC Connection Manager events (state changes + telemetry)
@@ -2830,6 +2856,21 @@ impl eframe::App for CanvasApp {
                                     .is_some_and(|c| serial::same_port(&c, &info.port))
                             {
                                 self.com_port = info.port.clone();
+                            }
+                            if self.auto_switch_target {
+                                if let Some(det) = info.identity.detected_series {
+                                    let det_target = crate::target::PlcTarget::from_series(det);
+                                    if self.plc_target() != det_target {
+                                        self.set_plc_target(det_target);
+                                        self.save_settings();
+                                        self.update_plc_is_error = false;
+                                        self.update_plc_status = format!(
+                                            "Auto-switched Target PLC to {} ({})",
+                                            det_target.mcu_name(),
+                                            info.identity.short_label()
+                                        );
+                                    }
+                                }
                             }
                         }
                         crate::plc_connection::PlcConnectionState::Disconnected => {
@@ -3798,9 +3839,7 @@ impl eframe::App for CanvasApp {
                                             .width(95.0)
                                             .selected_text(&self.baud_rate)
                                             .show_ui(ui, |ui| {
-                                                for b in [
-                                                    "9600", "19200", "38400", "57600", "115200",
-                                                ] {
+                                                for &b in serial::FX_BAUD_LABELS {
                                                     if ui
                                                         .selectable_value(
                                                             &mut self.baud_rate,
@@ -4175,7 +4214,7 @@ impl eframe::App for CanvasApp {
                                 .width(70.0)
                                 .selected_text(&self.baud_rate)
                                 .show_ui(ui, |ui| {
-                                    for b in ["9600", "19200", "38400", "57600", "115200"] {
+                                    for &b in serial::FX_BAUD_LABELS {
                                         if ui
                                             .selectable_value(
                                                 &mut self.baud_rate,
@@ -4811,6 +4850,7 @@ mod tests {
                         com_port: "ttyACM0".to_string(),
                         baud_rate: "57600".to_string(),
                         auto_reconnect: true,
+                        auto_switch_target: true,
                         cycle_time_ms: 20,
                         hardware: "Arduino NANO".to_string(),
                         online_target_hw: true,
@@ -4896,6 +4936,7 @@ mod tests {
         assert_eq!(loaded.last_folder, None);
         assert!(loaded.show_left_panel);
         assert!(loaded.show_right_panel);
+        assert!(loaded.auto_switch_target);
         assert_eq!(loaded.mouse_wheel_mode, crate::canvas::MouseWheelMode::PlcIde);
         assert_eq!(loaded.factory_io, crate::modbus_tcp::FactoryIoConfig::default());
         assert_eq!(loaded.factory_io.port, 1502);

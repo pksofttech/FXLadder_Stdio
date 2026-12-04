@@ -290,12 +290,15 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                 palette.accent_warn
             };
             let tip = format!(
-                "Connected: {} @ {} 7E1\nModel ID: {} | Mode: {} | Latency: {} ms\nClick to open PLC Connection Setup",
+                "Connected: {} — {} @ {} 7E1\nModel ID: {} (D8001={}) | Mode: {} | Latency: {} ms\nSpec: {}\nClick to open PLC Connection Setup",
+                info.identity.short_label(),
                 info.port,
                 info.baud,
                 info.model_id_hex,
+                info.identity.d8001,
                 info.status.label(),
-                info.latency_ms
+                info.latency_ms,
+                info.identity.spec_summary,
             );
             (lbl, if is_compact { 56.0 } else { 92.0 }, accent, true, tip)
         }

@@ -301,13 +301,17 @@ fn compute_rung_layout(rung: &Rung) -> (f32, f32, usize) {
 }
 
 fn resolve_element_symbol<'a>(program: &'a LadderProgram, el: &'a LadderElement) -> &'a str {
+    if let Some(sym) = program.resolve_user_symbol(&el.name) {
+        let trimmed = sym.trim();
+        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(&el.name) {
+            return trimmed;
+        }
+    }
     if !el.symbol.trim().is_empty() && !el.symbol.eq_ignore_ascii_case(&el.name) {
         return el.symbol.trim();
     }
-    if let Some(sym) = program.resolve_symbol(&el.name) {
-        if !sym.trim().is_empty() && !sym.eq_ignore_ascii_case(&el.name) {
-            return sym.trim();
-        }
+    if let Some(tag) = crate::special_regs::special_register_auto_tag(&el.name) {
+        return tag;
     }
     ""
 }
@@ -565,6 +569,37 @@ fn draw_element(
                 colors.text_primary,
                 escape_xml(&instr)
             );
+            if let Some(ref fx) = el.fx_func {
+                let mut seen: Vec<String> = Vec::new();
+                let mut op_tags: Vec<String> = Vec::new();
+                for arg in fx.active_args() {
+                    let trimmed = arg.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let canon = LadderProgram::canonical_address(trimmed);
+                    if seen.iter().any(|s| s == &canon) {
+                        continue;
+                    }
+                    if let Some(sym) = program.resolve_symbol(&canon) {
+                        if !sym.is_empty() {
+                            seen.push(canon.clone());
+                            op_tags.push(format!("{}:{}", canon, sym));
+                        }
+                    }
+                }
+                if !op_tags.is_empty() {
+                    let tag_line = op_tags.join("  ");
+                    let _ = writeln!(
+                        svg,
+                        r#"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="9.0" fill="{}">{}</text>"#,
+                        cx,
+                        by + box_h + 12.0,
+                        colors.text_secondary,
+                        escape_xml(&tag_line)
+                    );
+                }
+            }
         }
         TypeTag::Wire => {
             draw_line(svg, x, y_wire, x + w, y_wire, colors.wire, 2.0);
