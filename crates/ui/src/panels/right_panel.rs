@@ -271,24 +271,50 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
     ui.separator();
 
     // -------------------------------------------------------------------------
-    // Simulator Modbus Mode Control Bar (Factory I/O Modbus TCP Bridge)
+    // PKS Factory Simulator Control Bar (Dual-Role Modbus TCP Bridge)
     // -------------------------------------------------------------------------
     if app.work_mode == WorkMode::Simulator {
         let fio_running = app.factory_io_bridge.is_running();
-        let (fio_connected, fio_listening, fio_status_detail) = app
+        let (fio_connected, fio_listening, fio_status_detail, fio_tx, fio_rx, fio_err, fio_lat) =
+            app.factory_io_bridge
+                .shared()
+                .lock()
+                .map(|g| {
+                    (
+                        g.connected,
+                        g.listening,
+                        g.status_text.clone(),
+                        g.tx_count,
+                        g.rx_count,
+                        g.error_count,
+                        g.latency_ms,
+                    )
+                })
+                .unwrap_or((false, false, "Disconnected".to_string(), 0, 0, 0, 0));
+        let active_role = app
             .factory_io_bridge
-            .shared()
-            .lock()
-            .map(|g| (g.connected, g.listening, g.status_text.clone()))
-            .unwrap_or((false, false, "Disconnected".to_string()));
+            .active_role()
+            .unwrap_or(app.factory_io_cfg.role);
         let (led_col, status_tag) = if fio_running && fio_connected {
-            (palette.accent_ok, "Connected")
+            (
+                palette.accent_ok,
+                format!(":{} · {}ms", app.factory_io_cfg.port, fio_lat),
+            )
         } else if fio_running && fio_listening {
-            (palette.accent_warn, "Listening")
+            (
+                palette.accent_warn,
+                format!("Listen :{}", app.factory_io_cfg.port),
+            )
         } else if fio_running {
-            (palette.accent_warn, "Connecting")
+            (
+                palette.accent_warn,
+                format!("Sync :{}", app.factory_io_cfg.port),
+            )
         } else {
-            (palette.accent_heading, "Idle")
+            (
+                palette.accent_heading,
+                format!("{} :{}", active_role.short_label(), app.factory_io_cfg.port),
+            )
         };
         let border_col = if fio_running {
             led_col.gamma_multiply(0.65)
@@ -298,11 +324,16 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             palette.card_border
         };
         let tooltip = format!(
-            "Modbus Mode — Modbus TCP Simulator Bridge ({})\nEndpoint: {}:{} · Status: {}\nClick to configure & monitor",
-            app.factory_io_cfg.role.short_label(),
+            "PKS Factory Simulator — Modbus TCP Bridge ({})\nEndpoint: {}:{} (Unit {})\nStatus: {}\nTX: {} · RX: {} · Err: {} · Latency: {} ms\nClick to configure & monitor",
+            active_role.short_label(),
             app.factory_io_cfg.host,
             app.factory_io_cfg.port,
-            fio_status_detail
+            app.factory_io_cfg.unit_id,
+            fio_status_detail,
+            fio_tx,
+            fio_rx,
+            fio_err,
+            fio_lat
         );
         let mut open_modbus_dialog = false;
         let mut toggle_modbus_bridge = false;
@@ -329,7 +360,7 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                         },
                     );
                     modbus_job.append(
-                        "Modbus Mode",
+                        "PKS Factory Sim",
                         0.0,
                         egui::text::TextFormat {
                             font_id: egui::FontId::proportional(11.0),
@@ -360,7 +391,8 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
 
                     ui.label(
                         RichText::new(status_tag)
-                            .size(10.0)
+                            .monospace()
+                            .size(9.5)
                             .color(if fio_running {
                                 led_col
                             } else {
@@ -374,13 +406,13 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                             (
                                 "Disconnect",
                                 Color32::from_rgb(185, 28, 28),
-                                "Stop Modbus TCP bridge",
+                                "Stop PKS Factory Simulator Modbus TCP bridge",
                             )
                         } else {
                             (
                                 "Connect",
                                 Color32::from_rgb(3, 105, 161),
-                                "Start Modbus TCP bridge with current settings",
+                                "Start PKS Factory Simulator Modbus TCP bridge",
                             )
                         };
                         let toggle_btn = egui::Button::new(

@@ -185,6 +185,84 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             app.open_plc_connection_dialog();
         }
 
+        // 2b. Clickable PKS Factory Simulator Status Pill (Simulator mode or active bridge)
+        let pks_running = app.factory_io_bridge.is_running();
+        if app.work_mode == WorkMode::Simulator || pks_running {
+            let (pks_connected, pks_status, pks_tx, pks_rx, pks_err, pks_lat) = app
+                .factory_io_bridge
+                .shared()
+                .lock()
+                .map(|g| {
+                    (
+                        g.connected,
+                        g.status_text.clone(),
+                        g.tx_count,
+                        g.rx_count,
+                        g.error_count,
+                        g.latency_ms,
+                    )
+                })
+                .unwrap_or((false, "Disconnected".to_string(), 0, 0, 0, 0));
+
+            let (pks_text, pks_fg) = if pks_running && pks_connected {
+                (
+                    format!("● PKS Sim :{} · {}ms", app.factory_io_cfg.port, pks_lat),
+                    palette.accent_ok,
+                )
+            } else if pks_running {
+                (
+                    format!("◌ PKS Sim :{}", app.factory_io_cfg.port),
+                    palette.accent_warn,
+                )
+            } else {
+                ("○ PKS Sim".to_string(), palette.rung_text_dim)
+            };
+
+            let pks_bg = Color32::from_rgba_unmultiplied(
+                pks_fg.r(),
+                pks_fg.g(),
+                pks_fg.b(),
+                if pks_running { pill_alpha } else { pill_alpha / 2 },
+            );
+            let pks_btn = egui::Button::new(
+                RichText::new(pks_text)
+                    .monospace()
+                    .strong()
+                    .size(10.5)
+                    .color(pks_fg),
+            )
+            .fill(pks_bg)
+            .stroke(egui::Stroke::new(0.8, pks_fg.gamma_multiply(0.55)))
+            .corner_radius(CornerRadius::same(3))
+            .min_size(egui::vec2(62.0, 16.0));
+
+            let active_role = app
+                .factory_io_bridge
+                .active_role()
+                .unwrap_or(app.factory_io_cfg.role);
+            let pks_tip = format!(
+                "PKS Factory Simulator — Modbus TCP Bridge ({})\nEndpoint: {}:{} (Unit {})\nStatus: {}\nTX: {} · RX: {} · Err: {} · Latency: {} ms\nClick to open PKS Factory Simulator Bridge",
+                active_role.short_label(),
+                app.factory_io_cfg.host,
+                app.factory_io_cfg.port,
+                app.factory_io_cfg.unit_id,
+                pks_status,
+                pks_tx,
+                pks_rx,
+                pks_err,
+                pks_lat,
+            );
+
+            if ui
+                .add(pks_btn)
+                .on_hover_text(pks_tip)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                app.show_factory_io_dialog = true;
+            }
+        }
+
         // 3. Scan & Cycle Readout (non-Edit modes only)
         if app.work_mode != WorkMode::Edit {
             let (scan_cnt, cycle_ms) = if app.online_mode && app.online_target_hw {

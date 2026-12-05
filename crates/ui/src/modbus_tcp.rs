@@ -106,6 +106,32 @@ pub struct ModbusMappingRule {
     pub label: String,
 }
 
+fn default_io_timeout_ms() -> u64 {
+    300
+}
+
+fn default_reconnect_delay_ms() -> u64 {
+    500
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BridgePreset {
+    PksFactorySim,
+    FxStandard,
+    ScadaHmi,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BridgeProbeResult {
+    pub endpoint: String,
+    pub latency_ms: u32,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FactoryIoConfig {
@@ -114,12 +140,28 @@ pub struct FactoryIoConfig {
     pub port: u16,
     pub unit_id: u8,
     pub poll_interval_ms: u64,
+    #[serde(default = "default_io_timeout_ms")]
+    pub io_timeout_ms: u64,
+    #[serde(default = "default_true")]
+    pub auto_reconnect: bool,
+    #[serde(default = "default_reconnect_delay_ms")]
+    pub reconnect_delay_ms: u64,
+    #[serde(default = "default_true")]
+    pub auto_run_simulator: bool,
     pub di_count: usize,
     pub do_count: usize,
     pub ai_count: usize,
     pub ao_count: usize,
     pub ai_reg_base: u16,
     pub ao_reg_base: u16,
+    #[serde(default)]
+    pub di_modbus_base: u16,
+    #[serde(default)]
+    pub do_modbus_base: u16,
+    #[serde(default)]
+    pub ai_modbus_base: u16,
+    #[serde(default)]
+    pub ao_modbus_base: u16,
     #[serde(default)]
     pub custom_mappings: Vec<ModbusMappingRule>,
 }
@@ -132,12 +174,20 @@ impl Default for FactoryIoConfig {
             port: DEFAULT_FACTORY_IO_PORT,
             unit_id: DEFAULT_FACTORY_IO_UNIT_ID,
             poll_interval_ms: 20,
+            io_timeout_ms: default_io_timeout_ms(),
+            auto_reconnect: true,
+            reconnect_delay_ms: default_reconnect_delay_ms(),
+            auto_run_simulator: true,
             di_count: 16,
             do_count: 16,
             ai_count: 8,
             ao_count: 8,
             ai_reg_base: 100,
             ao_reg_base: 200,
+            di_modbus_base: 0,
+            do_modbus_base: 0,
+            ai_modbus_base: 0,
+            ao_modbus_base: 0,
             custom_mappings: Vec::new(),
         }
     }
@@ -157,25 +207,56 @@ impl FactoryIoConfig {
             port: self.port.max(1),
             unit_id: self.unit_id.clamp(1, 247),
             poll_interval_ms: self.poll_interval_ms.clamp(10, 500),
+            io_timeout_ms: self.io_timeout_ms.clamp(100, 3000),
+            auto_reconnect: self.auto_reconnect,
+            reconnect_delay_ms: self.reconnect_delay_ms.clamp(100, 5000),
+            auto_run_simulator: self.auto_run_simulator,
             di_count: self.di_count.min(MAX_FACTORY_IO_DI),
             do_count: self.do_count.min(MAX_FACTORY_IO_DO),
             ai_count: self.ai_count.min(MAX_FACTORY_IO_AI),
             ao_count: self.ao_count.min(MAX_FACTORY_IO_AO),
             ai_reg_base: self.ai_reg_base.min(7990),
             ao_reg_base: self.ao_reg_base.min(7990),
+            di_modbus_base: self.di_modbus_base.min(65500),
+            do_modbus_base: self.do_modbus_base.min(65500),
+            ai_modbus_base: self.ai_modbus_base.min(65500),
+            ao_modbus_base: self.ao_modbus_base.min(65500),
             custom_mappings: self.custom_mappings.clone(),
         }
     }
 
     /// Apply preset for PKS Factory Simulator (standard 16 DI / 16 DO, 8 AI @ D100, 8 AO @ D200, port 1502).
     pub fn apply_preset_pks_factory_sim(&mut self) {
+        if self.host.trim().is_empty() {
+            self.host = DEFAULT_FACTORY_IO_HOST.to_string();
+        }
         self.port = DEFAULT_FACTORY_IO_PORT;
+        self.unit_id = DEFAULT_FACTORY_IO_UNIT_ID;
         self.di_count = 16;
         self.do_count = 16;
         self.ai_count = 8;
         self.ao_count = 8;
         self.ai_reg_base = 100;
         self.ao_reg_base = 200;
+        self.di_modbus_base = 0;
+        self.do_modbus_base = 0;
+        self.ai_modbus_base = 0;
+        self.ao_modbus_base = 0;
+        self.custom_mappings.clear();
+    }
+
+    /// Apply preset for FX Standard full I/O (24 DI / 16 DO, 8 AI @ D100, 8 AO @ D200, zero Modbus offsets).
+    pub fn apply_preset_fx_standard(&mut self) {
+        self.di_count = MAX_FACTORY_IO_DI;
+        self.do_count = MAX_FACTORY_IO_DO;
+        self.ai_count = MAX_FACTORY_IO_AI;
+        self.ao_count = MAX_FACTORY_IO_AO;
+        self.ai_reg_base = 100;
+        self.ao_reg_base = 200;
+        self.di_modbus_base = 0;
+        self.do_modbus_base = 0;
+        self.ai_modbus_base = 0;
+        self.ao_modbus_base = 0;
         self.custom_mappings.clear();
     }
 
@@ -200,6 +281,53 @@ impl FactoryIoConfig {
             },
         ];
     }
+
+    /// Detect which built-in preset matches the current I/O & custom mapping configuration.
+    pub fn active_preset(&self) -> Option<BridgePreset> {
+        let has_scada_coil = self.custom_mappings.iter().any(|r| {
+            r.enabled
+                && r.kind == ModbusMapKind::Coil
+                && r.modbus_addr == 0
+                && r.count == 16
+                && r.plc_device.trim().eq_ignore_ascii_case("M0")
+        });
+        let has_scada_reg = self.custom_mappings.iter().any(|r| {
+            r.enabled
+                && r.kind == ModbusMapKind::HoldingRegister
+                && r.modbus_addr == 0
+                && r.count == 16
+                && r.plc_device.trim().eq_ignore_ascii_case("D0")
+        });
+        if self.custom_mappings.len() == 2 && has_scada_coil && has_scada_reg {
+            return Some(BridgePreset::ScadaHmi);
+        }
+
+        if self.custom_mappings.is_empty()
+            && self.ai_reg_base == 100
+            && self.ao_reg_base == 200
+            && self.di_modbus_base == 0
+            && self.do_modbus_base == 0
+            && self.ai_modbus_base == 0
+            && self.ao_modbus_base == 0
+        {
+            if self.di_count == 16
+                && self.do_count == 16
+                && self.ai_count == 8
+                && self.ao_count == 8
+            {
+                return Some(BridgePreset::PksFactorySim);
+            }
+            if self.di_count == MAX_FACTORY_IO_DI
+                && self.do_count == MAX_FACTORY_IO_DO
+                && self.ai_count == MAX_FACTORY_IO_AI
+                && self.ao_count == MAX_FACTORY_IO_AO
+            {
+                return Some(BridgePreset::FxStandard);
+            }
+        }
+
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -219,6 +347,7 @@ pub struct FactoryIoShared {
     pub last_error: Option<String>,
     pub tx_count: u64,
     pub rx_count: u64,
+    pub error_count: u64,
     pub latency_ms: u32,
 }
 
@@ -240,6 +369,7 @@ impl Default for FactoryIoShared {
             last_error: None,
             tx_count: 0,
             rx_count: 0,
+            error_count: 0,
             latency_ms: 0,
         }
     }
@@ -268,6 +398,133 @@ pub fn offset_plc_device(base: &str, offset: usize) -> Option<String> {
             Some(format!("{}{}", pfx, start + offset))
         }
         _ => None,
+    }
+}
+
+/// Validate a base FX3U PLC device address and count, returning the resolved range
+/// (e.g. `"M0..M15"`, `"X0..X17"`, or `"M0"` when `count == 1`) or a descriptive error message.
+pub fn validate_plc_device_range(base: &str, count: u16) -> Result<String, String> {
+    if count == 0 {
+        return Err("Count must be >= 1".to_string());
+    }
+    let trimmed = base.trim();
+    if trimmed.is_empty() {
+        return Err("Empty device".to_string());
+    }
+    let u = trimmed.to_ascii_uppercase();
+    let mut chars = u.chars();
+    let pfx = chars.next().unwrap();
+    let rest = chars.as_str();
+    if !matches!(pfx, 'X' | 'Y' | 'M' | 'S' | 'D' | 'T' | 'C') {
+        return Err("Unsupported prefix (use X/Y/M/S/D/T/C)".to_string());
+    }
+    if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Invalid device index (digits expected)".to_string());
+    }
+    if matches!(pfx, 'X' | 'Y') && rest.chars().any(|c| c == '8' || c == '9') {
+        return Err("Invalid octal digit (8/9) for X/Y".to_string());
+    }
+    let first = offset_plc_device(trimmed, 0)
+        .ok_or_else(|| "Invalid PLC device address".to_string())?;
+    if count == 1 {
+        return Ok(first);
+    }
+    let last = offset_plc_device(trimmed, count as usize - 1)
+        .ok_or_else(|| "Device address overflow".to_string())?;
+    Ok(format!("{}..{}", first, last))
+}
+
+/// Perform a one-shot connection/port probe for the configured Modbus TCP endpoint.
+///
+/// - **Client mode**: connects with `io_timeout_ms`, sends a lightweight 1-item Modbus read,
+///   validates the MBAP response (including valid Modbus exceptions, which prove a live server),
+///   and returns the measured RTT latency.
+/// - **Server mode**: verifies the bind address & port are available via `TcpListener::bind`.
+pub fn probe_modbus_tcp(cfg: &FactoryIoConfig) -> Result<BridgeProbeResult, String> {
+    let cfg = cfg.normalized();
+    let endpoint = format!("{}:{}", cfg.host, cfg.port);
+
+    match cfg.role {
+        ModbusTcpRole::Client => {
+            let timeout = Duration::from_millis(cfg.io_timeout_ms);
+            let start = Instant::now();
+            let mut stream = connect_with_timeout(&cfg.host, cfg.port, timeout)
+                .map_err(|e| format!("TCP connect to {} failed: {}", endpoint, e))?;
+            let _ = stream.set_nodelay(true);
+            let _ = stream.set_read_timeout(Some(timeout));
+            let _ = stream.set_write_timeout(Some(timeout));
+            let peer = stream
+                .peer_addr()
+                .map(|a| a.to_string())
+                .unwrap_or_else(|_| endpoint.clone());
+
+            let (req_fc, req_addr) = if cfg.di_count > 0 {
+                (MB_FC_READ_DISCRETE_INPUTS, cfg.di_modbus_base)
+            } else if cfg.ai_count > 0 {
+                (MB_FC_READ_INPUT_REGISTERS, cfg.ai_modbus_base)
+            } else {
+                (MB_FC_READ_COILS, 0)
+            };
+
+            let req_pdu = encode_read_pdu(req_fc, req_addr, 1);
+            let tx_id: u16 = 0x504B;
+            let frame = build_mbap_frame(tx_id, cfg.unit_id, &req_pdu);
+            stream
+                .write_all(&frame)
+                .map_err(|e| format!("Failed to send Modbus probe to {}: {}", peer, e))?;
+
+            let resp = read_mbap_frame(&mut stream)
+                .map_err(|e| format!("Failed to read Modbus response from {}: {}", peer, e))?;
+            let Some((resp_tx_id, _resp_unit, resp_pdu)) = resp else {
+                return Err(format!(
+                    "Modbus TCP probe to {} timed out after {} ms",
+                    peer, cfg.io_timeout_ms
+                ));
+            };
+            if resp_tx_id != tx_id {
+                return Err(format!(
+                    "MBAP transaction ID mismatch (expected 0x{:04X}, got 0x{:04X})",
+                    tx_id, resp_tx_id
+                ));
+            }
+            if resp_pdu.is_empty() {
+                return Err("Empty Modbus response PDU".to_string());
+            }
+
+            let latency_ms = start.elapsed().as_millis().min(u32::MAX as u128) as u32;
+            let detail = if (resp_pdu[0] & 0x80) != 0 {
+                let ex_code = resp_pdu.get(1).copied().unwrap_or(0);
+                format!(
+                    "Modbus TCP server reachable (FC 0x{:02X} @ {} exception 0x{:02X})",
+                    req_fc, req_addr, ex_code
+                )
+            } else {
+                format!(
+                    "Modbus FC 0x{:02X} @ {} OK (Unit ID {})",
+                    req_fc, req_addr, cfg.unit_id
+                )
+            };
+            Ok(BridgeProbeResult {
+                endpoint: peer,
+                latency_ms,
+                detail,
+            })
+        }
+        ModbusTcpRole::Server => match TcpListener::bind((cfg.host.as_str(), cfg.port)) {
+            Ok(listener) => {
+                let bound = listener
+                    .local_addr()
+                    .map(|a| a.to_string())
+                    .unwrap_or(endpoint);
+                drop(listener);
+                Ok(BridgeProbeResult {
+                    endpoint: bound,
+                    latency_ms: 0,
+                    detail: "Port is available for Server bind".to_string(),
+                })
+            }
+            Err(e) => Err(format!("Cannot bind {}: {}", endpoint, e)),
+        },
     }
 }
 
@@ -343,7 +600,7 @@ impl ModbusTcpBridgeHandle {
     }
 
     pub fn is_running(&self) -> bool {
-        self.worker.is_some()
+        self.worker.as_ref().is_some_and(|h| !h.is_finished())
     }
 
     pub fn active_role(&self) -> Option<ModbusTcpRole> {
@@ -368,6 +625,7 @@ impl ModbusTcpBridgeHandle {
             guard.last_error = None;
             guard.tx_count = 0;
             guard.rx_count = 0;
+            guard.error_count = 0;
             guard.latency_ms = 0;
             guard.status_text = match cfg.role {
                 ModbusTcpRole::Client => format!("Connecting to {}:{}...", cfg.host, cfg.port),
@@ -384,6 +642,15 @@ impl ModbusTcpBridgeHandle {
         self.stop_flag = Some(stop_flag);
         self.worker = Some(handle);
         self.active_role = Some(role);
+    }
+
+    pub fn reset_counters(&self) {
+        if let Ok(mut guard) = self.shared.lock() {
+            guard.tx_count = 0;
+            guard.rx_count = 0;
+            guard.error_count = 0;
+            guard.last_error = None;
+        }
     }
 
     pub fn stop(&mut self) {
@@ -468,6 +735,17 @@ pub fn encode_write_regs_pdu(start_addr: u16, regs: &[i32]) -> Vec<u8> {
     pdu
 }
 
+fn map_standard_offset(start: usize, count: usize, base: u16, len: usize) -> Option<usize> {
+    let base = base as usize;
+    let rel = start.checked_sub(base)?;
+    let end = rel.checked_add(count)?;
+    if end <= len {
+        Some(rel)
+    } else {
+        None
+    }
+}
+
 fn find_custom_rule(
     cfg: &FactoryIoConfig,
     kind: ModbusMapKind,
@@ -539,16 +817,16 @@ pub fn handle_server_pdu(
                 }
                 return resp;
             }
-            if start.checked_add(count).is_none_or(|end| end > cfg.di_count) {
+            let Some(rel) = map_standard_offset(start, count, cfg.di_modbus_base, cfg.di_count) else {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
-            }
+            };
             let byte_count = count.div_ceil(8);
             let mut resp = vec![0u8; 2 + byte_count];
             resp[0] = fc;
             resp[1] = byte_count as u8;
             if let Ok(guard) = shared.lock() {
                 for i in 0..count {
-                    if guard.discrete_inputs[start + i] {
+                    if guard.discrete_inputs[rel + i] {
                         resp[2 + (i / 8)] |= 1u8 << (i % 8);
                     }
                 }
@@ -582,16 +860,16 @@ pub fn handle_server_pdu(
                 }
                 return resp;
             }
-            if start.checked_add(count).is_none_or(|end| end > cfg.do_count) {
+            let Some(rel) = map_standard_offset(start, count, cfg.do_modbus_base, cfg.do_count) else {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
-            }
+            };
             let byte_count = count.div_ceil(8);
             let mut resp = vec![0u8; 2 + byte_count];
             resp[0] = fc;
             resp[1] = byte_count as u8;
             if let Ok(guard) = shared.lock() {
                 for i in 0..count {
-                    if guard.coils[start + i] {
+                    if guard.coils[rel + i] {
                         resp[2 + (i / 8)] |= 1u8 << (i % 8);
                     }
                 }
@@ -629,15 +907,15 @@ pub fn handle_server_pdu(
                 }
                 return resp;
             }
-            if start.checked_add(count).is_none_or(|end| end > cfg.ai_count) {
+            let Some(rel) = map_standard_offset(start, count, cfg.ai_modbus_base, cfg.ai_count) else {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
-            }
+            };
             let mut resp = Vec::with_capacity(2 + count * 2);
             resp.push(fc);
             resp.push((count * 2) as u8);
             if let Ok(guard) = shared.lock() {
                 for i in 0..count {
-                    let w = guard.input_regs[start + i].clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                    let w = guard.input_regs[rel + i].clamp(i16::MIN as i32, i16::MAX as i32) as i16;
                     resp.extend_from_slice(&w.to_be_bytes());
                 }
             }
@@ -668,15 +946,15 @@ pub fn handle_server_pdu(
                 }
                 return resp;
             }
-            if start.checked_add(count).is_none_or(|end| end > cfg.ao_count) {
+            let Some(rel) = map_standard_offset(start, count, cfg.ao_modbus_base, cfg.ao_count) else {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
-            }
+            };
             let mut resp = Vec::with_capacity(2 + count * 2);
             resp.push(fc);
             resp.push((count * 2) as u8);
             if let Ok(guard) = shared.lock() {
                 for i in 0..count {
-                    let w = guard.holding_regs[start + i].clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                    let w = guard.holding_regs[rel + i].clamp(i16::MIN as i32, i16::MAX as i32) as i16;
                     resp.extend_from_slice(&w.to_be_bytes());
                 }
             }
@@ -702,11 +980,11 @@ pub fn handle_server_pdu(
                 }
                 return vec![fc, pdu[1], pdu[2], pdu[3], pdu[4]];
             }
-            if addr >= cfg.di_count {
+            let Some(rel) = map_standard_offset(addr, 1, cfg.di_modbus_base, cfg.di_count) else {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
-            }
+            };
             if let Ok(mut guard) = shared.lock() {
-                guard.discrete_inputs[addr] = state;
+                guard.discrete_inputs[rel] = state;
             }
             vec![fc, pdu[1], pdu[2], pdu[3], pdu[4]]
         }
@@ -727,11 +1005,11 @@ pub fn handle_server_pdu(
                 }
                 return vec![fc, pdu[1], pdu[2], pdu[3], pdu[4]];
             }
-            if addr >= cfg.ai_count {
+            let Some(rel) = map_standard_offset(addr, 1, cfg.ai_modbus_base, cfg.ai_count) else {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
-            }
+            };
             if let Ok(mut guard) = shared.lock() {
-                guard.input_regs[addr] = val_i16 as i32;
+                guard.input_regs[rel] = val_i16 as i32;
             }
             vec![fc, pdu[1], pdu[2], pdu[3], pdu[4]]
         }
@@ -761,13 +1039,13 @@ pub fn handle_server_pdu(
                 }
                 return vec![fc, pdu[1], pdu[2], pdu[3], pdu[4]];
             }
-            if start.checked_add(count).is_none_or(|end| end > cfg.di_count) {
+            let Some(rel) = map_standard_offset(start, count, cfg.di_modbus_base, cfg.di_count) else {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
-            }
+            };
             if let Ok(mut guard) = shared.lock() {
                 for i in 0..count {
                     let bit = (pdu[6 + (i / 8)] & (1u8 << (i % 8))) != 0;
-                    guard.discrete_inputs[start + i] = bit;
+                    guard.discrete_inputs[rel + i] = bit;
                 }
             }
             vec![fc, pdu[1], pdu[2], pdu[3], pdu[4]]
@@ -800,14 +1078,14 @@ pub fn handle_server_pdu(
                 }
                 return vec![fc, pdu[1], pdu[2], pdu[3], pdu[4]];
             }
-            if start.checked_add(count).is_none_or(|end| end > cfg.ai_count) {
+            let Some(rel) = map_standard_offset(start, count, cfg.ai_modbus_base, cfg.ai_count) else {
                 return vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS];
-            }
+            };
             if let Ok(mut guard) = shared.lock() {
                 for i in 0..count {
                     let off = 6 + i * 2;
                     let val = i16::from_be_bytes([pdu[off], pdu[off + 1]]) as i32;
-                    guard.input_regs[start + i] = val;
+                    guard.input_regs[rel + i] = val;
                 }
             }
             vec![fc, pdu[1], pdu[2], pdu[3], pdu[4]]
@@ -944,6 +1222,8 @@ fn run_client_worker(
     stop: Arc<AtomicBool>,
 ) {
     let endpoint = format!("{}:{}", cfg.host, cfg.port);
+    let io_timeout = Duration::from_millis(cfg.io_timeout_ms);
+    let reconnect_delay = Duration::from_millis(cfg.reconnect_delay_ms);
     let mut tx_id: u16 = 0;
 
     while !stop.load(Ordering::Relaxed) {
@@ -954,23 +1234,30 @@ fn run_client_worker(
             guard.status_text = format!("Connecting to {}...", endpoint);
         }
 
-        let mut stream = match connect_with_timeout(&cfg.host, cfg.port, Duration::from_millis(800))
-        {
+        let mut stream = match connect_with_timeout(&cfg.host, cfg.port, io_timeout) {
             Ok(s) => s,
             Err(e) => {
                 if let Ok(mut guard) = shared.lock() {
                     guard.connected = false;
+                    guard.error_count = guard.error_count.saturating_add(1);
                     guard.last_error = Some(e.to_string());
-                    guard.status_text = format!("Reconnecting to {}...", endpoint);
+                    guard.status_text = if cfg.auto_reconnect {
+                        format!("Reconnecting to {}...", endpoint)
+                    } else {
+                        format!("Connection failed: {}", endpoint)
+                    };
                 }
-                sleep_interruptible(Duration::from_millis(500), &stop);
+                if !cfg.auto_reconnect {
+                    break;
+                }
+                sleep_interruptible(reconnect_delay, &stop);
                 continue;
             }
         };
 
         let _ = stream.set_nodelay(true);
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
-        let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
+        let _ = stream.set_read_timeout(Some(io_timeout));
+        let _ = stream.set_write_timeout(Some(io_timeout));
         let peer_str = stream
             .peer_addr()
             .map(|a| a.to_string())
@@ -1003,16 +1290,24 @@ fn run_client_worker(
                     if let Ok(mut guard) = shared.lock() {
                         guard.connected = false;
                         guard.peer_addr = None;
+                        guard.error_count = guard.error_count.saturating_add(1);
                         guard.last_error = Some(e.to_string());
-                        guard.status_text = format!("Connection lost — retrying {}...", endpoint);
+                        guard.status_text = if cfg.auto_reconnect {
+                            format!("Connection lost — retrying {}...", endpoint)
+                        } else {
+                            format!("Disconnected from {}", endpoint)
+                        };
                     }
                     break;
                 }
             }
         }
 
+        if !cfg.auto_reconnect {
+            break;
+        }
         if !stop.load(Ordering::Relaxed) {
-            sleep_interruptible(Duration::from_millis(500), &stop);
+            sleep_interruptible(reconnect_delay, &stop);
         }
     }
 }
@@ -1025,7 +1320,11 @@ fn client_poll_cycle(
 ) -> io::Result<()> {
     // 1. Read Discrete Inputs (FC 0x02) -> X0..X27
     if cfg.di_count > 0 {
-        let req = encode_read_pdu(MB_FC_READ_DISCRETE_INPUTS, 0, cfg.di_count as u16);
+        let req = encode_read_pdu(
+            MB_FC_READ_DISCRETE_INPUTS,
+            cfg.di_modbus_base,
+            cfg.di_count as u16,
+        );
         let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
         let expected_bytes = cfg.di_count.div_ceil(8);
         if resp[0] != MB_FC_READ_DISCRETE_INPUTS
@@ -1046,7 +1345,11 @@ fn client_poll_cycle(
 
     // 2. Read Input Registers (FC 0x04) -> D[ai_reg_base..]
     if cfg.ai_count > 0 {
-        let req = encode_read_pdu(MB_FC_READ_INPUT_REGISTERS, 0, cfg.ai_count as u16);
+        let req = encode_read_pdu(
+            MB_FC_READ_INPUT_REGISTERS,
+            cfg.ai_modbus_base,
+            cfg.ai_count as u16,
+        );
         let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
         let expected_bytes = cfg.ai_count * 2;
         if resp[0] != MB_FC_READ_INPUT_REGISTERS
@@ -1078,7 +1381,7 @@ fn client_poll_cycle(
 
     // 3. Write Multiple Coils (FC 0x0F) <- Y0..Y17
     if !coils_snap.is_empty() {
-        let req = encode_write_coils_pdu(0, &coils_snap);
+        let req = encode_write_coils_pdu(cfg.do_modbus_base, &coils_snap);
         let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
         if resp[0] != MB_FC_WRITE_MULTIPLE_COILS {
             return Err(io::Error::new(
@@ -1090,7 +1393,7 @@ fn client_poll_cycle(
 
     // 4. Write Multiple Registers (FC 0x10) <- D[ao_reg_base..]
     if !regs_snap.is_empty() {
-        let req = encode_write_regs_pdu(0, &regs_snap);
+        let req = encode_write_regs_pdu(cfg.ao_modbus_base, &regs_snap);
         let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
         if resp[0] != MB_FC_WRITE_MULTIPLE_REGISTERS {
             return Err(io::Error::new(
@@ -1217,6 +1520,7 @@ fn run_server_worker(
             if let Ok(mut guard) = shared.lock() {
                 guard.listening = false;
                 guard.connected = false;
+                guard.error_count = guard.error_count.saturating_add(1);
                 guard.last_error = Some(format!("Bind {} failed: {}", bind_addr, e));
                 guard.status_text = format!("Bind failed on {}", bind_addr);
             }
@@ -1248,8 +1552,8 @@ fn run_server_worker(
             Ok((mut stream, peer)) => {
                 let _ = stream.set_nonblocking(false);
                 let _ = stream.set_nodelay(true);
-                let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
-                let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(100.min(cfg.io_timeout_ms))));
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(cfg.io_timeout_ms)));
 
                 let peer_str = peer.to_string();
                 if let Ok(mut guard) = shared.lock() {
@@ -1271,6 +1575,7 @@ fn run_server_worker(
                             let resp_frame = build_mbap_frame(tx_id, unit_id, &resp_pdu);
                             if let Err(e) = stream.write_all(&resp_frame) {
                                 if let Ok(mut guard) = shared.lock() {
+                                    guard.error_count = guard.error_count.saturating_add(1);
                                     guard.last_error = Some(e.to_string());
                                 }
                                 break;
@@ -1285,6 +1590,7 @@ fn run_server_worker(
                         Err(e) => {
                             if e.kind() != io::ErrorKind::UnexpectedEof {
                                 if let Ok(mut guard) = shared.lock() {
+                                    guard.error_count = guard.error_count.saturating_add(1);
                                     guard.last_error = Some(e.to_string());
                                 }
                             }
@@ -1304,6 +1610,7 @@ fn run_server_worker(
             }
             Err(e) => {
                 if let Ok(mut guard) = shared.lock() {
+                    guard.error_count = guard.error_count.saturating_add(1);
                     guard.last_error = Some(e.to_string());
                 }
                 thread::sleep(Duration::from_millis(50));
@@ -1433,6 +1740,7 @@ mod tests {
             ai_reg_base: 100,
             ao_reg_base: 200,
             custom_mappings: Vec::new(),
+            ..FactoryIoConfig::default()
         };
         bridge.start(cfg);
 
@@ -1506,6 +1814,7 @@ mod tests {
             ai_reg_base: 100,
             ao_reg_base: 200,
             custom_mappings: Vec::new(),
+            ..FactoryIoConfig::default()
         };
         bridge.start(cfg);
 
@@ -1677,6 +1986,298 @@ mod tests {
                 d3[0],
                 d3[1],
             ]
+        );
+    }
+
+    #[test]
+    fn test_factory_io_config_backwards_compat_deserialization() {
+        let old_json = r#"{
+            "role": "Server",
+            "host": "0.0.0.0",
+            "port": 5020,
+            "unit_id": 3,
+            "poll_interval_ms": 50,
+            "di_count": 24,
+            "do_count": 16,
+            "ai_count": 4,
+            "ao_count": 4,
+            "ai_reg_base": 120,
+            "ao_reg_base": 220
+        }"#;
+        let cfg: FactoryIoConfig =
+            serde_json::from_str(old_json).expect("deserialize legacy FactoryIoConfig");
+        assert_eq!(cfg.role, ModbusTcpRole::Server);
+        assert_eq!(cfg.host, "0.0.0.0");
+        assert_eq!(cfg.port, 5020);
+        assert_eq!(cfg.unit_id, 3);
+        assert_eq!(cfg.poll_interval_ms, 50);
+        assert_eq!(cfg.io_timeout_ms, 300);
+        assert!(cfg.auto_reconnect);
+        assert_eq!(cfg.reconnect_delay_ms, 500);
+        assert!(cfg.auto_run_simulator);
+        assert_eq!(cfg.di_modbus_base, 0);
+        assert_eq!(cfg.do_modbus_base, 0);
+        assert_eq!(cfg.ai_modbus_base, 0);
+        assert_eq!(cfg.ao_modbus_base, 0);
+        assert!(cfg.custom_mappings.is_empty());
+    }
+
+    #[test]
+    fn test_active_preset_detection_and_apply() {
+        let mut cfg = FactoryIoConfig::default();
+        assert_eq!(cfg.active_preset(), Some(BridgePreset::PksFactorySim));
+
+        cfg.apply_preset_fx_standard();
+        assert_eq!(cfg.di_count, MAX_FACTORY_IO_DI);
+        assert_eq!(cfg.do_count, MAX_FACTORY_IO_DO);
+        assert_eq!(cfg.ai_count, MAX_FACTORY_IO_AI);
+        assert_eq!(cfg.ao_count, MAX_FACTORY_IO_AO);
+        assert_eq!(cfg.active_preset(), Some(BridgePreset::FxStandard));
+
+        cfg.apply_preset_scada_hmi();
+        assert_eq!(cfg.active_preset(), Some(BridgePreset::ScadaHmi));
+
+        cfg.host.clear();
+        cfg.port = 502;
+        cfg.unit_id = 7;
+        cfg.di_modbus_base = 100;
+        cfg.apply_preset_pks_factory_sim();
+        assert_eq!(cfg.host, DEFAULT_FACTORY_IO_HOST);
+        assert_eq!(cfg.port, DEFAULT_FACTORY_IO_PORT);
+        assert_eq!(cfg.unit_id, DEFAULT_FACTORY_IO_UNIT_ID);
+        assert_eq!(cfg.di_modbus_base, 0);
+        assert_eq!(cfg.active_preset(), Some(BridgePreset::PksFactorySim));
+
+        cfg.di_modbus_base = 10;
+        assert_eq!(cfg.active_preset(), None);
+    }
+
+    #[test]
+    fn test_validate_plc_device_range_octal_and_decimal() {
+        assert_eq!(validate_plc_device_range("X0", 16), Ok("X0..X17".to_string()));
+        assert_eq!(validate_plc_device_range("y10", 1), Ok("Y10".to_string()));
+        assert_eq!(validate_plc_device_range("D100", 8), Ok("D100..D107".to_string()));
+        assert_eq!(validate_plc_device_range("M0", 16), Ok("M0..M15".to_string()));
+
+        assert!(validate_plc_device_range("", 8).is_err());
+        assert!(validate_plc_device_range("X8", 4).is_err());
+        assert!(validate_plc_device_range("Y19", 4).is_err());
+        assert!(validate_plc_device_range("Z0", 4).is_err());
+        assert!(validate_plc_device_range("M0", 0).is_err());
+    }
+
+    #[test]
+    fn test_modbus_base_address_offsets_client_and_server() {
+        // 1. Server PDU offset mapping
+        let srv_cfg = FactoryIoConfig {
+            role: ModbusTcpRole::Server,
+            di_count: 8,
+            do_count: 8,
+            ai_count: 4,
+            ao_count: 4,
+            di_modbus_base: 100,
+            do_modbus_base: 200,
+            ai_modbus_base: 300,
+            ao_modbus_base: 400,
+            ..FactoryIoConfig::default()
+        };
+        let shared = Arc::new(Mutex::new(FactoryIoShared::default()));
+        {
+            let mut g = shared.lock().unwrap();
+            g.coils[2] = true;
+            g.holding_regs[1] = 1234;
+        }
+        // Below base -> Illegal Data Address
+        let ex = handle_server_pdu(&encode_read_pdu(MB_FC_READ_DISCRETE_INPUTS, 0, 1), &srv_cfg, &shared);
+        assert_eq!(ex, vec![MB_FC_READ_DISCRETE_INPUTS | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS]);
+        // At DO base 200 -> reads coils[2]
+        let ok_do = handle_server_pdu(&encode_read_pdu(MB_FC_READ_DISCRETE_INPUTS, 200, 8), &srv_cfg, &shared);
+        assert_eq!(ok_do, vec![MB_FC_READ_DISCRETE_INPUTS, 1, 1 << 2]);
+        // At AO base 400 -> reads holding_regs[1] == 1234
+        let ok_ao = handle_server_pdu(&encode_read_pdu(MB_FC_READ_INPUT_REGISTERS, 401, 1), &srv_cfg, &shared);
+        let b = 1234i16.to_be_bytes();
+        assert_eq!(ok_ao, vec![MB_FC_READ_INPUT_REGISTERS, 2, b[0], b[1]]);
+        // Write coil at DI base 103 -> discrete_inputs[3]
+        let ok_di = handle_server_pdu(&[MB_FC_WRITE_SINGLE_COIL, 0x00, 103, 0xFF, 0x00], &srv_cfg, &shared);
+        assert_eq!(ok_di, vec![MB_FC_WRITE_SINGLE_COIL, 0x00, 103, 0xFF, 0x00]);
+        assert!(shared.lock().unwrap().discrete_inputs[3]);
+        // Write reg at AI base 302 -> input_regs[2]
+        let v = (-77i16).to_be_bytes();
+        let ok_ai = handle_server_pdu(
+            &[MB_FC_WRITE_SINGLE_REGISTER, 0x01, 0x2E, v[0], v[1]],
+            &srv_cfg,
+            &shared,
+        );
+        assert_eq!(ok_ai, vec![MB_FC_WRITE_SINGLE_REGISTER, 0x01, 0x2E, v[0], v[1]]);
+        assert_eq!(shared.lock().unwrap().input_regs[2], -77);
+
+        // 2. Client mode loopback with non-zero Modbus start addresses
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock offset server");
+        let port = listener.local_addr().unwrap().port();
+        let mock_stop = Arc::new(AtomicBool::new(false));
+        let mock_stop_srv = Arc::clone(&mock_stop);
+        let seen_addrs = Arc::new(Mutex::new(Vec::<(u8, u16)>::new()));
+        let seen_addrs_srv = Arc::clone(&seen_addrs);
+
+        let srv_thread = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept offset client");
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+            while !mock_stop_srv.load(Ordering::Relaxed) {
+                match read_mbap_frame(&mut stream) {
+                    Ok(None) => continue,
+                    Ok(Some((tx_id, unit_id, pdu))) => {
+                        let start = u16::from_be_bytes([pdu[1], pdu[2]]);
+                        seen_addrs_srv.lock().unwrap().push((pdu[0], start));
+                        let resp_pdu = match pdu[0] {
+                            MB_FC_READ_DISCRETE_INPUTS => vec![MB_FC_READ_DISCRETE_INPUTS, 1, 0b0000_0010],
+                            MB_FC_READ_INPUT_REGISTERS => {
+                                let w = 555i16.to_be_bytes();
+                                vec![MB_FC_READ_INPUT_REGISTERS, 2, w[0], w[1]]
+                            }
+                            MB_FC_WRITE_MULTIPLE_COILS => {
+                                vec![MB_FC_WRITE_MULTIPLE_COILS, pdu[1], pdu[2], pdu[3], pdu[4]]
+                            }
+                            MB_FC_WRITE_MULTIPLE_REGISTERS => {
+                                vec![MB_FC_WRITE_MULTIPLE_REGISTERS, pdu[1], pdu[2], pdu[3], pdu[4]]
+                            }
+                            fc => vec![fc | 0x80, MB_EX_ILLEGAL_FUNCTION],
+                        };
+                        let frame = build_mbap_frame(tx_id, unit_id, &resp_pdu);
+                        if stream.write_all(&frame).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let mut bridge = ModbusTcpBridgeHandle::new();
+        let client_cfg = FactoryIoConfig {
+            role: ModbusTcpRole::Client,
+            host: "127.0.0.1".to_string(),
+            port,
+            poll_interval_ms: 15,
+            di_count: 8,
+            do_count: 8,
+            ai_count: 1,
+            ao_count: 1,
+            di_modbus_base: 10,
+            do_modbus_base: 20,
+            ai_modbus_base: 30,
+            ao_modbus_base: 40,
+            ..FactoryIoConfig::default()
+        };
+        bridge.start(client_cfg);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if bridge.shared().lock().unwrap().rx_count >= 4 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+
+        {
+            let shared = bridge.shared();
+            let g = shared.lock().unwrap();
+            assert!(g.discrete_inputs[1]);
+            assert_eq!(g.input_regs[0], 555);
+        }
+        {
+            let addrs = seen_addrs.lock().unwrap();
+            assert!(addrs.contains(&(MB_FC_READ_DISCRETE_INPUTS, 10)));
+            assert!(addrs.contains(&(MB_FC_READ_INPUT_REGISTERS, 30)));
+            assert!(addrs.contains(&(MB_FC_WRITE_MULTIPLE_COILS, 20)));
+            assert!(addrs.contains(&(MB_FC_WRITE_MULTIPLE_REGISTERS, 40)));
+        }
+
+        bridge.stop();
+        mock_stop.store(true, Ordering::SeqCst);
+        let _ = srv_thread.join();
+    }
+
+    #[test]
+    fn test_probe_modbus_tcp_client_and_server() {
+        // 1. Server probe confirms ephemeral port is available
+        let ephemeral = TcpListener::bind("127.0.0.1:0").expect("pick free port");
+        let free_port = ephemeral.local_addr().unwrap().port();
+        drop(ephemeral);
+
+        let srv_probe_cfg = FactoryIoConfig {
+            role: ModbusTcpRole::Server,
+            host: "127.0.0.1".to_string(),
+            port: free_port,
+            ..FactoryIoConfig::default()
+        };
+        let srv_res = probe_modbus_tcp(&srv_probe_cfg).expect("server port should be free");
+        assert!(srv_res.endpoint.ends_with(&format!(":{}", free_port)));
+        assert!(srv_res.detail.contains("available"));
+
+        // 2. Client probe succeeds against a live mock Modbus TCP server
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock probe server");
+        let port = listener.local_addr().unwrap().port();
+        let srv_thread = thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                if let Ok(Some((tx_id, unit_id, _pdu))) = read_mbap_frame(&mut stream) {
+                    let resp = build_mbap_frame(tx_id, unit_id, &[MB_FC_READ_DISCRETE_INPUTS, 1, 0x01]);
+                    let _ = stream.write_all(&resp);
+                }
+            }
+        });
+
+        let client_cfg = FactoryIoConfig {
+            role: ModbusTcpRole::Client,
+            host: "127.0.0.1".to_string(),
+            port,
+            io_timeout_ms: 500,
+            ..FactoryIoConfig::default()
+        };
+        let client_res = probe_modbus_tcp(&client_cfg).expect("client probe should succeed");
+        assert!(client_res.endpoint.ends_with(&format!(":{}", port)));
+        assert!(client_res.latency_ms < 1000);
+        assert!(client_res.detail.contains("OK"));
+
+        let _ = srv_thread.join();
+    }
+
+    #[test]
+    fn test_is_running_false_after_non_reconnecting_failure() {
+        // Bind and immediately drop a loopback listener so the port refuses connections
+        let listener = TcpListener::bind("127.0.0.1:0").expect("pick closed loopback port");
+        let closed_port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let mut bridge = ModbusTcpBridgeHandle::new();
+        let cfg = FactoryIoConfig {
+            role: ModbusTcpRole::Client,
+            host: "127.0.0.1".to_string(),
+            port: closed_port,
+            io_timeout_ms: 150,
+            auto_reconnect: false,
+            ..FactoryIoConfig::default()
+        };
+        bridge.start(cfg);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && bridge.is_running() {
+            thread::sleep(Duration::from_millis(15));
+        }
+
+        assert!(
+            !bridge.is_running(),
+            "is_running() should become false after worker exits on non-reconnecting failure"
+        );
+        let shared = bridge.shared();
+        let guard = shared.lock().unwrap();
+        assert!(
+            guard.last_error.is_some(),
+            "last_error should be preserved after non-reconnecting failure"
+        );
+        assert!(
+            guard.error_count >= 1,
+            "error_count should be incremented on connection failure"
         );
     }
 }

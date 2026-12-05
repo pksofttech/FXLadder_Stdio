@@ -454,6 +454,8 @@ pub struct CanvasApp {
     pub factory_io_cfg: crate::modbus_tcp::FactoryIoConfig,
     pub factory_io_bridge: crate::modbus_tcp::ModbusTcpBridgeHandle,
     pub show_factory_io_dialog: bool,
+    pub factory_io_dialog_tab: u8,
+    pub factory_io_probe_result: Option<Result<crate::modbus_tcp::BridgeProbeResult, String>>,
     pub updater: crate::updater::AppUpdater,
     pub autosave_enabled: bool,
     pub last_autosave_time: Instant,
@@ -576,6 +578,8 @@ impl Default for CanvasApp {
             factory_io_cfg: settings.factory_io.normalized(),
             factory_io_bridge: crate::modbus_tcp::ModbusTcpBridgeHandle::new(),
             show_factory_io_dialog: false,
+            factory_io_dialog_tab: 0,
+            factory_io_probe_result: None,
             updater: crate::updater::AppUpdater::with_settings(
                 settings.update_use_custom_server,
                 if settings.update_repo_owner.trim().is_empty() {
@@ -683,12 +687,27 @@ impl CanvasApp {
         }
         let cfg = self.factory_io_cfg.normalized();
         self.factory_io_cfg = cfg.clone();
+        if cfg.auto_run_simulator && !self.doc.simulator.is_running() {
+            self.doc.start_simulation();
+        }
         self.save_settings();
         self.factory_io_bridge.start(cfg);
     }
 
     pub fn stop_factory_io_bridge(&mut self) {
         self.factory_io_bridge.stop();
+    }
+
+    pub fn restart_factory_io_bridge(&mut self) {
+        if self.factory_io_bridge.is_running() {
+            self.stop_factory_io_bridge();
+        }
+        self.start_factory_io_bridge();
+    }
+
+    pub fn run_factory_io_probe(&mut self) {
+        let cfg = self.factory_io_cfg.normalized();
+        self.factory_io_probe_result = Some(crate::modbus_tcp::probe_modbus_tcp(&cfg));
     }
 
     pub fn toggle_factory_io_bridge(&mut self) {
@@ -4882,6 +4901,7 @@ mod tests {
                             ai_reg_base: 120,
                             ao_reg_base: 220,
                             custom_mappings: Vec::new(),
+                            ..crate::modbus_tcp::FactoryIoConfig::default()
                         },
                     };
                     let json = serde_json::to_string_pretty(&settings).unwrap();

@@ -417,7 +417,7 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                 app.timing_chart.open = true;
                 ui.close();
             }
-            if ui.button("Modbus Mode (Modbus TCP)...").clicked() {
+            if ui.button("PKS Factory Simulator (Modbus TCP)...").clicked() {
                 app.show_factory_io_dialog = true;
                 ui.close();
             }

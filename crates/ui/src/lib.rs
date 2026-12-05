@@ -12,6 +12,6 @@ pub mod updater;
 
 pub use app::{AppSettings, CanvasApp};
 pub use canvas::{CanvasViewport, MouseWheelMode};
-pub use modbus_tcp::{FactoryIoConfig, ModbusTcpRole};
+pub use modbus_tcp::{BridgePreset, BridgeProbeResult, FactoryIoConfig, ModbusTcpRole};
 pub use theme::{AppTheme, ThemePalette};
 pub use tools::ActiveTool;
