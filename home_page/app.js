@@ -30,6 +30,80 @@ const SITE_CONFIG = {
 };
 
 /**
+ * Curated Theme Configurations & Dynamic SVG Palettes
+ */
+const THEME_CONFIG = {
+  industrial: {
+    swatch: "conic-gradient(#0f172a 0deg 140deg, #38bdf8 140deg 260deg, #22c55e 260deg 360deg)",
+    shortTh: "Industrial",
+    shortEn: "Industrial",
+    footerLabel: "Industrial Dark UI",
+    svg: {
+      hot: "#22c55e",
+      off: "#475569",
+      accent: "#38bdf8",
+      danger: "#ef4444",
+      warn: "#f59e0b",
+      l1: "#f59e0b",
+      l2: "#64748b",
+      coil: "#4ade80",
+      subtext: "#94a3b8"
+    }
+  },
+  light: {
+    swatch: "conic-gradient(#f4f7fb 0deg 140deg, #0284c7 140deg 260deg, #15803d 260deg 360deg)",
+    shortTh: "Light",
+    shortEn: "Light",
+    footerLabel: "Blueprint Light UI",
+    svg: {
+      hot: "#15803d",
+      off: "#94a3b8",
+      accent: "#0369a1",
+      danger: "#dc2626",
+      warn: "#b45309",
+      l1: "#b45309",
+      l2: "#475569",
+      coil: "#15803d",
+      subtext: "#475569"
+    }
+  },
+  modern: {
+    swatch: "conic-gradient(#1e2228 0deg 140deg, #60a5fa 140deg 260deg, #34d399 260deg 360deg)",
+    shortTh: "Modern",
+    shortEn: "Modern",
+    footerLabel: "Modern Slate UI",
+    svg: {
+      hot: "#34d399",
+      off: "#525b6b",
+      accent: "#60a5fa",
+      danger: "#f87171",
+      warn: "#e6b450",
+      l1: "#e6b450",
+      l2: "#6b7280",
+      coil: "#6ee7b7",
+      subtext: "#98a2b0"
+    }
+  },
+  hmi: {
+    swatch: "conic-gradient(#0b0d12 0deg 140deg, #f97316 140deg 260deg, #38bdf8 260deg 360deg)",
+    shortTh: "HMI Amber",
+    shortEn: "HMI Amber",
+    footerLabel: "Factory HMI Amber UI",
+    svg: {
+      hot: "#22c55e",
+      off: "#475569",
+      accent: "#fb923c",
+      danger: "#ef4444",
+      warn: "#fbbf24",
+      l1: "#fbbf24",
+      l2: "#64748b",
+      coil: "#4ade80",
+      subtext: "#98a1b2"
+    }
+  }
+};
+
+/**
  * Bilingual Dictionary (TH / EN)
  */
 const I18N = {
@@ -43,6 +117,17 @@ const I18N = {
     nav_download: "ดาวน์โหลด",
     nav_report: "แจ้งปัญหา",
     nav_donate: "☕ สนับสนุนผู้พัฒนา",
+
+    theme_menu_title: "🎨 ธีมแนะนำ (Recommended Themes)",
+    theme_rec_badge: "★ แนะนำ",
+    theme_industrial_name: "Industrial Dark",
+    theme_industrial_desc: "OLED น้ำเงินเข้ม คอนทราสต์สูง (ค่าเริ่มต้น)",
+    theme_light_name: "Blueprint Light",
+    theme_light_desc: "โหมดสว่างสไตล์แบบพิมพ์เขียว PLC อ่านชัดกลางวัน",
+    theme_modern_name: "Modern Slate",
+    theme_modern_desc: "โทนกราไฟต์นุ่มนวล ถนอมสายตาสำหรับเขียนโปรแกรมยาวนาน",
+    theme_hmi_name: "Factory HMI Amber",
+    theme_hmi_desc: "จอควบคุม SCADA OLED โทนอำพัน-ส้มอุตสาหกรรม",
 
     hero_badge: "Mitsubishi FX3U / FX3U Clone Ladder IDE & PKS Factory Simulator Bridge",
     status_prerelease_short: "สถานะ: ปรับปรุงก่อนปล่อยออกอย่างเป็นทางการ",
@@ -72,7 +157,7 @@ const I18N = {
     feat_subtitle: "ออกแบบมาเพื่องานการเรียนการสอน PLC, การเชื่อมต่อบอร์ด FX3U-14MT / 24MT / 40MT และจำลองสายการผลิต 3 มิติร่วมกับ PKS Factory Simulator",
 
     f1_title: "Ladder Diagram & .il IDE (4 Schematic Styles)",
-    f1_desc: "วาดวงจร Ladder ความเร็วสูงพร้อมแปลงไป-กลับ Instruction List (.il) รองรับ 4 สไตล์สัญลักษณ์ (IEC 61131-3, JIC / NEMA, European DIN / JIS, Push Button & Pilot Lamp), Multi-line Comments, Global Symbol Table และธีม Light / Dark",
+    f1_desc: "วาดวงจร Ladder ความเร็วสูงพร้อมแปลงไป-กลับ Instruction List (.il) รองรับ 4 สไตล์สัญลักษณ์ (IEC 61131-3, JIC / NEMA, European DIN / JIS, Push Button & Pilot Lamp), Multi-line Comments, Global Symbol Table และ 4 ธีม (Industrial Dark, Blueprint Light, Modern Slate, HMI Amber)",
     f2_title: "75 FX3U Applied Instructions (FNC)",
     f2_desc: "รองรับคำสั่งประยุกต์ FX3U ครบ 75 คำสั่งใน 9 หมวด ทั้ง Data Move & Block, Compare, Math, Bitwise & Rotate, FIFO/Shift, Program Flow, Motion/PWM (PLSY/PWM/DRVI), RTC (TRD/TWR) และ RS-485/Modbus/Inverter (ADPRW/RS/IVWR)",
     f3_title: "Real-Time Simulator & FX Online Monitor",
@@ -264,6 +349,17 @@ const I18N = {
     nav_report: "Report Issue",
     nav_donate: "☕ Donate / Support",
 
+    theme_menu_title: "🎨 Recommended Themes",
+    theme_rec_badge: "★ Recommended",
+    theme_industrial_name: "Industrial Dark",
+    theme_industrial_desc: "Deep OLED navy with high-contrast electric cyan (Default)",
+    theme_light_name: "Blueprint Light",
+    theme_light_desc: "Crisp daylight PLC blueprint palette for bright environments",
+    theme_modern_name: "Modern Slate",
+    theme_modern_desc: "Soft graphite charcoal tailored for long engineering sessions",
+    theme_hmi_name: "Factory HMI Amber",
+    theme_hmi_desc: "High-contrast SCADA OLED with industrial amber-orange accents",
+
     hero_badge: "Mitsubishi FX3U / FX3U Clone Ladder IDE & PKS Factory Simulator Bridge",
     status_prerelease_short: "Status: Refining before official release",
     status_prerelease_tag: "PRE-RELEASE",
@@ -292,7 +388,7 @@ const I18N = {
     feat_subtitle: "Built for PLC education, FX3U-14MT / 24MT / 40MT industrial boards, and 3D plant simulation with PKS Factory Simulator.",
 
     f1_title: "Ladder Diagram & .il IDE (4 Schematic Styles)",
-    f1_desc: "Fast CAD-grade Ladder editor with bidirectional .il conversion, 4 schematic styles (IEC 61131-3, JIC / NEMA, European DIN / JIS, Push Button & Pilot Lamp), multi-line comments, Global Symbol Table, and Light / Dark themes.",
+    f1_desc: "Fast CAD-grade Ladder editor with bidirectional .il conversion, 4 schematic styles (IEC 61131-3, JIC / NEMA, European DIN / JIS, Push Button & Pilot Lamp), multi-line comments, Global Symbol Table, and 4 curated themes (Industrial Dark, Blueprint Light, Modern Slate, HMI Amber).",
     f2_title: "75 FX3U Applied Instructions (FNC)",
     f2_desc: "Full support for 75 FX3U applied instructions across 9 categories: Data Move & Block, Compare, Arithmetic/Math, Bitwise & Rotate, FIFO/Shift, Program Flow, Motion/PWM (PLSY/PWM/DRVI), RTC (TRD/TWR), and RS-485/Modbus/Inverter (ADPRW/RS/IVWR).",
     f3_title: "Real-Time Simulator & FX Online Monitor",
@@ -476,6 +572,126 @@ const I18N = {
 
 let currentLang = localStorage.getItem("fxladder_lang") || localStorage.getItem("laduino_lang") || "th";
 
+function resolveInitialTheme() {
+  const attr = document.documentElement.getAttribute("data-theme");
+  if (attr && Object.prototype.hasOwnProperty.call(THEME_CONFIG, attr)) {
+    return attr;
+  }
+  try {
+    const saved = localStorage.getItem("fxladder_theme");
+    if (saved && Object.prototype.hasOwnProperty.call(THEME_CONFIG, saved)) {
+      return saved;
+    }
+  } catch (_) {}
+  return "industrial";
+}
+
+let currentTheme = resolveInitialTheme();
+
+function updateThemeUI() {
+  const cfg = THEME_CONFIG[currentTheme] || THEME_CONFIG.industrial;
+  const swatchEl = document.getElementById("theme-trigger-swatch");
+  const labelEl = document.getElementById("theme-trigger-label");
+  const ideFooterEl = document.getElementById("ide-canvas-footer");
+
+  if (swatchEl) {
+    swatchEl.style.background = cfg.swatch;
+  }
+  if (labelEl) {
+    labelEl.textContent = currentLang === "en" ? cfg.shortEn : cfg.shortTh;
+  }
+  if (ideFooterEl) {
+    ideFooterEl.textContent = `FX3U / FX3U Clone Canvas • 4 Schematic Styles • Ctrl+C / Ctrl+V • ${cfg.footerLabel}`;
+  }
+
+  document.querySelectorAll(".theme-option[data-theme-choice]").forEach((opt) => {
+    const isActive = opt.getAttribute("data-theme-choice") === currentTheme;
+    opt.classList.toggle("active", isActive);
+    opt.setAttribute("aria-checked", isActive ? "true" : "false");
+  });
+}
+
+function setTheme(themeId) {
+  const nextTheme = Object.prototype.hasOwnProperty.call(THEME_CONFIG, themeId)
+    ? themeId
+    : "industrial";
+  currentTheme = nextTheme;
+  document.documentElement.setAttribute("data-theme", currentTheme);
+  try {
+    localStorage.setItem("fxladder_theme", currentTheme);
+  } catch (_) {}
+
+  updateThemeUI();
+  renderSimSvg();
+  renderIdeShowcase();
+}
+
+function initThemePicker() {
+  const picker = document.getElementById("theme-picker");
+  const triggerBtn = document.getElementById("theme-picker-btn");
+  const options = Array.from(document.querySelectorAll(".theme-option[data-theme-choice]"));
+
+  if (!picker || !triggerBtn) {
+    updateThemeUI();
+    return;
+  }
+
+  const setOpen = (isOpen) => {
+    picker.classList.toggle("open", isOpen);
+    triggerBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+  };
+
+  triggerBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const willOpen = !picker.classList.contains("open");
+    setOpen(willOpen);
+    if (willOpen) {
+      const activeOpt = options.find((o) => o.getAttribute("data-theme-choice") === currentTheme);
+      activeOpt?.focus();
+    }
+  });
+
+  options.forEach((opt, idx) => {
+    opt.addEventListener("click", () => {
+      const choice = opt.getAttribute("data-theme-choice") || "industrial";
+      setTheme(choice);
+      setOpen(false);
+      triggerBtn.focus();
+    });
+
+    opt.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        options[(idx + 1) % options.length]?.focus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        options[(idx - 1 + options.length) % options.length]?.focus();
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        options[0]?.focus();
+      } else if (e.key === "End") {
+        e.preventDefault();
+        options[options.length - 1]?.focus();
+      }
+    });
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!picker.contains(e.target)) {
+      setOpen(false);
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && picker.classList.contains("open")) {
+      setOpen(false);
+      triggerBtn.focus();
+    }
+  });
+
+  setTheme(currentTheme);
+}
+
 // Interactive Hero Ladder State (FX3U)
 const simState = {
   x0: false, // START_PB (NO)
@@ -491,20 +707,25 @@ function evaluateSim() {
 }
 
 function renderSimSvg() {
-  const hotColor = "#22c55e";
-  const offColor = "#475569";
-  const cyanColor = "#38bdf8";
+  const pal = (THEME_CONFIG[currentTheme] || THEME_CONFIG.industrial).svg;
+  const hotColor = pal.hot;
+  const offColor = pal.off;
+  const accentColor = pal.accent;
+  const dangerColor = pal.danger;
 
-  const wStart = simState.x0 ? hotColor : cyanColor;
-  const wSeal = simState.y0 ? hotColor : cyanColor;
+  const wStart = simState.x0 ? hotColor : accentColor;
+  const wSeal = simState.y0 ? hotColor : accentColor;
   const branchOut = simState.x0 || simState.y0;
   const wMid = branchOut ? hotColor : offColor;
-  const wStop = !simState.x1 ? (branchOut ? hotColor : cyanColor) : "#ef4444";
+  const wStop = !simState.x1 ? (branchOut ? hotColor : accentColor) : dangerColor;
   const wCoil = simState.y0 ? hotColor : offColor;
 
   const setStroke = (id, col) => {
     const el = document.getElementById(id);
-    if (el) el.setAttribute("stroke", col);
+    if (el) {
+      el.setAttribute("stroke", col);
+      el.style.stroke = col;
+    }
   };
 
   setStroke("wire-start", simState.x0 ? hotColor : offColor);
@@ -516,6 +737,7 @@ function renderSimSvg() {
   setStroke("contact-seal-2", wSeal);
 
   setStroke("wire-mid", wMid);
+  setStroke("wire-to-stop", wMid);
   setStroke("contact-stop-1", wStop);
   setStroke("contact-stop-2", wStop);
   setStroke("contact-stop-slash", wStop);
@@ -523,6 +745,16 @@ function renderSimSvg() {
   setStroke("wire-out", wCoil);
   setStroke("coil-left", wCoil);
   setStroke("coil-right", wCoil);
+
+  const simSvg = document.getElementById("sim-svg");
+  if (simSvg) {
+    simSvg.querySelectorAll(".svg-rail-l1").forEach((el) => el.setAttribute("stroke", pal.l1));
+    simSvg.querySelectorAll(".svg-rail-l2").forEach((el) => el.setAttribute("stroke", pal.l2));
+    simSvg.querySelectorAll(".svg-wire-hot").forEach((el) => el.setAttribute("stroke", pal.hot));
+    simSvg.querySelectorAll(".svg-lbl-device").forEach((el) => el.setAttribute("fill", pal.accent));
+    simSvg.querySelectorAll(".svg-lbl-coil").forEach((el) => el.setAttribute("fill", pal.coil));
+    simSvg.querySelectorAll(".svg-lbl-sub").forEach((el) => el.setAttribute("fill", pal.subtext));
+  }
 
   const btnStart = document.getElementById("btn-sim-start");
   const btnStop = document.getElementById("btn-sim-stop");
@@ -777,6 +1009,7 @@ function setLanguage(lang) {
   }
 
   renderExample(currentExampleIdx);
+  updateThemeUI();
   renderIdeShowcase();
 }
 
@@ -809,6 +1042,7 @@ function applySiteConfig() {
 
 document.addEventListener("DOMContentLoaded", () => {
   applySiteConfig();
+  initThemePicker();
   setLanguage(currentLang);
   evaluateSim();
 
@@ -973,6 +1207,7 @@ function renderIdeShowcase() {
 
   if (!listEl) return;
 
+  const pal = (THEME_CONFIG[currentTheme] || THEME_CONFIG.industrial).svg;
   const isErr = ideShowcaseMode === "error";
 
   btnValid?.classList.toggle("active", !isErr);
@@ -980,33 +1215,53 @@ function renderIdeShowcase() {
 
   if (errRing) {
     errRing.style.display = isErr ? "block" : "none";
+    errRing.setAttribute("stroke", pal.danger);
   }
 
   if (el1) {
     el1.innerHTML = isErr
-      ? `<path d="M 94 42 C 82 50, 82 70, 94 78" fill="none" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round" />` +
-        `<path d="M 114 42 C 126 50, 126 70, 114 78" fill="none" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round" />`
-      : `<line x1="90" y1="42" x2="90" y2="78" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round" />` +
-        `<line x1="118" y1="42" x2="118" y2="78" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round" />`;
+      ? `<path d="M 94 42 C 82 50, 82 70, 94 78" fill="none" stroke="${pal.danger}" stroke-width="3.5" stroke-linecap="round" />` +
+        `<path d="M 114 42 C 126 50, 126 70, 114 78" fill="none" stroke="${pal.danger}" stroke-width="3.5" stroke-linecap="round" />`
+      : `<line x1="90" y1="42" x2="90" y2="78" stroke="${pal.accent}" stroke-width="3.5" stroke-linecap="round" />` +
+        `<line x1="118" y1="42" x2="118" y2="78" stroke="${pal.accent}" stroke-width="3.5" stroke-linecap="round" />`;
   }
 
   if (el2) {
-    const col2 = isErr ? "#f59e0b" : "#38bdf8";
-    el2.querySelectorAll("line").forEach((ln) => ln.setAttribute("stroke", col2));
+    const col2 = isErr ? pal.warn : pal.accent;
+    el2.querySelectorAll("line").forEach((ln) => {
+      ln.setAttribute("stroke", col2);
+      ln.style.stroke = col2;
+    });
   }
 
   if (wireMid) {
-    wireMid.setAttribute("stroke", isErr ? "#ef4444" : "#22c55e");
+    const midCol = isErr ? pal.danger : pal.hot;
+    wireMid.setAttribute("stroke", midCol);
+    wireMid.style.stroke = midCol;
   }
 
   if (lbl1) {
+    const lbl1Col = isErr ? pal.danger : pal.accent;
     lbl1.textContent = isErr ? "Y0" : "X0";
-    lbl1.setAttribute("fill", isErr ? "#ef4444" : "#38bdf8");
+    lbl1.setAttribute("fill", lbl1Col);
+    lbl1.style.fill = lbl1Col;
   }
 
   if (lbl2) {
+    const lbl2Col = isErr ? pal.warn : pal.accent;
     lbl2.textContent = "X1";
-    lbl2.setAttribute("fill", isErr ? "#f59e0b" : "#38bdf8");
+    lbl2.setAttribute("fill", lbl2Col);
+    lbl2.style.fill = lbl2Col;
+  }
+
+  const ideSvg = document.getElementById("ide-showcase-svg");
+  if (ideSvg) {
+    ideSvg.querySelectorAll(".svg-rail-l1").forEach((el) => el.setAttribute("stroke", pal.l1));
+    ideSvg.querySelectorAll(".svg-rail-l2").forEach((el) => el.setAttribute("stroke", pal.l2));
+    ideSvg.querySelectorAll(".svg-wire-idle").forEach((el) => el.setAttribute("stroke", pal.off));
+    ideSvg.querySelectorAll(".svg-coil-path").forEach((el) => el.setAttribute("stroke", pal.coil));
+    ideSvg.querySelectorAll(".svg-lbl-coil").forEach((el) => el.setAttribute("fill", pal.coil));
+    ideSvg.querySelectorAll(".svg-lbl-sub").forEach((el) => el.setAttribute("fill", pal.subtext));
   }
 
   const isTh = currentLang === "th";
@@ -1125,7 +1380,7 @@ function initIoConfigShowcase() {
   const setToast = (msgTh, msgEn, isSuccess = true) => {
     if (!toastEl) return;
     toastEl.textContent = currentLang === "en" ? msgEn : msgTh;
-    toastEl.style.color = isSuccess ? "#4ade80" : "#38bdf8";
+    toastEl.style.color = isSuccess ? "var(--text-pill-emerald)" : "var(--accent-cyan)";
   };
 
   tbody.innerHTML = "";

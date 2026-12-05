@@ -43,6 +43,17 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("fxladder_theme");
+        var valid = ["industrial", "light", "modern", "hmi"];
+        document.documentElement.setAttribute("data-theme", valid.indexOf(saved) !== -1 ? saved : "industrial");
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "industrial");
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="styles.css" />
 </head>
 
@@ -78,6 +89,80 @@
       </ul>
 
       <div class="nav-actions">
+        <div class="theme-picker" id="theme-picker">
+          <button type="button" id="theme-picker-btn" class="theme-trigger-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="theme-menu-popover" title="Switch Theme">
+            <span class="theme-trigger-swatch" id="theme-trigger-swatch" aria-hidden="true"></span>
+            <span class="theme-trigger-label" id="theme-trigger-label">Industrial</span>
+            <span class="theme-trigger-caret" aria-hidden="true">▾</span>
+          </button>
+          <div id="theme-menu-popover" class="theme-popover" role="menu" aria-label="Recommended Themes">
+            <div class="theme-popover-header">
+              <span data-i18n="theme_menu_title">🎨 ธีมแนะนำ (Recommended Themes)</span>
+            </div>
+            <div class="theme-options-list" id="theme-options-list">
+              <button type="button" class="theme-option active" role="menuitemradio" aria-checked="true" data-theme-choice="industrial">
+                <span class="theme-swatch-group" aria-hidden="true">
+                  <span class="theme-swatch-dot" style="background:#0f172a;"></span>
+                  <span class="theme-swatch-dot" style="background:#38bdf8;"></span>
+                  <span class="theme-swatch-dot" style="background:#22c55e;"></span>
+                </span>
+                <span class="theme-option-info">
+                  <span class="theme-option-title-row">
+                    <span class="theme-option-name" data-i18n="theme_industrial_name">Industrial Dark</span>
+                    <span class="theme-rec-badge" data-i18n="theme_rec_badge">★ แนะนำ</span>
+                  </span>
+                  <span class="theme-option-desc" data-i18n="theme_industrial_desc">OLED น้ำเงินเข้ม คอนทราสต์สูง (ค่าเริ่มต้น)</span>
+                </span>
+                <span class="theme-check" aria-hidden="true">✓</span>
+              </button>
+
+              <button type="button" class="theme-option" role="menuitemradio" aria-checked="false" data-theme-choice="light">
+                <span class="theme-swatch-group" aria-hidden="true">
+                  <span class="theme-swatch-dot" style="background:#f4f7fb;"></span>
+                  <span class="theme-swatch-dot" style="background:#0284c7;"></span>
+                  <span class="theme-swatch-dot" style="background:#15803d;"></span>
+                </span>
+                <span class="theme-option-info">
+                  <span class="theme-option-title-row">
+                    <span class="theme-option-name" data-i18n="theme_light_name">Blueprint Light</span>
+                  </span>
+                  <span class="theme-option-desc" data-i18n="theme_light_desc">โหมดสว่างสไตล์แบบพิมพ์เขียว PLC อ่านชัดกลางวัน</span>
+                </span>
+                <span class="theme-check" aria-hidden="true">✓</span>
+              </button>
+
+              <button type="button" class="theme-option" role="menuitemradio" aria-checked="false" data-theme-choice="modern">
+                <span class="theme-swatch-group" aria-hidden="true">
+                  <span class="theme-swatch-dot" style="background:#1e2228;"></span>
+                  <span class="theme-swatch-dot" style="background:#60a5fa;"></span>
+                  <span class="theme-swatch-dot" style="background:#34d399;"></span>
+                </span>
+                <span class="theme-option-info">
+                  <span class="theme-option-title-row">
+                    <span class="theme-option-name" data-i18n="theme_modern_name">Modern Slate</span>
+                  </span>
+                  <span class="theme-option-desc" data-i18n="theme_modern_desc">โทนกราไฟต์นุ่มนวล ถนอมสายตาสำหรับเขียนโปรแกรมยาวนาน</span>
+                </span>
+                <span class="theme-check" aria-hidden="true">✓</span>
+              </button>
+
+              <button type="button" class="theme-option" role="menuitemradio" aria-checked="false" data-theme-choice="hmi">
+                <span class="theme-swatch-group" aria-hidden="true">
+                  <span class="theme-swatch-dot" style="background:#0b0d12;"></span>
+                  <span class="theme-swatch-dot" style="background:#f97316;"></span>
+                  <span class="theme-swatch-dot" style="background:#38bdf8;"></span>
+                </span>
+                <span class="theme-option-info">
+                  <span class="theme-option-title-row">
+                    <span class="theme-option-name" data-i18n="theme_hmi_name">Factory HMI Amber</span>
+                  </span>
+                  <span class="theme-option-desc" data-i18n="theme_hmi_desc">จอควบคุม SCADA OLED โทนอำพัน-ส้มอุตสาหกรรม</span>
+                </span>
+                <span class="theme-check" aria-hidden="true">✓</span>
+              </button>
+            </div>
+          </div>
+        </div>
         <div class="lang-switch" role="group" aria-label="Language Switcher">
           <button type="button" id="lang-th" class="lang-btn active">🇹🇭 ไทย</button>
           <button type="button" id="lang-en" class="lang-btn">🇬🇧 EN</button>
@@ -162,46 +247,46 @@
             </div>
 
             <div class="sim-svg-wrap">
-              <svg viewBox="0 0 520 175" xmlns="http://www.w3.org/2000/svg">
+              <svg id="sim-svg" viewBox="0 0 520 175" xmlns="http://www.w3.org/2000/svg">
                 <!-- L1 Left Power Rail -->
-                <line x1="20" y1="15" x2="20" y2="160" stroke="#f59e0b" stroke-width="5" stroke-linecap="round" />
+                <line class="svg-rail-l1" x1="20" y1="15" x2="20" y2="160" stroke="#f59e0b" stroke-width="5" stroke-linecap="round" />
                 <!-- L2 Right Neutral Rail -->
-                <line x1="500" y1="15" x2="500" y2="160" stroke="#64748b" stroke-width="5" stroke-linecap="round" />
+                <line class="svg-rail-l2" x1="500" y1="15" x2="500" y2="160" stroke="#64748b" stroke-width="5" stroke-linecap="round" />
 
                 <!-- Main Top Rung Wire into Start Contact -->
-                <line x1="20" y1="55" x2="95" y2="55" stroke="#22c55e" stroke-width="3" />
+                <line class="svg-wire-hot" x1="20" y1="55" x2="95" y2="55" stroke="#22c55e" stroke-width="3" />
                 <!-- Start Contact X0 -->
                 <line id="contact-start-1" x1="95" y1="37" x2="95" y2="73" stroke="#38bdf8" stroke-width="4" />
                 <line id="contact-start-2" x1="125" y1="37" x2="125" y2="73" stroke="#38bdf8" stroke-width="4" />
-                <text x="110" y="25" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="bold">X0</text>
-                <text x="110" y="88" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="10">START_PB</text>
-                <line id="wire-start" x1="125" y1="55" x2="200" y2="55" stroke="#475569" stroke-width="3" />
+                <text class="svg-lbl-device" x="110" y="25" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="bold">X0</text>
+                <text class="svg-lbl-sub" x="110" y="88" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="10">START_PB</text>
+                <line id="wire-start" class="svg-wire-idle" x1="125" y1="55" x2="200" y2="55" stroke="#475569" stroke-width="3" />
 
                 <!-- Parallel Seal-in Branch (Y0) -->
-                <line x1="55" y1="55" x2="55" y2="125" stroke="#22c55e" stroke-width="3" />
-                <line x1="55" y1="125" x2="95" y2="125" stroke="#22c55e" stroke-width="3" />
+                <line class="svg-wire-hot" x1="55" y1="55" x2="55" y2="125" stroke="#22c55e" stroke-width="3" />
+                <line class="svg-wire-hot" x1="55" y1="125" x2="95" y2="125" stroke="#22c55e" stroke-width="3" />
                 <line id="contact-seal-1" x1="95" y1="107" x2="95" y2="143" stroke="#38bdf8" stroke-width="4" />
                 <line id="contact-seal-2" x1="125" y1="107" x2="125" y2="143" stroke="#38bdf8" stroke-width="4" />
-                <text x="110" y="101" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="bold">Y0</text>
-                <text x="110" y="158" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="10">MOTOR_RUN</text>
-                <line id="wire-seal" x1="125" y1="125" x2="200" y2="125" stroke="#475569" stroke-width="3" />
-                <line id="wire-mid" x1="200" y1="55" x2="200" y2="125" stroke="#475569" stroke-width="3" />
+                <text class="svg-lbl-device" x="110" y="101" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="bold">Y0</text>
+                <text class="svg-lbl-sub" x="110" y="158" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="10">MOTOR_RUN</text>
+                <line id="wire-seal" class="svg-wire-idle" x1="125" y1="125" x2="200" y2="125" stroke="#475569" stroke-width="3" />
+                <line id="wire-mid" class="svg-wire-idle" x1="200" y1="55" x2="200" y2="125" stroke="#475569" stroke-width="3" />
 
                 <!-- Wire to Stop Contact (X1 NC) -->
-                <line x1="200" y1="55" x2="275" y2="55" stroke="#94a3b8" stroke-width="3" />
+                <line id="wire-to-stop" class="svg-wire-idle" x1="200" y1="55" x2="275" y2="55" stroke="#94a3b8" stroke-width="3" />
                 <line id="contact-stop-1" x1="275" y1="37" x2="275" y2="73" stroke="#38bdf8" stroke-width="4" />
                 <line id="contact-stop-2" x1="305" y1="37" x2="305" y2="73" stroke="#38bdf8" stroke-width="4" />
                 <line id="contact-stop-slash" x1="279" y1="69" x2="301" y2="41" stroke="#38bdf8" stroke-width="3" />
-                <text x="290" y="25" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="bold">X1</text>
-                <text x="290" y="88" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="10">STOP_PB</text>
+                <text class="svg-lbl-device" x="290" y="25" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="bold">X1</text>
+                <text class="svg-lbl-sub" x="290" y="88" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="10">STOP_PB</text>
 
                 <!-- Wire to Output Coil (Y0) -->
-                <line id="wire-out" x1="305" y1="55" x2="405" y2="55" stroke="#475569" stroke-width="3" />
-                <path id="coil-left" d="M 416 37 C 404 45, 404 65, 416 73" fill="none" stroke="#475569" stroke-width="4" stroke-linecap="round" />
-                <path id="coil-right" d="M 436 37 C 448 45, 448 65, 436 73" fill="none" stroke="#475569" stroke-width="4" stroke-linecap="round" />
-                <text x="426" y="25" text-anchor="middle" fill="#4ade80" font-family="monospace" font-size="11" font-weight="bold">Y0</text>
-                <text x="426" y="88" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="10">MOTOR_RUN</text>
-                <line x1="445" y1="55" x2="500" y2="55" stroke="#64748b" stroke-width="3" />
+                <line id="wire-out" class="svg-wire-idle" x1="305" y1="55" x2="405" y2="55" stroke="#475569" stroke-width="3" />
+                <path id="coil-left" class="svg-wire-idle" d="M 416 37 C 404 45, 404 65, 416 73" fill="none" stroke="#475569" stroke-width="4" stroke-linecap="round" />
+                <path id="coil-right" class="svg-wire-idle" d="M 436 37 C 448 45, 448 65, 436 73" fill="none" stroke="#475569" stroke-width="4" stroke-linecap="round" />
+                <text class="svg-lbl-coil" x="426" y="25" text-anchor="middle" fill="#4ade80" font-family="monospace" font-size="11" font-weight="bold">Y0</text>
+                <text class="svg-lbl-sub" x="426" y="88" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="10">MOTOR_RUN</text>
+                <line class="svg-rail-l2" x1="445" y1="55" x2="500" y2="55" stroke="#64748b" stroke-width="3" />
               </svg>
             </div>
 
@@ -239,12 +324,12 @@
             <div class="card-icon">⚡</div>
             <h3 data-i18n="f1_title">Ladder Diagram &amp; .il IDE (4 Schematic Styles)</h3>
             <p data-i18n="f1_desc">
-              วาดวงจร Ladder ความเร็วสูงพร้อมแปลงไป-กลับ Instruction List (.il) รองรับ 4 สไตล์สัญลักษณ์ (IEC 61131-3, JIC / NEMA, European DIN / JIS, Push Button &amp; Pilot Lamp), Multi-line Comments, Global Symbol Table และธีม Light / Dark
+              วาดวงจร Ladder ความเร็วสูงพร้อมแปลงไป-กลับ Instruction List (.il) รองรับ 4 สไตล์สัญลักษณ์ (IEC 61131-3, JIC / NEMA, European DIN / JIS, Push Button &amp; Pilot Lamp), Multi-line Comments, Global Symbol Table และ 4 ธีม (Industrial Dark, Blueprint Light, Modern Slate, HMI Amber)
             </p>
             <div class="tag-list">
               <span class="code-pill">4 Schematic Styles</span>
               <span class="code-pill">Ladder ↔ .il</span>
-              <span class="code-pill">Light / Dark Theme</span>
+              <span class="code-pill">4 Curated Themes</span>
             </div>
           </div>
 
@@ -296,7 +381,7 @@
             <div class="tag-list">
               <span class="code-pill">Client &amp; Server</span>
               <span class="code-pill">127.0.0.1:1502</span>
-              <a href="https://pksofttech.github.io/pks_factory_simulator/" target="_blank" rel="noopener" class="code-pill" style="color: #4ade80; border-color: rgba(34, 197, 94, 0.45);" data-i18n="f5_link">เปิด PKS Factory Simulator ↗</a>
+              <a href="https://pksofttech.github.io/pks_factory_simulator/" target="_blank" rel="noopener" class="code-pill code-pill-emerald" data-i18n="f5_link">เปิด PKS Factory Simulator ↗</a>
             </div>
           </div>
 
@@ -388,48 +473,48 @@
             <div class="ide-canvas-pane">
               <svg id="ide-showcase-svg" viewBox="0 0 460 120" xmlns="http://www.w3.org/2000/svg">
                 <!-- Left Power Rail L1 -->
-                <line x1="22" y1="14" x2="22" y2="106" stroke="#f59e0b" stroke-width="4" stroke-linecap="round" />
+                <line class="svg-rail-l1" x1="22" y1="14" x2="22" y2="106" stroke="#f59e0b" stroke-width="4" stroke-linecap="round" />
                 <!-- Right Neutral Rail L2 -->
-                <line x1="438" y1="14" x2="438" y2="106" stroke="#64748b" stroke-width="4" stroke-linecap="round" />
+                <line class="svg-rail-l2" x1="438" y1="14" x2="438" y2="106" stroke="#64748b" stroke-width="4" stroke-linecap="round" />
 
                 <!-- Left Wire into Element 1 -->
-                <line x1="22" y1="60" x2="88" y2="60" stroke="#22c55e" stroke-width="2.5" />
+                <line class="svg-wire-hot" x1="22" y1="60" x2="88" y2="60" stroke="#22c55e" stroke-width="2.5" />
 
                 <!-- Error Highlight Ring (hidden in valid mode) -->
-                <rect id="ide-err-ring" x="74" y="24" width="60" height="72" rx="10" fill="rgba(239,68,68,0.12)" stroke="#ef4444" stroke-width="2" stroke-dasharray="5 3" style="display: none;" />
+                <rect id="ide-err-ring" class="svg-err-ring" x="74" y="24" width="60" height="72" rx="10" fill="rgba(239,68,68,0.12)" stroke="#ef4444" stroke-width="2" stroke-dasharray="5 3" style="display: none;" />
 
                 <!-- Element 1 (Valid: Contact X0 | Error: Misplaced Coil Y0) -->
                 <g id="ide-el-1">
                   <line x1="90" y1="42" x2="90" y2="78" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round" />
                   <line x1="118" y1="42" x2="118" y2="78" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round" />
                 </g>
-                <text id="ide-el-1-lbl" x="104" y="34" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="700">X0</text>
-                <text x="104" y="96" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">SLOT 01</text>
+                <text id="ide-el-1-lbl" class="svg-lbl-device" x="104" y="34" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="700">X0</text>
+                <text class="svg-lbl-sub" x="104" y="96" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">SLOT 01</text>
 
                 <!-- Middle Wire -->
-                <line id="ide-wire-mid" x1="118" y1="60" x2="216" y2="60" stroke="#22c55e" stroke-width="2.5" />
+                <line id="ide-wire-mid" class="svg-wire-hot" x1="118" y1="60" x2="216" y2="60" stroke="#22c55e" stroke-width="2.5" />
 
                 <!-- Element 2 (Contact X1) -->
                 <g id="ide-el-2">
                   <line x1="216" y1="42" x2="216" y2="78" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round" />
                   <line x1="244" y1="42" x2="244" y2="78" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round" />
                 </g>
-                <text id="ide-el-2-lbl" x="230" y="34" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="700">X1</text>
-                <text x="230" y="96" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">SLOT 02</text>
+                <text id="ide-el-2-lbl" class="svg-lbl-device" x="230" y="34" text-anchor="middle" fill="#38bdf8" font-family="monospace" font-size="11" font-weight="700">X1</text>
+                <text class="svg-lbl-sub" x="230" y="96" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">SLOT 02</text>
 
                 <!-- Wire to Output Coil -->
-                <line x1="244" y1="60" x2="346" y2="60" stroke="#475569" stroke-width="2.5" />
+                <line class="svg-wire-idle" x1="244" y1="60" x2="346" y2="60" stroke="#475569" stroke-width="2.5" />
 
                 <!-- Output Coil (Y0) -->
-                <path d="M 356 42 C 344 50, 344 70, 356 78" fill="none" stroke="#4ade80" stroke-width="3.5" stroke-linecap="round" />
-                <path d="M 376 42 C 388 50, 388 70, 376 78" fill="none" stroke="#4ade80" stroke-width="3.5" stroke-linecap="round" />
-                <text x="366" y="34" text-anchor="middle" fill="#4ade80" font-family="monospace" font-size="11" font-weight="700">Y0</text>
-                <text x="366" y="96" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">COIL</text>
+                <path class="svg-coil-path" d="M 356 42 C 344 50, 344 70, 356 78" fill="none" stroke="#4ade80" stroke-width="3.5" stroke-linecap="round" />
+                <path class="svg-coil-path" d="M 376 42 C 388 50, 388 70, 376 78" fill="none" stroke="#4ade80" stroke-width="3.5" stroke-linecap="round" />
+                <text class="svg-lbl-coil" x="366" y="34" text-anchor="middle" fill="#4ade80" font-family="monospace" font-size="11" font-weight="700">Y0</text>
+                <text class="svg-lbl-sub" x="366" y="96" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="9">COIL</text>
 
                 <!-- Right Wire to L2 -->
-                <line x1="384" y1="60" x2="438" y2="60" stroke="#64748b" stroke-width="2.5" />
+                <line class="svg-rail-l2" x1="384" y1="60" x2="438" y2="60" stroke="#64748b" stroke-width="2.5" />
               </svg>
-              <div class="ide-canvas-footer">
+              <div id="ide-canvas-footer" class="ide-canvas-footer">
                 FX3U / FX3U Clone Canvas • 4 Schematic Styles • Ctrl+C / Ctrl+V • Industrial Dark UI
               </div>
             </div>
@@ -662,8 +747,8 @@
 
               <div class="io-config-options-bar">
                 <span class="rs485-label" data-i18n="iocfg_rs485_title">🏭 PKS Factory Simulator Bridge:</span>
-                <span class="iocfg-field">Default Endpoint: <code style="color:#38bdf8;font-family:var(--font-mono);">127.0.0.1:1502</code></span>
-                <span class="iocfg-field">Mode: <code style="color:#4ade80;font-family:var(--font-mono);">Dual-Role (Client / Server)</code></span>
+                <span class="iocfg-field">Default Endpoint: <code class="iocfg-code-accent">127.0.0.1:1502</code></span>
+                <span class="iocfg-field">Mode: <code class="iocfg-code-emerald">Dual-Role (Client / Server)</code></span>
                 <span id="iocfg-status-toast" class="iocfg-toast" data-i18n="iocfg_toast_ready">
                   ✔ พร้อมเชื่อมต่อบอร์ด Mitsubishi FX3U / FX3U Clone (RS-232 38400 7E1)
                 </span>
@@ -991,7 +1076,7 @@
               <span id="promptpay-id-text">3660600255351</span>
               <button type="button" id="copy-promptpay-btn" class="copy-btn" data-i18n="btn_copy_id">คัดลอก</button>
             </div>
-            <div style="font-size: 0.75rem; color: #0284c7; margin-top: 8px; font-weight: 600;" data-i18n="qr_zoom_hint">
+            <div style="font-size: 0.75rem; color: #0369a1; margin-top: 8px; font-weight: 600;" data-i18n="qr_zoom_hint">
               🔍 คลิกที่รูป QR เพื่อขยายใหญ่
             </div>
           </div>
