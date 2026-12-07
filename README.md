@@ -12,7 +12,7 @@
       <img src="https://img.shields.io/badge/Website-FXLadder%20Studio-0ea5e9?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Website" />
     </a>
     <a href="https://github.com/pksofttech/FXLadder_Stdio/releases">
-      <img src="https://img.shields.io/badge/Release-v0.3.0-22c55e?style=for-the-badge&logo=github&logoColor=white" alt="Release v0.3.0" />
+      <img src="https://img.shields.io/badge/Release-v0.4.0-22c55e?style=for-the-badge&logo=github&logoColor=white" alt="Release v0.4.0" />
     </a>
     <img src="https://img.shields.io/badge/Rust%202021-egui%200.37-f97316?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 2021 / egui 0.37" />
     <img src="https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-6366f1?style=for-the-badge" alt="License: MIT OR Apache-2.0" />
@@ -21,12 +21,12 @@
 
 ---
 
-## 🚀 มีอะไรใหม่ใน v0.3 (What's New in Release v0.3)
+## 🚀 มีอะไรใหม่ใน v0.4 (What's New in Release v0.4)
 
-- **Dual Target PLC Series (`FX3U` ↔ `FX1N`) & Hardware Auto-Detection**: สลับโปรไฟล์ **Mitsubishi FX3U** (`X0..X377`, `Y0..Y377`, `M0..M7679`, `S0..S4095`, `T0..T511`, `D8000..D8511`) และ **FX1N** (`X0..X177`, `Y0..Y177`, `M0..M1535`, `S0..S999`, `T0..T255`, `D8000..D8255`) พร้อมตรวจจับรุ่นบอร์ดอัตโนมัติจาก `D8000–D8003` (`FxPlcIdentity`) และสวิตช์สลับ Target ได้ทันทีจาก Status Bar
-- **Auto Short PLC Tags สำหรับ `D8xxx` & `M8xxx` + Read-Only System Symbols**: แสดงชื่อ Tag สไตล์ PLC อัตโนมัติบน Ladder Canvas (`D8013:RTC_SEC`, `D8120:COM1_FMT`, `D8400:CH1_FMT`, `M8000` → `RUN_ON`, `M8013` → `CLK_1S` ฯลฯ) และใน SVG Export พร้อมล็อกช่อง `Symbol` เป็น **Read-Only** ใน Edit Dialog และ Properties Inspector สำหรับ Special Registers และ `FxFunc` (คงช่อง `Remark` ให้แก้ไขบันทึกย่อได้ตามปกติ)
-- **Programming Port (COM1) Baud Rate & Live `D8120` Decoder**: ปุ่มเลือก Baud Rate แบบ 1 คลิก (`9600` / `19200` / `38400` / `57600` / `115200` `7E1`) พร้อมปุ่ม **Apply & Reconnect** ในทั้ง PLC Connection Setup และ PLC Parameter Dialog, แสดงถอดรหัส `D8120` สด (เช่น `0x0C81` → `9600 bps · 8N1`) และ Auto-Detect สแกนทุก Baud Rate อัตโนมัติ
-- **Special Registers Reference โฉมใหม่ & ตัวอย่าง RS-485/FX1N เพิ่มเติม**: เพิ่มหมวดกรอง `RTC`, `Serial`, `Motion` พร้อมค้นหาด้วยชื่อ Tag และเพิ่มไฟล์ตัวอย่างรวมเป็น **14 ไฟล์** (`14_fx1n_rs485_rs.il`, `15_fx1n_running_light_y0_y17.il`, และอัปเดต `09_fx3u_modbus_rs485.il` ใช้ `D8400` + `ADPRW`)
+- **GX Works2 (`.gxw`) Importer & HTML5 / Print-to-PDF Engineering Report Exporter**: นำเข้าโปรเจกต์ Mitsubishi GX Works2 (`.gxw` OLE2 CFBF) เป็น Ladder Diagram โดยตรงแบบ Pure-Rust พร้อมส่งออกเอกสารวิศวกรรม HTML5 / Print-to-PDF ครบชุด (Executive Summary, Vector SVG Ladder, Global Symbol Table, Cross-Reference, PLC Parameters)
+- **Device Memory Batch Monitor, PLC Verify & Global Symbol Table (CSV)**: เพิ่มแผง **Device Memory Batch Monitor** 3 แท็บ (`D` Word Grid Dec/Hex/Bin/DINT32/ASCII, `X/Y/M/S` 8×8 Bit Matrix + Force ON/OFF, Modbus RTU `ADPRW` Slave Simulator), **PLC Verify & Pre-Write Backup Diff** เทียบโค้ด PC กับ PLC ทั้งระดับ Bytecode และ IL Step, และ **Global Symbol Table Manager** รองรับ Import/Export CSV (RFC 4180)
+- **TIA Portal-Style Permanent Network Header, Ctrl+Drag Copy & Armed Click-to-Place**: ยกระดับ Ladder Canvas ด้วยแถบหัว Network ถาวรพร้อมปุ่ม Action ในแถบ Header ไม่ทับชื่อ Coil, ลากคัดลอกด้วย `Ctrl+Drag`, วางคำสั่งต่อเนื่องแบบ Click-to-Place, ไฮไลต์ Cross-Reference สด และรองรับ Inline Compare (`LD=`, `LD>`, `OR<` ฯลฯ)
+- **Upgraded Timing Chart Logic Analyzer & Factory I/O Modbus TCP Bridge**: เพิ่ม Trigger ขาขึ้น/ขาลง (Rising/Falling Edge) และการบันทึก/ส่งออก CSV ใน Timing Chart พร้อมปรับปรุง Factory I/O Modbus TCP Bridge, Auto-Reconnect และ Custom Register Mapping
 
 ---
 

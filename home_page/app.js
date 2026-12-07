@@ -5,14 +5,14 @@
  * ============================================================================
  */
 const SITE_CONFIG = {
-  version: "v0.3.0",
+  version: "v0.4.0",
   githubRepoUrl: "https://github.com/pksofttech/FXLadder_Stdio",
   pksFactorySimUrl: "https://pksofttech.github.io/pks_factory_simulator/",
   releasesUrl: "#download",
   windowsDownloadUrl:
-    "https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.3.0-x86_64-pc-windows-msvc.zip",
+    "https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.4.0-x86_64-pc-windows-msvc.zip",
   linuxDownloadUrl:
-    "https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.3.0-x86_64-unknown-linux-gnu.tar.gz",
+    "https://github.com/pksofttech/FXLadder_Stdio/releases/latest/download/fxladder-studio-v0.4.0-x86_64-unknown-linux-gnu.tar.gz",
 
   // ข้อมูลรับบริจาค / Support & Donate
   promptPayQrImage: "assets/promptpay-qr.svg",
@@ -109,7 +109,7 @@ const THEME_CONFIG = {
 const I18N = {
   th: {
     nav_features: "ฟีเจอร์เด่น",
-    nav_whatsnew: "ใหม่ใน v0.3.0",
+    nav_whatsnew: "ใหม่ใน v0.4.0",
     nav_getting_started: "เริ่มต้นใช้งาน",
     nav_hardware: "ฮาร์ดแวร์ FX3U",
     nav_examples: "ตัวอย่างวงจร",
@@ -170,17 +170,17 @@ const I18N = {
     f6_title: "Safety-Checked Auto-Updater & Hardware Utilities",
     f6_desc: "ระบบอัปเดตอัตโนมัติพร้อม Safety Lock ป้องกันการอัปเดตระหว่าง Online Monitor, Simulation หรือเมื่อไฟล์ยังไม่บันทึก พร้อมเครื่องมือแก้ไข PLC Parameter Header (0x8000..0x805B) และซิงก์นาฬิกา RTC (D8013..D8019)",
 
-    wn_tag: "WHAT'S NEW IN v0.3.0",
-    wn_badge: "v0.3.0 PRE-RELEASE",
-    wn_title: "มีอะไรใหม่ในเวอร์ชัน v0.3.0",
-    wn_subtitle: "รองรับ Dual Target PLC (FX3U ↔ FX1N) พร้อมตรวจจับรุ่นบอร์ดอัตโนมัติ (D8000–D8003), Auto Short PLC Tags สำหรับ D8xxx/M8xxx, ตั้งค่า COM1 Baud Rate 1 คลิก + ถอดรหัส D8120 สด และชุดตัวอย่าง 14 ไฟล์ .il",
-    wn1_title: "Dual Target FX3U ↔ FX1N & Hardware Auto-Detect",
-    wn1_desc: "สลับโปรไฟล์ FX3U (X0..X377, M0..M7679, T0..T511, D8000..D8511) และ FX1N ได้จาก Status Bar พร้อมอ่านรหัสรุ่นบอร์ดอัตโนมัติจาก D8000–D8003 เมื่อเชื่อมต่อ",
-    wn2_title: "Auto PLC Tags (D8xxx / M8xxx) & Read-Only System Symbols",
-    wn2_desc: "แสดงชื่อ Tag สไตล์ PLC อัตโนมัติบน Ladder Canvas และ SVG (เช่น D8013:RTC_SEC, D8120:COM1_FMT, D8400:CH1_FMT, M8000 RUN_ON, M8013 CLK_1S) พร้อมล็อกช่อง Symbol แบบ Read-Only กันแก้ทับชื่อระบบ",
-    wn3_title: "COM1 Baud Rate (1-Click) & Live D8120 Decoder",
-    wn3_desc: "ปุ่มเลือกความเร็วพอร์ตโหลดโปรแกรม 1 คลิก (9600–115200 7E1) พร้อม Apply & Reconnect ในหน้า Connection และ PLC Parameter, แสดงถอดรหัส D8120 สด และชุดตัวอย่าง 14 โปรเจกต์ .il",
-    ide_win_title: "FXLadder Studio v0.3.0 — Modern Dark Canvas & STRICT_EDITOR Preview",
+    wn_tag: "WHAT'S NEW IN v0.4.0",
+    wn_badge: "v0.4.0 PRE-RELEASE",
+    wn_title: "มีอะไรใหม่ในเวอร์ชัน v0.4.0",
+    wn_subtitle: "นำเข้าโปรเจกต์ GX Works2 (.gxw) และส่งออกรายงานวิศวกรรม HTML5/PDF, แผง Device Memory Batch Monitor + PLC Verify Diff + Global Symbol Table (CSV), แถบหัว Network สไตล์ TIA Portal พร้อม Ctrl+Drag Copy, Inline Compare และ Logic Analyzer Trigger",
+    wn1_title: "GX Works2 (.gxw) Importer & HTML5/PDF Engineering Report",
+    wn1_desc: "นำเข้าโปรเจกต์ Mitsubishi GX Works2 (.gxw OLE2 CFBF) เป็น Ladder Diagram โดยตรงแบบ Pure-Rust พร้อมส่งออกเอกสารวิศวกรรม HTML5 / Print-to-PDF ครบชุด (Executive Summary, Vector SVG Ladder, Global Symbol Table, Cross-Reference และ PLC Parameters)",
+    wn2_title: "Device Memory Batch Monitor, PLC Verify & Symbol Table (CSV)",
+    wn2_desc: "แผง Device Memory Batch Monitor 3 แท็บ (D Word Grid Dec/Hex/Bin/DINT32/ASCII, X/Y/M/S 8×8 Bit Matrix + Force ON/OFF, Modbus RTU ADPRW Slave Simulator), PLC Verify Diff ระดับ Bytecode/IL และ Global Symbol Table (Import/Export CSV)",
+    wn3_title: "TIA Portal Network Header, Ctrl+Drag, Inline Compare & Triggers",
+    wn3_desc: "แถบหัว Network ถาวรสไตล์ TIA Portal ไม่ทับชื่อ Coil, ลากคัดลอกด้วย Ctrl+Drag, วางคำสั่งแบบ Click-to-Place, รองรับ Inline Compare (LD=, LD>, OR<) และ Timing Chart Logic Analyzer พร้อม Trigger ขาขึ้น/ขาลง + CSV Export",
+    ide_win_title: "FXLadder Studio v0.4.0 — Modern Dark Canvas & STRICT_EDITOR Preview",
     ide_btn_valid: "✔ Valid Rung",
     ide_btn_err: "⚠ Trigger Strict Error",
     ide_diag_hdr: "🛡️ STRICT_EDITOR Validator",
@@ -263,11 +263,11 @@ const I18N = {
     rm_p1_l1: "ตัววาดวงจร Ladder Diagram พร้อมแปลงโค้ด .il สองทิศทาง & Offline Simulator",
     rm_p1_l2: "Pure Rust FX3U / FX3U Clone Compiler & Decompiler (0x805C)",
     rm_p1_l3: "เชื่อมต่อ FX Serial RS-232 (38400 7E1) สำหรับ Download, Upload และ Online Monitor",
-    rm_p2_badge: "🚧 กำลังดำเนินการ (v0.3.0 Pre-Release)",
-    rm_p2_title: "Dual FX3U/FX1N, Auto D8xxx/M8xxx Tags & 1-Click COM1 Baud",
-    rm_p2_l1: "Dual Target FX3U ↔ FX1N + Auto-Detect (D8000–D8003), 75 คำสั่ง FNC และ Auto PLC Tags (D8xxx/M8xxx)",
-    rm_p2_l2: "ปุ่มตั้งค่า COM1 Baud Rate 1 คลิก (9600–115200 7E1), Live D8120 Decoder & PKS Factory Simulator Bridge",
-    rm_p2_l3: "รองรับ Windows 10/11 & Linux (x86_64) พร้อม 4 สไตล์สัญลักษณ์และตัวอย่าง 14 โปรเจกต์",
+    rm_p2_badge: "🚧 กำลังดำเนินการ (v0.4.0 Pre-Release)",
+    rm_p2_title: "GX Works2 (.gxw), Batch Monitor, PLC Verify & TIA-Style Canvas",
+    rm_p2_l1: "นำเข้าโปรเจกต์ GX Works2 (.gxw) แบบ Pure-Rust พร้อมส่งออกรายงานวิศวกรรม HTML5 / Print-to-PDF ครบชุด",
+    rm_p2_l2: "Device Memory Batch Monitor 3 แท็บ, PLC Verify Diff (Bytecode/IL), Global Symbol Table (CSV) & Timing Chart Triggers",
+    rm_p2_l3: "แถบหัว Network สไตล์ TIA Portal, Ctrl+Drag Copy, Armed Click-to-Place, Inline Compare & Factory I/O Modbus TCP Bridge",
     rm_p3_badge: "🎯 เป้าหมายถัดไป (Official Release)",
     rm_p3_title: "Official Public Release & Expanded FX3U Profiles",
     rm_p3_l1: "เปิดตัวเวอร์ชันทางการ (v1.0.0) พร้อมระบบอัปเดตออนไลน์ Safety-Checked เต็มรูปแบบ",
@@ -401,17 +401,17 @@ const I18N = {
     f6_title: "Safety-Checked Auto-Updater & Hardware Utilities",
     f6_desc: "Built-in updater with Safety Lock preventing updates during Online Monitor, Simulation, or unsaved edits, plus PLC Parameter Header Editor (0x8000..0x805B) and Real-Time Clock Sync (D8013..D8019).",
 
-    wn_tag: "WHAT'S NEW IN v0.3.0",
-    wn_badge: "v0.3.0 PRE-RELEASE",
-    wn_title: "What's New in v0.3.0",
-    wn_subtitle: "Dual Target PLC (FX3U ↔ FX1N) with D8000–D8003 hardware auto-detection, Auto Short PLC Tags for D8xxx/M8xxx, 1-click COM1 Baud Rate + Live D8120 decoder, and 14 bundled .il examples.",
-    wn1_title: "Dual Target FX3U ↔ FX1N & Hardware Auto-Detect",
-    wn1_desc: "Switch between FX3U (X0..X377, M0..M7679, T0..T511, D8000..D8511) and FX1N right from the Status Bar, with automatic board identity detection from D8000–D8003 on connect.",
-    wn2_title: "Auto PLC Tags (D8xxx / M8xxx) & Read-Only System Symbols",
-    wn2_desc: "Automatically displays short PLC-style tags on the Ladder Canvas & SVG export (D8013:RTC_SEC, D8120:COM1_FMT, D8400:CH1_FMT, M8000 RUN_ON, M8013 CLK_1S) with Read-Only System Symbol protection in dialogs.",
-    wn3_title: "COM1 Baud Rate (1-Click) & Live D8120 Decoder",
-    wn3_desc: "1-click Programming Port baud selector (9600–115200 7E1) with Apply & Reconnect in Connection Setup & PLC Parameter Dialog, live D8120 serial decoder, and 14 bundled .il examples.",
-    ide_win_title: "FXLadder Studio v0.3.0 — Modern Dark Canvas & STRICT_EDITOR Preview",
+    wn_tag: "WHAT'S NEW IN v0.4.0",
+    wn_badge: "v0.4.0 PRE-RELEASE",
+    wn_title: "What's New in v0.4.0",
+    wn_subtitle: "Pure-Rust GX Works2 (.gxw) Importer & HTML5/PDF Engineering Report Export, 3-Tab Device Memory Batch Monitor + PLC Verify Diff + Global Symbol Table (CSV), TIA Portal-Style Network Header with Ctrl+Drag Copy, Inline Compare & Logic Analyzer Triggers.",
+    wn1_title: "GX Works2 (.gxw) Importer & HTML5/PDF Engineering Report",
+    wn1_desc: "Import Mitsubishi GX Works2 (.gxw OLE2 CFBF) projects directly to Ladder Diagram in pure Rust, and export complete HTML5 / Print-to-PDF engineering reports (Executive Summary, Vector SVG Ladder, Global Symbol Table, Cross-Reference & PLC Parameters).",
+    wn2_title: "Device Memory Batch Monitor, PLC Verify & Symbol Table (CSV)",
+    wn2_desc: "3-tab Device Memory Batch Monitor (D Word Grid Dec/Hex/Bin/DINT32/ASCII, X/Y/M/S 8×8 Bit Matrix + Force ON/OFF, Modbus RTU ADPRW Slave Simulator), Bytecode/IL PLC Verify Diff, and RFC 4180 CSV Global Symbol Table Manager.",
+    wn3_title: "TIA Portal Network Header, Ctrl+Drag, Inline Compare & Triggers",
+    wn3_desc: "Permanent TIA Portal-style Network Header that never overlaps coil labels, Ctrl+Drag copy, armed Click-to-Place, live Cross-Reference highlight, Inline Compare (LD=, LD>, OR<), and Logic Analyzer Rising/Falling Edge Triggers + CSV Export.",
+    ide_win_title: "FXLadder Studio v0.4.0 — Modern Dark Canvas & STRICT_EDITOR Preview",
     ide_btn_valid: "✔ Valid Rung",
     ide_btn_err: "⚠ Trigger Strict Error",
     ide_diag_hdr: "🛡️ STRICT_EDITOR Validator",
@@ -494,11 +494,11 @@ const I18N = {
     rm_p1_l1: "Bidirectional Ladder Diagram, .il editor & real-time Offline Simulator",
     rm_p1_l2: "Pure-Rust FX3U / FX3U Clone Compiler & Decompiler (0x805C)",
     rm_p1_l3: "FX Serial RS-232 (38400 7E1) Download, Upload & live Online Monitor",
-    rm_p2_badge: "🚧 In Progress (v0.3.0 Pre-Release)",
-    rm_p2_title: "Dual FX3U/FX1N, Auto D8xxx/M8xxx Tags & 1-Click COM1 Baud",
-    rm_p2_l1: "Dual Target FX3U ↔ FX1N + D8000–D8003 Auto-Detect, 75 FNC instructions & Auto PLC Tags (D8xxx/M8xxx)",
-    rm_p2_l2: "1-Click COM1 Baud Rate (9600–115200 7E1), Live D8120 Decoder & PKS Factory Simulator Bridge",
-    rm_p2_l3: "Cross-platform Windows 10/11 & Linux (x86_64) builds + 4 schematic styles & 14 examples",
+    rm_p2_badge: "🚧 In Progress (v0.4.0 Pre-Release)",
+    rm_p2_title: "GX Works2 (.gxw), Batch Monitor, PLC Verify & TIA-Style Canvas",
+    rm_p2_l1: "Pure-Rust GX Works2 (.gxw) Importer & full HTML5 / Print-to-PDF Engineering Report Exporter",
+    rm_p2_l2: "3-Tab Device Memory Batch Monitor, Bytecode/IL PLC Verify Diff, CSV Symbol Table & Logic Analyzer Triggers",
+    rm_p2_l3: "TIA Portal-Style Network Header, Ctrl+Drag Copy, Armed Click-to-Place, Inline Compare & Factory I/O Modbus TCP Bridge",
     rm_p3_badge: "🎯 Upcoming (Official Release)",
     rm_p3_title: "Official Public Release & Expanded FX3U Profiles",
     rm_p3_l1: "Official v1.0.0 stable release with full Safety-Checked online auto-updater",
@@ -1152,7 +1152,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Initialize Interactive IDE v0.3.0 Showcase
+  // Initialize Interactive IDE v0.4.0 Showcase
   initIdeShowcase();
 
   // Initialize Hardware Pill Tabs
