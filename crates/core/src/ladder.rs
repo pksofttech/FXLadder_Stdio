@@ -616,6 +616,18 @@ impl LadderElement {
         }
     }
 
+    pub fn is_inline_compare(&self) -> bool {
+        self.element_type == TypeTag::FxFunc
+            && self
+                .fx_func
+                .as_ref()
+                .is_some_and(|f| f.op.is_inline_compare())
+    }
+
+    pub fn is_right_aligned(&self) -> bool {
+        self.element_type.is_right_aligned() && !self.is_inline_compare()
+    }
+
     /// Give this element (and all nested branch elements) fresh ids taken from `next_id`.
     /// Uses the same convention as `LadderProgram::alloc_id`: assign, then increment, so
     /// `next_id` always points at an unused id afterwards.
@@ -860,6 +872,10 @@ pub struct LadderProgram {
     pub next_element_id: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fx_parameter_header: Option<crate::fx_protocol::FxParameterHeader>,
+    /// Explicit configured digital I/O counts `(input_count, output_count)` persisted in `.il` / `.json`.
+    /// `None` for legacy files that did not specify an explicit count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub io_config_counts: Option<(usize, usize)>,
 }
 
 impl Default for LadderProgram {
@@ -878,6 +894,7 @@ impl LadderProgram {
             io_mappings: Vec::new(),
             next_element_id: 1,
             fx_parameter_header: None,
+            io_config_counts: None,
         }
     }
 
@@ -1053,6 +1070,7 @@ impl LadderProgram {
             io_mappings: Self::default_fx3u_io(),
             next_element_id: id_counter + 1,
             fx_parameter_header: None,
+            io_config_counts: None,
         };
         prog.sync_symbols_from_elements_and_io();
         prog
@@ -2048,12 +2066,12 @@ impl FxFuncOp {
             Self::Cmp => "16-bit Compare: sets D (>), D+1 (=), D+2 (<)",
             Self::Dcmp => "32-bit Compare: sets D (>), D+1 (=), D+2 (<)",
             Self::Zcp => "16-bit Zone Compare: sets D (<S1), D+1 (in), D+2 (>S2)",
-            Self::CmpEq => "Inline Compare Equal: conducts when S1 == S2 (FNC 224)",
-            Self::CmpGt => "Inline Compare Greater: conducts when S1 > S2 (FNC 225)",
-            Self::CmpLt => "Inline Compare Less: conducts when S1 < S2 (FNC 226)",
-            Self::CmpNe => "Inline Compare Not Equal: conducts when S1 != S2 (FNC 228)",
-            Self::CmpLe => "Inline Compare Less/Equal: conducts when S1 <= S2 (FNC 229)",
-            Self::CmpGe => "Inline Compare Greater/Equal: conducts when S1 >= S2 (FNC 230)",
+            Self::CmpEq => "Contact Compare Equal: conducts when S1 == S2 (LD=/AND=/OR=, FNC 224/232/240)",
+            Self::CmpGt => "Contact Compare Greater: conducts when S1 > S2 (LD>/AND>/OR>, FNC 225/233/241)",
+            Self::CmpLt => "Contact Compare Less: conducts when S1 < S2 (LD</AND</OR<, FNC 226/234/242)",
+            Self::CmpNe => "Contact Compare Not Equal: conducts when S1 != S2 (LD<>/AND<>/OR<>, FNC 228/236/244)",
+            Self::CmpLe => "Contact Compare Less/Equal: conducts when S1 <= S2 (LD<=/AND<=/OR<=, FNC 229/237/245)",
+            Self::CmpGe => "Contact Compare Greater/Equal: conducts when S1 >= S2 (LD>=/AND>=/OR>=, FNC 230/238/246)",
             Self::Add => "16-bit Signed Add: D := S1 + S2",
             Self::Sub => "16-bit Signed Subtract: D := S1 - S2",
             Self::Mul => "16-bit Multiply to 32-bit: (D+1, D) := S1 * S2",
@@ -2110,6 +2128,42 @@ impl FxFuncOp {
             Self::Ivdr => "Mitsubishi Inverter Drive Control (FNC 271): station S1, cmd S2, data S3",
             Self::Ivrd => "Mitsubishi Inverter Parameter Read (FNC 272): station S1, param S2, dest D",
             Self::Ivwr => "Mitsubishi Inverter Parameter Write (FNC 273): station S1, param S2, data S3",
+        }
+    }
+
+    pub fn is_inline_compare(self) -> bool {
+        matches!(
+            self,
+            Self::CmpEq
+                | Self::CmpGt
+                | Self::CmpLt
+                | Self::CmpNe
+                | Self::CmpLe
+                | Self::CmpGe
+        )
+    }
+
+    pub fn inline_compare_symbol(self) -> Option<&'static str> {
+        match self {
+            Self::CmpEq => Some("="),
+            Self::CmpGt => Some(">"),
+            Self::CmpLt => Some("<"),
+            Self::CmpNe => Some("<>"),
+            Self::CmpLe => Some("<="),
+            Self::CmpGe => Some(">="),
+            _ => None,
+        }
+    }
+
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Self::CmpEq => "[= ] (LD=/AND=/OR=)",
+            Self::CmpGt => "[> ] (LD>/AND>/OR>)",
+            Self::CmpLt => "[< ] (LD</AND</OR<)",
+            Self::CmpNe => "[<>] (LD<>/AND<>/OR<>)",
+            Self::CmpLe => "[<=] (LD<=/AND<=/OR<=)",
+            Self::CmpGe => "[>=] (LD>=/AND>=/OR>=)",
+            _ => self.mnemonic(),
         }
     }
 
@@ -2265,6 +2319,38 @@ impl FxFuncParams {
             }
         }
         out
+    }
+
+    pub fn format_display_instruction(&self) -> String {
+        if let Some(sym) = self.op.inline_compare_symbol() {
+            let mut out = String::from(sym);
+            for arg in self.active_args() {
+                let trimmed = arg.trim();
+                if !trimmed.is_empty() {
+                    out.push(' ');
+                    out.push_str(trimmed);
+                }
+            }
+            out
+        } else {
+            self.format_instruction()
+        }
+    }
+
+    pub fn format_inline_compare(&self, prefix: &str) -> String {
+        if let Some(sym) = self.op.inline_compare_symbol() {
+            let mut out = format!("{}{}", prefix, sym);
+            for arg in self.active_args() {
+                let trimmed = arg.trim();
+                if !trimmed.is_empty() {
+                    out.push(' ');
+                    out.push_str(trimmed);
+                }
+            }
+            out
+        } else {
+            self.format_instruction()
+        }
     }
 
     pub fn primary_dest(&self) -> &str {

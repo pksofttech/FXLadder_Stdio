@@ -494,6 +494,9 @@ pub fn render_about_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
     if open_updater {
         app.show_about = false;
         app.updater.show_window = true;
+        if matches!(app.updater.status, crate::updater::UpdateStatus::Idle) {
+            app.updater.check_for_updates(ctx.clone());
+        }
     } else if close_about {
         app.show_about = false;
     }

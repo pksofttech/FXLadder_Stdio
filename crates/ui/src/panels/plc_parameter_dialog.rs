@@ -17,7 +17,6 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
     }
 
     let palette = app.theme.palette();
-    let mut open = app.show_plc_parameter_dialog;
     let mut trigger_read = false;
     let mut trigger_write = false;
     let mut trigger_save_project = false;
@@ -42,8 +41,8 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
 
     Window::new(format!("PLC Parameter — {} (0x8000–0x805B)", target_mcu))
         .id(egui::Id::unique("plc_parameter_dialog_window"))
+        .title_bar(false)
         .order(egui::Order::Foreground)
-        .open(&mut open)
         .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Orange))
         .min_width(target_w)
         .default_width(target_w)
@@ -54,14 +53,16 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
 
-            dialog_style::draw_dialog_header(
+            if dialog_style::draw_dialog_header_closable(
                 ui,
                 palette,
                 DialogAccent::Orange,
                 &format!("{} PARAM", target_mcu),
                 "PLC Parameter Header",
                 Some("Memory Capacity & Latch Ranges · 0x8000–0x805B (92 bytes)"),
-            );
+            ) {
+                close_clicked = true;
+            }
 
             if let Some(info) = app.plc_conn.state().connected_info().cloned() {
                 dialog_style::dialog_section_card(
@@ -176,7 +177,7 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                                         .char_limit(15)
                                         .desired_width(220.0)
                                         .font(egui::TextStyle::Monospace)
-                                        .hint_text("FXLADDER_FX3U"),
+                                        .hint_text(format!("FXLADDER_{}", target_mcu)),
                                 )
                                 .changed()
                             {
@@ -340,7 +341,7 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new(
-                            "Programming Port baud rate is stored in uPLC Studio settings (separate from the 92-byte 0x8000–0x805B Flash header).",
+                            "Programming Port baud rate is stored in FXLadder Studio settings (separate from the 92-byte 0x8000–0x805B Flash header).",
                         )
                         .size(10.0)
                         .color(palette.rung_text_dim),
@@ -642,7 +643,7 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
             });
         });
 
-    if close_clicked || !open {
+    if close_clicked {
         app.show_plc_parameter_dialog = false;
     }
 
@@ -671,8 +672,8 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
 
     if trigger_backup {
         if let Some(path) = rfd::FileDialog::new()
-            .set_title("Backup FX3U PLC Parameter Header (0x8000–0x805B)")
-            .set_file_name("fx3u_param_0x8000.bin")
+            .set_title(format!("Backup {} PLC Parameter Header (0x8000–0x805B)", target_mcu))
+            .set_file_name(format!("{}_param_0x8000.bin", target_mcu.to_ascii_lowercase()))
             .add_filter("Binary Parameter Header (*.bin)", &["bin"])
             .add_filter("Hex Parameter Header (*.hex)", &["hex", "txt"])
             .save_file()
@@ -704,7 +705,7 @@ pub fn render_plc_parameter_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
 
     if trigger_restore {
         if let Some(path) = rfd::FileDialog::new()
-            .set_title("Restore FX3U PLC Parameter Header (0x8000–0x805B)")
+            .set_title(format!("Restore {} PLC Parameter Header (0x8000–0x805B)", target_mcu))
             .add_filter("FX Parameter Header (*.bin, *.hex)", &["bin", "hex", "txt"])
             .pick_file()
         {

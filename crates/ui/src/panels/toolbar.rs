@@ -75,7 +75,10 @@ fn cad_hero_button(
         let pressed = is_enabled && resp.is_pointer_button_down_on();
 
         let (bg, stroke) = if !is_enabled {
-            (palette.pill_bg.gamma_multiply(0.4), Stroke::NONE)
+            (
+                palette.pill_bg.gamma_multiply(0.45),
+                Stroke::new(1.0, palette.rung_badge_border.gamma_multiply(0.45)),
+            )
         } else if is_active {
             (accent.gamma_multiply(0.24), Stroke::new(1.5, accent))
         } else if pressed {
@@ -83,7 +86,7 @@ fn cad_hero_button(
         } else if hovered {
             (
                 palette.rung_badge_hov_bg,
-                Stroke::new(1.0, palette.accent_heading),
+                Stroke::new(1.0, accent.gamma_multiply(0.85)),
             )
         } else {
             (palette.card_bg, Stroke::new(1.0, palette.rung_badge_border))
@@ -103,7 +106,7 @@ fn cad_hero_button(
         }
 
         let text_color = if !is_enabled {
-            palette.rung_text_dim
+            palette.rung_text_dim.gamma_multiply(0.48)
         } else if is_active {
             accent
         } else {
@@ -209,9 +212,9 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
     let is_hw_conn = app.is_hw_online_connected();
 
     let (plc_lbl, plc_w, plc_icon) = if is_compact {
-        ("Update", 64.0, VectorIcon::SerialComm)
+        ("Update", 64.0, VectorIcon::DownloadToPlc)
     } else {
-        ("Update PLC", 88.0, VectorIcon::SerialComm)
+        ("Update PLC", 88.0, VectorIcon::DownloadToPlc)
     };
 
     let (read_lbl, read_w) = if is_compact {
@@ -329,7 +332,7 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
         ),
         crate::plc_connection::PlcConnectionState::Error(err) => (
             if is_compact { target_mcu } else { "Connect" }.to_string(),
-            if is_compact { 56.0 } else { 80.0 },
+            if is_compact { 56.0 } else { 72.0 },
             palette.accent_danger,
             false,
             format!(
@@ -339,7 +342,7 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
         ),
         crate::plc_connection::PlcConnectionState::Disconnected => (
             if is_compact { target_mcu } else { "Connect" }.to_string(),
-            if is_compact { 56.0 } else { 80.0 },
+            if is_compact { 56.0 } else { 72.0 },
             palette.accent_heading,
             false,
             format!(
@@ -364,7 +367,6 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
         mcu_w,
         3.0,
         code_w,
-        3.0,
         cfg_w,
         3.0,
         CAD_ICON_BTN_WIDTH,
@@ -740,13 +742,14 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
 
                         // Read / Upload from PLC
                         if !is_ultra_compact {
-                            if cad_hero_button(
+                            if modern_tool_button(
                                 ui,
                                 Some(VectorIcon::UploadFromPlc),
                                 read_lbl,
                                 palette.accent_heading,
                                 false,
                                 true,
+                                false,
                                 read_w,
                                 palette,
                             )
@@ -987,13 +990,14 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                         }
 
                         // Read from PLC Button
-                        if cad_hero_button(
+                        if modern_tool_button(
                             ui,
                             Some(VectorIcon::UploadFromPlc),
                             read_lbl,
                             palette.accent_heading,
                             false,
                             true,
+                            false,
                             read_w,
                             palette,
                         )
@@ -1090,8 +1094,6 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                     {
                         app.show_code_export = !app.show_code_export;
                     }
-
-                    toolbar_divider(ui, palette);
 
                     // Settings & Hardware Configuration
                     if modern_tool_button(

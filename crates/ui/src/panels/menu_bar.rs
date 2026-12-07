@@ -1,18 +1,23 @@
-use egui::{RichText, Ui};
+use egui::{Button, RichText, Ui};
 use fxladder_core::SchematicStyle;
 use crate::app::{CanvasApp, WorkMode};
 use crate::canvas::MouseWheelMode;
+use crate::panels::dialog_style::DialogAccent;
 use crate::theme::AppTheme;
 
 pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
+    let palette = app.theme.palette();
     egui::MenuBar::new().ui(ui, |ui| {
         // --- FILE MENU ---
         ui.menu_button("File", |ui| {
-            if ui.button("New (Ctrl+N)").clicked() {
+            if ui.add(Button::new("New").shortcut_text("Ctrl+N")).clicked() {
                 app.request_new_program();
                 ui.close();
             }
-            if ui.button("Open... (Ctrl+O)").clicked() {
+            if ui
+                .add(Button::new("Open...").shortcut_text("Ctrl+O"))
+                .clicked()
+            {
                 app.request_open_program();
                 ui.close();
             }
@@ -54,7 +59,7 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                 }
             });
             ui.separator();
-            if ui.button("Save (Ctrl+S)").clicked() {
+            if ui.add(Button::new("Save").shortcut_text("Ctrl+S")).clicked() {
                 app.save_or_save_as();
                 ui.close();
             }
@@ -71,12 +76,20 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                 app.request_import_il();
                 ui.close();
             }
+            if ui.button("Import GX Works2 (.gxw)...").clicked() {
+                app.request_import_gxw();
+                ui.close();
+            }
             if ui.button("Export IL (.il)...").clicked() {
                 app.export_il_dialog();
                 ui.close();
             }
             if ui.button("Export Schematic (.svg)...").clicked() {
                 app.export_svg_dialog();
+                ui.close();
+            }
+            if ui.button("Export Project Report (HTML/PDF)...").clicked() {
+                app.export_project_report_dialog();
                 ui.close();
             }
             ui.separator();
@@ -106,14 +119,20 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                 ui.separator();
             }
             if ui
-                .add_enabled(is_edit_mode && app.doc.can_undo(), egui::Button::new("Undo (Ctrl+Z)"))
+                .add_enabled(
+                    is_edit_mode && app.doc.can_undo(),
+                    Button::new("Undo").shortcut_text("Ctrl+Z"),
+                )
                 .clicked()
             {
                 app.doc.undo();
                 ui.close();
             }
             if ui
-                .add_enabled(is_edit_mode && app.doc.can_redo(), egui::Button::new("Redo (Ctrl+Y)"))
+                .add_enabled(
+                    is_edit_mode && app.doc.can_redo(),
+                    Button::new("Redo").shortcut_text("Ctrl+Y"),
+                )
                 .clicked()
             {
                 app.doc.redo();
@@ -122,42 +141,66 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             ui.separator();
             let has_sel = !app.doc.selected_ids().is_empty();
             if ui
-                .add_enabled(is_edit_mode && has_sel, egui::Button::new("Cut (Ctrl+X)"))
+                .add_enabled(
+                    is_edit_mode && has_sel,
+                    Button::new("Cut").shortcut_text("Ctrl+X"),
+                )
                 .clicked()
             {
                 app.cut_selected_elements(ui.ctx());
                 ui.close();
             }
             if ui
-                .add_enabled(has_sel, egui::Button::new("Copy (Ctrl+C)"))
+                .add_enabled(has_sel, Button::new("Copy").shortcut_text("Ctrl+C"))
                 .clicked()
             {
                 app.copy_selected_elements(ui.ctx());
                 ui.close();
             }
             if ui
-                .add_enabled(is_edit_mode && !app.clipboard.is_empty(), egui::Button::new("Paste (Ctrl+V)"))
+                .add_enabled(
+                    is_edit_mode && !app.clipboard.is_empty(),
+                    Button::new("Paste").shortcut_text("Ctrl+V"),
+                )
                 .clicked()
             {
                 app.paste_clipboard_elements(None);
                 ui.close();
             }
             ui.separator();
-            if ui.button("Find / Replace... (Ctrl+F)").clicked() {
+            if ui
+                .add(Button::new("Find / Replace...").shortcut_text("Ctrl+F"))
+                .clicked()
+            {
                 app.open_find();
                 ui.close();
             }
+            if ui.button("Global Symbol & I/O Table...").clicked() {
+                app.show_symbol_table = true;
+                ui.close();
+            }
             ui.separator();
-            if ui.add_enabled(is_edit_mode, egui::Button::new("+ New Network")).clicked() {
+            let has_rung_sel = app.doc.selected_rung_idx.is_some();
+            let can_delete_rung = is_edit_mode && has_rung_sel && app.doc.program.rungs.len() > 1;
+            if ui
+                .add_enabled(is_edit_mode, Button::new("+ New Network"))
+                .clicked()
+            {
                 app.doc.add_rung();
                 ui.close();
             }
-            if ui.button("Copy Network").clicked() {
+            if ui
+                .add_enabled(has_rung_sel, Button::new("Copy Network"))
+                .clicked()
+            {
                 app.copy_selected_network();
                 ui.close();
             }
             if ui
-                .add_enabled(is_edit_mode, egui::Button::new("Paste Network Below"))
+                .add_enabled(
+                    is_edit_mode && app.copied_rung.is_some(),
+                    Button::new("Paste Network Below"),
+                )
                 .clicked()
             {
                 app.paste_network_below();
@@ -165,14 +208,17 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             }
             ui.separator();
             if ui
-                .add_enabled(is_edit_mode, egui::Button::new("Delete Element (Del)"))
+                .add_enabled(
+                    is_edit_mode && has_sel,
+                    Button::new("Delete Element").shortcut_text("Del"),
+                )
                 .clicked()
             {
                 app.doc.delete_selected_element();
                 ui.close();
             }
             if ui
-                .add_enabled(is_edit_mode, egui::Button::new("Delete Network"))
+                .add_enabled(can_delete_rung, Button::new("Delete Network"))
                 .clicked()
             {
                 if let Some(idx) = app.doc.selected_rung_idx {
@@ -266,16 +312,21 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             });
             ui.separator();
             if ui
-                .selectable_label(app.show_left_panel, "Left Panel — Tools (Ctrl+B)")
+                .add(
+                    Button::new("Left Panel — Tools")
+                        .selected(app.show_left_panel)
+                        .shortcut_text("Ctrl+B"),
+                )
                 .clicked()
             {
                 app.toggle_left_panel();
                 ui.close();
             }
             if ui
-                .selectable_label(
-                    app.show_right_panel,
-                    "Right Panel — Inspector (Ctrl+Shift+B)",
+                .add(
+                    Button::new("Right Panel — Inspector")
+                        .selected(app.show_right_panel)
+                        .shortcut_text("Ctrl+Shift+B"),
                 )
                 .clicked()
             {
@@ -321,6 +372,11 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                 app.canvas.reset_view();
                 ui.close();
             }
+            ui.separator();
+            if ui.button("Device Memory Batch Monitor...").clicked() {
+                app.show_device_monitor = true;
+                ui.close();
+            }
         });
 
         // --- PLC MENU ---
@@ -342,21 +398,25 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             }
             ui.separator();
             if ui
-                .selectable_label(app.work_mode == WorkMode::Edit, "Edit Mode")
+                .add(Button::new("Edit Mode").selected(app.work_mode == WorkMode::Edit))
                 .clicked()
             {
                 app.set_work_mode(WorkMode::Edit);
                 ui.close();
             }
             if ui
-                .selectable_label(app.work_mode == WorkMode::Simulator, "Simulator Mode (F5)")
+                .add(Button::new("Simulator Mode").selected(app.work_mode == WorkMode::Simulator))
                 .clicked()
             {
                 app.set_work_mode(WorkMode::Simulator);
                 ui.close();
             }
             if ui
-                .selectable_label(app.work_mode == WorkMode::OnlineDebug, "Online PLC Debug (F7)")
+                .add(
+                    Button::new("Online PLC Debug")
+                        .selected(app.work_mode == WorkMode::OnlineDebug)
+                        .shortcut_text("F7"),
+                )
                 .clicked()
             {
                 app.request_work_mode(WorkMode::OnlineDebug);
@@ -371,25 +431,42 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             };
             let run_label = if is_hw {
                 if is_running {
-                    "Stop Hardware PLC (F5)"
+                    "Stop Hardware PLC"
                 } else {
-                    "Run Hardware PLC (F5)"
+                    "Run Hardware PLC"
                 }
             } else if is_running {
-                "Pause Simulation (F5)"
+                "Pause Simulation"
             } else {
-                "Run Simulation (F5)"
+                "Run Simulation"
             };
-            if ui.button(run_label).clicked() {
+            if ui
+                .add(Button::new(run_label).shortcut_text("F5"))
+                .clicked()
+            {
                 app.toggle_run_mode();
                 ui.close();
             }
-            if ui.button("Single Scan Step (F6)").clicked() {
+            if ui
+                .add(Button::new("Single Scan Step").shortcut_text("F6"))
+                .clicked()
+            {
                 app.single_step_mode();
                 ui.close();
             }
-            if ui.button("Reset / Halt (Shift+F5)").clicked() {
+            if ui
+                .add(Button::new("Reset / Halt").shortcut_text("Shift+F5"))
+                .clicked()
+            {
                 app.reset_run_mode();
+                ui.close();
+            }
+            if ui
+                .add_enabled(!is_hw, Button::new("Cold Reset (Clear Retentive Memory)"))
+                .on_hover_text("Clear both volatile and RETAIN memory (M64..M95, D96..D127) in the Simulator")
+                .clicked()
+            {
+                app.cold_reset_simulation();
                 ui.close();
             }
             ui.separator();
@@ -399,6 +476,10 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             }
             if ui.button("Read from PLC...").clicked() {
                 app.request_upload_from_plc();
+                ui.close();
+            }
+            if ui.button("Verify / Compare with PLC...").clicked() {
+                app.show_plc_verify = true;
                 ui.close();
             }
             if ui.button("PLC Parameter (0x8000)...").clicked() {
@@ -411,6 +492,10 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
             }
             if ui.button("PLC Diagnostics (D8004 / D8060–D8067)...").clicked() {
                 app.open_plc_diagnostics_dialog();
+                ui.close();
+            }
+            if ui.button("Device Memory Batch Monitor...").clicked() {
+                app.show_device_monitor = true;
                 ui.close();
             }
             if ui.button("Timing Chart / Waveform Monitor...").clicked() {
@@ -452,7 +537,8 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                         .strong()
                         .color(egui::Color32::WHITE),
                 )
-                .fill(egui::Color32::from_rgb(24, 130, 90))
+                .fill(DialogAccent::Green.button_fill(palette))
+                .stroke(egui::Stroke::new(1.0, palette.accent_ok))
                 .corner_radius(egui::CornerRadius::same(4));
 
                 if ui
@@ -482,6 +568,7 @@ pub const FX3U_EXAMPLES: &[(&str, &str)] = &[
     ("12 - Pico-PLC Modbus RTU Slave (9600 8N1, ID=1)", "example/12_pico_modbus_rtu_slave.il"),
     ("13 - Pico-PLC Modbus RTU Master (FROM / TO)", "example/13_pico_modbus_rtu_master.il"),
     ("14 - FX1N RS-485 Serial Send/Recv (RS FNC 80)", "example/14_fx1n_rs485_rs.il"),
+    ("15 - FX1N Running Light Chaser (Y0–Y17)", "example/15_fx1n_running_light_y0_y17.il"),
     ("17 - Modbus TCP: Conveyor A to B (X0/X1 -> Y0)", "example/17_factory_io_from_a_to_b.il"),
 ];
 

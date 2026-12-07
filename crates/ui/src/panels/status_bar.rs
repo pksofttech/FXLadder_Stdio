@@ -174,11 +174,24 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                 ),
             ),
         };
+        let hw_connected = app.plc_conn.is_connected();
+        let hw_pill_bg = if hw_connected {
+            Color32::from_rgba_unmultiplied(hw_color.r(), hw_color.g(), hw_color.b(), pill_alpha)
+        } else {
+            palette.card_bg
+        };
+        let hw_pill_stroke = if hw_connected {
+            egui::Stroke::new(0.8, hw_color.gamma_multiply(0.55))
+        } else {
+            egui::Stroke::new(0.8, palette.card_border)
+        };
+        let hw_btn = egui::Button::new(RichText::new(hw_text).size(10.5).color(hw_color))
+            .fill(hw_pill_bg)
+            .stroke(hw_pill_stroke)
+            .corner_radius(CornerRadius::same(3))
+            .min_size(egui::vec2(0.0, 16.0));
         let hw_resp = ui
-            .add(
-                egui::Label::new(RichText::new(hw_text).size(11.0).color(hw_color))
-                    .sense(egui::Sense::click()),
-            )
+            .add(hw_btn)
             .on_hover_text(hw_tooltip)
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if hw_resp.clicked() {
@@ -314,70 +327,9 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
         }
 
         // --- RIGHT ZONE ---
+        // Note: Zoom controls live exclusively in the Canvas bottom-right HUD.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // 1. Compact Zoom Micro-Controls: [Fit] [−] [100%] [+]
-            let micro_btn = |text: &str| {
-                egui::Button::new(
-                    RichText::new(text)
-                        .monospace()
-                        .size(11.0)
-                        .color(palette.text_primary),
-                )
-                .fill(palette.card_bg)
-                .stroke(egui::Stroke::new(0.8, palette.card_border))
-                .corner_radius(CornerRadius::same(3))
-                .min_size(egui::vec2(18.0, 16.0))
-            };
-
-            if ui
-                .add(micro_btn("+"))
-                .on_hover_text("Zoom in (Ctrl + =)")
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                let next = app.canvas.target_zoom * 1.15;
-                app.canvas.set_target_zoom(next, None);
-            }
-
-            let zoom_resp = ui
-                .add(
-                    egui::Label::new(
-                        RichText::new(format!("{:.0}%", app.canvas.zoom * 100.0))
-                            .monospace()
-                            .size(11.0)
-                            .color(palette.text_primary),
-                    )
-                    .sense(egui::Sense::click()),
-                )
-                .on_hover_text("Click to reset zoom & pan (100%)")
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if zoom_resp.clicked() {
-                app.canvas.reset_view();
-            }
-
-            if ui
-                .add(micro_btn("−"))
-                .on_hover_text("Zoom out (Ctrl + -)")
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                let next = app.canvas.target_zoom / 1.15;
-                app.canvas.set_target_zoom(next, None);
-            }
-
-            if ui
-                .add(micro_btn("Fit"))
-                .on_hover_text("Fit L1–L2 width to viewport (or double-click middle mouse button)")
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                let sz = app.canvas.last_viewport_size;
-                app.canvas.fit_width_to_viewport(&app.doc, sz);
-            }
-
-            ui.label(RichText::new("·").size(11.0).color(palette.rung_text_dim));
-
-            // 2. Clickable Mouse Wheel Mode Pill
+            // 1. Clickable Mouse Wheel Mode Pill
             let wheel_pill = egui::Button::new(
                 RichText::new(app.mouse_wheel_mode.short_label())
                     .size(11.0)
@@ -401,6 +353,29 @@ pub fn render(ui: &mut Ui, app: &mut CanvasApp) {
                 let next_mode = app.mouse_wheel_mode.toggle();
                 app.set_mouse_wheel_mode(next_mode);
             }
+
+            // 2. Program Size Readout (Networks & FX Steps — active compiler/transfer limit)
+            let rung_count = app.doc.program.rungs.len();
+            let max_bytes = target.max_program_bytes();
+            let max_steps = max_bytes / 2;
+            let prog_size_text = match app.doc.export_gx_works2_steps() {
+                Ok((_, steps)) => format!("{} nets · {}/{} steps", rung_count, steps, max_steps),
+                Err(_) => format!("{} nets", rung_count),
+            };
+            ui.label(RichText::new("·").size(11.0).color(palette.rung_text_dim));
+            ui.label(
+                RichText::new(prog_size_text)
+                    .monospace()
+                    .size(10.5)
+                    .color(palette.rung_text_dim),
+            )
+            .on_hover_text(format!(
+                "Active transfer limit: {} steps / {} bytes ({} series spec: up to {} steps)",
+                max_steps,
+                max_bytes,
+                target.mcu_name(),
+                target.max_program_steps()
+            ));
 
             // 3. Active Tool
             ui.label(RichText::new("·").size(11.0).color(palette.rung_text_dim));

@@ -23,6 +23,9 @@ use crate::ladder::{
     TypeTag, FX3U_HARDWARE_NAME,
 };
 
+/// Maximum nested `MPS` stack depth supported by Mitsubishi FX3U hardware.
+pub const FX_MAX_MPS_DEPTH: usize = 11;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FxCompiledProgram {
     pub bytes: Vec<u8>,
@@ -39,6 +42,14 @@ enum FxDevice {
     S(u16),
 }
 
+fn is_octal_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| matches!(b, b'0'..=b'7'))
+}
+
+fn is_decimal_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn parse_fx_device(raw: &str, series: FxSeries) -> Result<FxDevice, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -48,9 +59,9 @@ fn parse_fx_device(raw: &str, series: FxSeries) -> Result<FxDevice, String> {
     let sn = series.short_name();
 
     if let Some(num) = upper.strip_prefix('X') {
-        if num.is_empty() {
+        if !is_octal_digits(num) {
             return Err(format!(
-                "invalid octal input address '{}' (valid {} octal range: X0..X{:o})",
+                "invalid octal input address '{}' ({} inputs use octal numbering: X0..X{:o})",
                 raw,
                 sn,
                 series.max_x_index()
@@ -67,9 +78,9 @@ fn parse_fx_device(raw: &str, series: FxSeries) -> Result<FxDevice, String> {
         return Ok(FxDevice::X(idx));
     }
     if let Some(num) = upper.strip_prefix('Y') {
-        if num.is_empty() {
+        if !is_octal_digits(num) {
             return Err(format!(
-                "invalid octal output address '{}' (valid {} octal range: Y0..Y{:o})",
+                "invalid octal output address '{}' ({} outputs use octal numbering: Y0..Y{:o})",
                 raw,
                 sn,
                 series.max_y_index()
@@ -86,24 +97,36 @@ fn parse_fx_device(raw: &str, series: FxSeries) -> Result<FxDevice, String> {
         return Ok(FxDevice::Y(idx));
     }
     if let Some(num) = upper.strip_prefix('T') {
+        if !is_decimal_digits(num) {
+            return Err(format!("invalid timer address '{}'", raw));
+        }
         let idx: u16 = num
             .parse()
             .map_err(|_| format!("invalid timer address '{}'", raw))?;
         return Ok(FxDevice::T(idx));
     }
     if let Some(num) = upper.strip_prefix('C') {
+        if !is_decimal_digits(num) {
+            return Err(format!("invalid counter address '{}'", raw));
+        }
         let idx: u16 = num
             .parse()
             .map_err(|_| format!("invalid counter address '{}'", raw))?;
         return Ok(FxDevice::C(idx));
     }
     if let Some(num) = upper.strip_prefix('M') {
+        if !is_decimal_digits(num) {
+            return Err(format!("invalid relay address '{}'", raw));
+        }
         let idx: u16 = num
             .parse()
             .map_err(|_| format!("invalid relay address '{}'", raw))?;
         return Ok(FxDevice::M(idx));
     }
     if let Some(num) = upper.strip_prefix('S') {
+        if !is_decimal_digits(num) {
+            return Err(format!("invalid state relay address '{}'", raw));
+        }
         let idx: u16 = num
             .parse()
             .map_err(|_| format!("invalid state relay address '{}'", raw))?;
@@ -231,9 +254,47 @@ fn emit_contact(
     Ok(())
 }
 
+fn is_single_direct_output(elem: &LadderElement) -> bool {
+    match elem.element_type {
+        TypeTag::Coil | TypeTag::Ton | TypeTag::Ctu => true,
+        TypeTag::FxFunc => elem
+            .fx_func
+            .as_ref()
+            .map_or(true, |f| !f.op.is_inline_compare()),
+        _ => false,
+    }
+}
+
+fn is_direct_output_element(elem: &LadderElement) -> bool {
+    if is_single_direct_output(elem) {
+        return true;
+    }
+    if elem.element_type == TypeTag::Branch {
+        let active_paths: Vec<Vec<&LadderElement>> = elem
+            .branch_paths
+            .iter()
+            .map(|p| {
+                p.iter()
+                    .filter(|e| !matches!(e.element_type, TypeTag::Comment | TypeTag::Wire))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|p| !p.is_empty())
+            .collect();
+        return !active_paths.is_empty()
+            && active_paths
+                .iter()
+                .all(|p| p.iter().all(|e| is_direct_output_element(e)));
+    }
+    false
+}
+
 fn is_output_element(elem: &LadderElement) -> bool {
     match elem.element_type {
-        TypeTag::Coil | TypeTag::Ton | TypeTag::Ctu | TypeTag::FxFunc => true,
+        TypeTag::Coil | TypeTag::Ton | TypeTag::Ctu => true,
+        TypeTag::FxFunc => elem
+            .fx_func
+            .as_ref()
+            .map_or(true, |f| !f.op.is_inline_compare()),
         TypeTag::Branch => elem
             .branch_paths
             .iter()
@@ -249,6 +310,8 @@ fn compile_elements(
     warnings: &mut Vec<String>,
     rung_num: usize,
     series: FxSeries,
+    mps_depth: usize,
+    mps_balance: &mut isize,
 ) -> Result<(), String> {
     let sn = series.short_name();
     for &elem in elements {
@@ -297,26 +360,62 @@ fn compile_elements(
                             warnings,
                             rung_num,
                             series,
+                            mps_depth,
+                            mps_balance,
                         )?;
                     } else {
-                        let last_idx = active_paths.len() - 1;
-                        for (p_idx, path) in active_paths.iter().enumerate() {
-                            if p_idx == 0 {
-                                bytes.extend_from_slice(&[0xFA, 0xFF]); // MPS
-                            } else if p_idx < last_idx {
-                                bytes.extend_from_slice(&[0xFB, 0xFF]); // MRD
-                            } else {
-                                bytes.extend_from_slice(&[0xFC, 0xFF]); // MPP
+                        let all_direct_outputs = active_paths
+                            .iter()
+                            .all(|path| path.iter().all(|e| is_direct_output_element(e)));
+                        if all_direct_outputs {
+                            for path in &active_paths {
+                                let mut path_has_ld = true;
+                                compile_elements(
+                                    path,
+                                    &mut path_has_ld,
+                                    bytes,
+                                    warnings,
+                                    rung_num,
+                                    series,
+                                    mps_depth,
+                                    mps_balance,
+                                )?;
                             }
-                            let mut path_has_ld = true;
-                            compile_elements(
-                                path,
-                                &mut path_has_ld,
-                                bytes,
-                                warnings,
-                                rung_num,
-                                series,
-                            )?;
+                        } else {
+                            if mps_depth >= FX_MAX_MPS_DEPTH {
+                                return Err(format!(
+                                    "Rung {}: nested MPS depth ({}) exceeds FX3U hardware limit of {}",
+                                    rung_num,
+                                    mps_depth + 1,
+                                    FX_MAX_MPS_DEPTH
+                                ));
+                            }
+                            let last_idx = active_paths.len() - 1;
+                            for (p_idx, path) in active_paths.iter().enumerate() {
+                                let child_depth = if p_idx == 0 {
+                                    bytes.extend_from_slice(&[0xFA, 0xFF]); // MPS
+                                    *mps_balance += 1;
+                                    mps_depth + 1
+                                } else if p_idx < last_idx {
+                                    bytes.extend_from_slice(&[0xFB, 0xFF]); // MRD
+                                    mps_depth + 1
+                                } else {
+                                    bytes.extend_from_slice(&[0xFC, 0xFF]); // MPP
+                                    *mps_balance -= 1;
+                                    mps_depth
+                                };
+                                let mut path_has_ld = true;
+                                compile_elements(
+                                    path,
+                                    &mut path_has_ld,
+                                    bytes,
+                                    warnings,
+                                    rung_num,
+                                    series,
+                                    child_depth,
+                                    mps_balance,
+                                )?;
+                            }
                         }
                     }
                 } else {
@@ -330,14 +429,27 @@ fn compile_elements(
                         warnings,
                         rung_num,
                         series,
+                        mps_depth,
+                        mps_balance,
                     )?;
 
                     for path in &active_paths[1..] {
                         if path.len() == 1 && path[0].element_type == TypeTag::Contact {
                             emit_contact(bytes, path[0], ContactOp::Or, rung_num, series)?;
+                        } else if path.len() == 1 && path[0].is_inline_compare() {
+                            emit_inline_compare(bytes, path[0], ContactOp::Or, rung_num, series)?;
                         } else {
                             let mut pn_ld = false;
-                            compile_elements(path, &mut pn_ld, bytes, warnings, rung_num, series)?;
+                            compile_elements(
+                                path,
+                                &mut pn_ld,
+                                bytes,
+                                warnings,
+                                rung_num,
+                                series,
+                                mps_depth,
+                                mps_balance,
+                            )?;
                             bytes.extend_from_slice(&[0xF9, 0xFF]); // ORB
                         }
                     }
@@ -522,13 +634,23 @@ fn compile_elements(
             }
 
             TypeTag::FxFunc => {
-                if !*has_ld {
-                    return Err(format!(
-                        "Rung {}: {} Applied Instruction '{}' requires a leading contact (LD/LDI)",
-                        rung_num, sn, elem.symbol
-                    ));
+                if elem.is_inline_compare() {
+                    let mode = if !*has_ld {
+                        ContactOp::Ld
+                    } else {
+                        ContactOp::And
+                    };
+                    emit_inline_compare(bytes, elem, mode, rung_num, series)?;
+                    *has_ld = true;
+                } else {
+                    if !*has_ld {
+                        return Err(format!(
+                            "Rung {}: {} Applied Instruction '{}' requires a leading contact (LD/LDI)",
+                            rung_num, sn, elem.symbol
+                        ));
+                    }
+                    emit_fx_func(bytes, elem, rung_num, series)?;
                 }
-                emit_fx_func(bytes, elem, rung_num, series)?;
             }
 
             other => {
@@ -702,6 +824,9 @@ fn encode_fx_func_operand(
     let rest = chars.as_str();
     let (tag, idx): (u8, u16) = match pfx {
         'X' => {
+            if !is_octal_digits(rest) {
+                return Err(format!("Rung {}: invalid octal input '{}'", rung_num, raw.trim()));
+            }
             let v = u16::from_str_radix(rest, 8).map_err(|_| {
                 format!("Rung {}: invalid octal input '{}'", rung_num, raw.trim())
             })?;
@@ -717,6 +842,9 @@ fn encode_fx_func_operand(
             (0x84, v)
         }
         'Y' => {
+            if !is_octal_digits(rest) {
+                return Err(format!("Rung {}: invalid octal output '{}'", rung_num, raw.trim()));
+            }
             let v = u16::from_str_radix(rest, 8).map_err(|_| {
                 format!("Rung {}: invalid octal output '{}'", rung_num, raw.trim())
             })?;
@@ -732,6 +860,9 @@ fn encode_fx_func_operand(
             (0x85, v)
         }
         'D' => {
+            if !is_decimal_digits(rest) {
+                return Err(format!("Rung {}: invalid data register '{}'", rung_num, raw.trim()));
+            }
             let v = rest.parse::<u16>().map_err(|_| {
                 format!("Rung {}: invalid data register '{}'", rung_num, raw.trim())
             })?;
@@ -758,6 +889,9 @@ fn encode_fx_func_operand(
             }
         }
         'T' => {
+            if !is_decimal_digits(rest) {
+                return Err(format!("Rung {}: invalid timer '{}'", rung_num, raw.trim()));
+            }
             let v = rest.parse::<u16>().map_err(|_| {
                 format!("Rung {}: invalid timer '{}'", rung_num, raw.trim())
             })?;
@@ -773,6 +907,9 @@ fn encode_fx_func_operand(
             (0x87, v)
         }
         'M' => {
+            if !is_decimal_digits(rest) {
+                return Err(format!("Rung {}: invalid relay '{}'", rung_num, raw.trim()));
+            }
             let v = rest.parse::<u16>().map_err(|_| {
                 format!("Rung {}: invalid relay '{}'", rung_num, raw.trim())
             })?;
@@ -788,6 +925,9 @@ fn encode_fx_func_operand(
             (0x88, v)
         }
         'C' => {
+            if !is_decimal_digits(rest) {
+                return Err(format!("Rung {}: invalid counter '{}'", rung_num, raw.trim()));
+            }
             let v = rest.parse::<u16>().map_err(|_| {
                 format!("Rung {}: invalid counter '{}'", rung_num, raw.trim())
             })?;
@@ -803,6 +943,9 @@ fn encode_fx_func_operand(
             (0x8E, v)
         }
         'S' => {
+            if !is_decimal_digits(rest) {
+                return Err(format!("Rung {}: invalid state relay '{}'", rung_num, raw.trim()));
+            }
             let v = rest.parse::<u16>().map_err(|_| {
                 format!("Rung {}: invalid state relay '{}'", rung_num, raw.trim())
             })?;
@@ -818,6 +961,9 @@ fn encode_fx_func_operand(
             (0x81, v)
         }
         'P' => {
+            if !is_decimal_digits(rest) {
+                return Err(format!("Rung {}: invalid pointer '{}'", rung_num, raw.trim()));
+            }
             let v = rest.parse::<u16>().map_err(|_| {
                 format!("Rung {}: invalid pointer '{}'", rung_num, raw.trim())
             })?;
@@ -929,6 +1075,87 @@ fn decode_fx_func_operand(
     Ok((s, 4))
 }
 
+fn inline_compare_op_to_word(op: crate::ladder::FxFuncOp, mode: ContactOp) -> Option<u16> {
+    use crate::ladder::FxFuncOp;
+    let base_fnc: u16 = match op {
+        FxFuncOp::CmpEq => 224,
+        FxFuncOp::CmpGt => 225,
+        FxFuncOp::CmpLt => 226,
+        FxFuncOp::CmpNe => 228,
+        FxFuncOp::CmpLe => 229,
+        FxFuncOp::CmpGe => 230,
+        _ => return None,
+    };
+    let offset: u16 = match mode {
+        ContactOp::Ld => 0,
+        ContactOp::And => 8,
+        ContactOp::Or => 16,
+    };
+    Some(0x0010u16 + (base_fnc + offset) * 2)
+}
+
+fn inline_compare_word_to_op(word: u16) -> Option<(crate::ladder::FxFuncOp, ContactOp)> {
+    use crate::ladder::FxFuncOp;
+    match word {
+        0x01D0 => Some((FxFuncOp::CmpEq, ContactOp::Ld)),
+        0x01D2 => Some((FxFuncOp::CmpGt, ContactOp::Ld)),
+        0x01D4 => Some((FxFuncOp::CmpLt, ContactOp::Ld)),
+        0x01D8 => Some((FxFuncOp::CmpNe, ContactOp::Ld)),
+        0x01DA => Some((FxFuncOp::CmpLe, ContactOp::Ld)),
+        0x01DC => Some((FxFuncOp::CmpGe, ContactOp::Ld)),
+        0x01E0 => Some((FxFuncOp::CmpEq, ContactOp::And)),
+        0x01E2 => Some((FxFuncOp::CmpGt, ContactOp::And)),
+        0x01E4 => Some((FxFuncOp::CmpLt, ContactOp::And)),
+        0x01E8 => Some((FxFuncOp::CmpNe, ContactOp::And)),
+        0x01EA => Some((FxFuncOp::CmpLe, ContactOp::And)),
+        0x01EC => Some((FxFuncOp::CmpGe, ContactOp::And)),
+        0x01F0 => Some((FxFuncOp::CmpEq, ContactOp::Or)),
+        0x01F2 => Some((FxFuncOp::CmpGt, ContactOp::Or)),
+        0x01F4 => Some((FxFuncOp::CmpLt, ContactOp::Or)),
+        0x01F8 => Some((FxFuncOp::CmpNe, ContactOp::Or)),
+        0x01FA => Some((FxFuncOp::CmpLe, ContactOp::Or)),
+        0x01FC => Some((FxFuncOp::CmpGe, ContactOp::Or)),
+        _ => None,
+    }
+}
+
+fn emit_inline_compare(
+    bytes: &mut Vec<u8>,
+    elem: &LadderElement,
+    mode: ContactOp,
+    rung_num: usize,
+    series: FxSeries,
+) -> Result<(), String> {
+    let Some(ref fx) = elem.fx_func else {
+        return Err(format!(
+            "Rung {}: {} Inline Compare '{}' missing fx_func parameters",
+            rung_num,
+            series.short_name(),
+            elem.symbol
+        ));
+    };
+    if !series.supports_fx_func(fx.op) {
+        return Err(format!(
+            "Rung {}: {} is only supported on Mitsubishi FX3U (active target is {})",
+            rung_num,
+            fx.op.mnemonic(),
+            series.short_name()
+        ));
+    }
+    let Some(op_word) = inline_compare_op_to_word(fx.op, mode) else {
+        return Err(format!(
+            "Rung {}: '{}' is not an inline compare instruction",
+            rung_num,
+            fx.op.mnemonic()
+        ));
+    };
+    bytes.extend_from_slice(&op_word.to_le_bytes());
+    for arg in fx.active_args() {
+        encode_fx_func_operand(arg, false, bytes, rung_num, series)?;
+    }
+    Ok(())
+}
+
 fn emit_fx_func(
     bytes: &mut Vec<u8>,
     elem: &LadderElement,
@@ -978,6 +1205,7 @@ pub fn compile_ladder_to_fx(program: &LadderProgram) -> Result<FxCompiledProgram
         }
 
         let mut has_ld = false;
+        let mut mps_balance: isize = 0;
         compile_elements(
             &active_elements,
             &mut has_ld,
@@ -985,7 +1213,16 @@ pub fn compile_ladder_to_fx(program: &LadderProgram) -> Result<FxCompiledProgram
             &mut warnings,
             rung_idx + 1,
             series,
+            0,
+            &mut mps_balance,
         )?;
+        if mps_balance != 0 {
+            return Err(format!(
+                "Rung {}: unbalanced MPS/MPP stack (balance = {})",
+                rung_idx + 1,
+                mps_balance
+            ));
+        }
     }
 
     // Append END instruction (0F 00)
@@ -1097,7 +1334,13 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
                       stack: &mut Vec<Vec<LadderElement>>,
                       mps_stack: &mut Vec<MpsFrame>,
                       rung_has_output: &mut bool,
-                      alloc_id: &mut dyn FnMut() -> u64| {
+                      alloc_id: &mut dyn FnMut() -> u64|
+     -> Result<(), String> {
+        if mps_stack.iter().any(|f| !f.in_mpp) {
+            return Err(
+                "Unbalanced MPS stack: missing matching MPP before end of rung/program".to_string(),
+            );
+        }
         while !mps_stack.is_empty() {
             collapse_top_mps(stack, mps_stack, alloc_id);
         }
@@ -1112,19 +1355,46 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
             }
         }
         *rung_has_output = false;
+        Ok(())
+    };
+
+    let push_to_target = |target: &mut Vec<LadderElement>,
+                          elem: LadderElement,
+                          is_direct_output: bool,
+                          alloc_id: &mut dyn FnMut() -> u64| {
+        if is_direct_output {
+            if target
+                .last()
+                .is_some_and(|e| e.element_type == TypeTag::Branch && is_direct_output_element(e))
+            {
+                target.last_mut().unwrap().branch_paths.push(vec![elem]);
+            } else if target.last().is_some_and(is_single_direct_output) {
+                let prev = target.pop().unwrap();
+                target.push(LadderElement::new_branch(
+                    alloc_id(),
+                    vec![vec![prev], vec![elem]],
+                ));
+            } else {
+                target.push(elem);
+            }
+        } else {
+            target.push(elem);
+        }
     };
 
     let push_to_active = |elem: LadderElement,
                           is_output: bool,
+                          is_direct_output: bool,
                           stack: &mut Vec<Vec<LadderElement>>,
                           mps_stack: &mut Vec<MpsFrame>,
-                          rung_has_output: &mut bool|
+                          rung_has_output: &mut bool,
+                          alloc_id: &mut dyn FnMut() -> u64|
      -> Result<(), ()> {
         if let Some(frame) = mps_stack.last_mut() {
             if let Some(sub) = frame.sub_stack.last_mut() {
-                sub.push(elem);
+                push_to_target(sub, elem, is_direct_output, alloc_id);
             } else if let Some(last) = frame.paths.last_mut() {
-                last.push(elem);
+                push_to_target(last, elem, is_direct_output, alloc_id);
             } else {
                 return Err(());
             }
@@ -1135,7 +1405,7 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
             return Ok(());
         }
         if let Some(top) = stack.last_mut() {
-            top.push(elem);
+            push_to_target(top, elem, is_direct_output, alloc_id);
             if is_output {
                 *rung_has_output = true;
             }
@@ -1192,7 +1462,7 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
                         && mps_stack.last().is_some_and(|f| f.path_has_output)
                 };
                 if rung_finished {
-                    flush_rung(rungs, stack, mps_stack, rung_has_output, alloc_id);
+                    flush_rung(rungs, stack, mps_stack, rung_has_output, alloc_id)?;
                 }
                 if let Some(frame) = mps_stack.last_mut() {
                     frame.sub_stack.push(vec![contact]);
@@ -1203,7 +1473,16 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
             }
             0x40 | 0x50 => {
                 // AND / ANI
-                push_to_active(contact, false, stack, mps_stack, rung_has_output).map_err(|_| {
+                push_to_active(
+                    contact,
+                    false,
+                    false,
+                    stack,
+                    mps_stack,
+                    rung_has_output,
+                    alloc_id,
+                )
+                .map_err(|_| {
                     format!(
                         "AND/ANI {} at byte offset {} without preceding LD instruction",
                         name, offset
@@ -1307,13 +1586,21 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
                         _ => unreachable!(),
                     };
                     let coil = LadderElement::new_coil(alloc_id(), &name, &name, coil_mode);
-                    push_to_active(coil, true, &mut stack, &mut mps_stack, &mut rung_has_output)
-                        .map_err(|_| {
-                            format!(
-                                "Coil {} at byte offset {} without preceding LD instruction",
-                                name, i
-                            )
-                        })?;
+                    push_to_active(
+                        coil,
+                        true,
+                        true,
+                        &mut stack,
+                        &mut mps_stack,
+                        &mut rung_has_output,
+                        &mut alloc_id,
+                    )
+                    .map_err(|_| {
+                        format!(
+                            "Coil {} at byte offset {} without preceding LD instruction",
+                            name, i
+                        )
+                    })?;
                     i += 6;
                     continue;
                 }
@@ -1335,13 +1622,21 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
                     }
                     let k = u16::from_le_bytes([bytes[i + 6], bytes[i + 8]]);
                     let ton = LadderElement::new_ton(alloc_id(), &name, &name, i32::from(k) * 100);
-                    push_to_active(ton, true, &mut stack, &mut mps_stack, &mut rung_has_output)
-                        .map_err(|_| {
-                            format!(
-                                "OUT {} at byte offset {} without preceding LD instruction",
-                                name, i
-                            )
-                        })?;
+                    push_to_active(
+                        ton,
+                        true,
+                        true,
+                        &mut stack,
+                        &mut mps_stack,
+                        &mut rung_has_output,
+                        &mut alloc_id,
+                    )
+                    .map_err(|_| {
+                        format!(
+                            "OUT {} at byte offset {} without preceding LD instruction",
+                            name, i
+                        )
+                    })?;
                     i += 10;
                     continue;
                 }
@@ -1362,9 +1657,103 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
                 &mut mps_stack,
                 &mut rung_has_output,
                 &mut alloc_id,
-            );
+            )?;
             found_end = true;
             break;
+        }
+
+        // Inline Contact Compare Instructions (LD=/AND=/OR= etc., FNC 224..246)
+        if let Some((fx_op, cmp_mode)) = inline_compare_word_to_op(word) {
+            let mut cur = i + 2;
+            let mut args = [
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ];
+            for idx in 0..fx_op.arity() {
+                let (arg_str, consumed) = decode_fx_func_operand(bytes, cur, false)?;
+                args[idx] = arg_str;
+                cur += consumed;
+            }
+            let params = crate::ladder::FxFuncParams { op: fx_op, args };
+            let dest = params.primary_dest().to_string();
+            let el = LadderElement {
+                id: alloc_id(),
+                element_type: TypeTag::FxFunc,
+                name: dest.clone(),
+                symbol: fx_op.mnemonic().to_string(),
+                target_reg: dest,
+                fx_func: Some(params),
+                ..Default::default()
+            };
+            match cmp_mode {
+                ContactOp::Ld => {
+                    let rung_finished = if mps_stack.is_empty() {
+                        rung_has_output
+                    } else {
+                        mps_stack.iter().all(|f| f.in_mpp)
+                            && mps_stack.last().is_some_and(|f| f.path_has_output)
+                    };
+                    if rung_finished {
+                        flush_rung(
+                            &mut rungs,
+                            &mut stack,
+                            &mut mps_stack,
+                            &mut rung_has_output,
+                            &mut alloc_id,
+                        )?;
+                    }
+                    if let Some(frame) = mps_stack.last_mut() {
+                        frame.sub_stack.push(vec![el]);
+                    } else {
+                        stack.push(vec![el]);
+                    }
+                }
+                ContactOp::And => {
+                    push_to_active(
+                        el,
+                        false,
+                        false,
+                        &mut stack,
+                        &mut mps_stack,
+                        &mut rung_has_output,
+                        &mut alloc_id,
+                    )
+                    .map_err(|_| {
+                        format!(
+                            "FX3U inline compare {} at byte offset {} without preceding LD instruction",
+                            fx_op.mnemonic(),
+                            i
+                        )
+                    })?;
+                }
+                ContactOp::Or => {
+                    let or_res = if let Some(frame) = mps_stack.last_mut() {
+                        if let Some(sub) = frame.sub_stack.last_mut() {
+                            apply_or_contact(sub, el, &mut alloc_id)
+                        } else if let Some(path) = frame.paths.last_mut() {
+                            apply_or_contact(path, el, &mut alloc_id)
+                        } else {
+                            Err(())
+                        }
+                    } else if let Some(top) = stack.last_mut() {
+                        apply_or_contact(top, el, &mut alloc_id)
+                    } else {
+                        Err(())
+                    };
+                    or_res.map_err(|_| {
+                        format!(
+                            "FX3U inline compare {} at byte offset {} without preceding contact",
+                            fx_op.mnemonic(),
+                            i
+                        )
+                    })?;
+                }
+            }
+            i = cur;
+            continue;
         }
 
         // FX3U Applied Instructions (FNC: 0x0024..0x0238 or pulse 0x1024..0x1060)
@@ -1395,15 +1784,23 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
                 fx_func: Some(params),
                 ..Default::default()
             };
-            push_to_active(el, true, &mut stack, &mut mps_stack, &mut rung_has_output).map_err(
-                |_| {
-                    format!(
-                        "FX3U {} at byte offset {} without preceding LD instruction",
-                        fx_op.mnemonic(),
-                        i
-                    )
-                },
-            )?;
+            let is_direct_output = !fx_op.is_inline_compare();
+            push_to_active(
+                el,
+                true,
+                is_direct_output,
+                &mut stack,
+                &mut mps_stack,
+                &mut rung_has_output,
+                &mut alloc_id,
+            )
+            .map_err(|_| {
+                format!(
+                    "FX3U {} at byte offset {} without preceding LD instruction",
+                    fx_op.mnemonic(),
+                    i
+                )
+            })?;
             i = cur;
             continue;
         }
@@ -1469,6 +1866,13 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
                     i
                 ));
             }
+            let active_mps_depth = mps_stack.iter().filter(|f| !f.in_mpp).count();
+            if active_mps_depth >= FX_MAX_MPS_DEPTH {
+                return Err(format!(
+                    "MPS at byte offset {} exceeds FX3U hardware stack depth limit of {}",
+                    i, FX_MAX_MPS_DEPTH
+                ));
+            }
             mps_stack.push(MpsFrame {
                 paths: vec![Vec::new()],
                 sub_stack: Vec::new(),
@@ -1526,13 +1930,21 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
                     format!("C{}", idx)
                 };
                 let coil = LadderElement::new_coil(alloc_id(), &name, &name, CoilMode::ResetUnlatch);
-                push_to_active(coil, true, &mut stack, &mut mps_stack, &mut rung_has_output)
-                    .map_err(|_| {
-                        format!(
-                            "RST {} at byte offset {} without preceding LD instruction",
-                            name, i
-                        )
-                    })?;
+                push_to_active(
+                    coil,
+                    true,
+                    true,
+                    &mut stack,
+                    &mut mps_stack,
+                    &mut rung_has_output,
+                    &mut alloc_id,
+                )
+                .map_err(|_| {
+                    format!(
+                        "RST {} at byte offset {} without preceding LD instruction",
+                        name, i
+                    )
+                })?;
                 i += 4;
                 continue;
             } else {
@@ -1591,13 +2003,21 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
             };
             if let Some(name) = target_name {
                 let coil = LadderElement::new_coil(alloc_id(), &name, &name, coil_mode);
-                push_to_active(coil, true, &mut stack, &mut mps_stack, &mut rung_has_output)
-                    .map_err(|_| {
-                        format!(
-                            "Coil {} at byte offset {} without preceding LD instruction",
-                            name, i
-                        )
-                    })?;
+                push_to_active(
+                    coil,
+                    true,
+                    true,
+                    &mut stack,
+                    &mut mps_stack,
+                    &mut rung_has_output,
+                    &mut alloc_id,
+                )
+                .map_err(|_| {
+                    format!(
+                        "Coil {} at byte offset {} without preceding LD instruction",
+                        name, i
+                    )
+                })?;
                 i += 2;
                 continue;
             }
@@ -1624,14 +2044,21 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
             let tick_ms: i32 = if (200..=245).contains(&lo) { 10 } else { 100 };
             let name = format!("T{}", lo);
             let ton = LadderElement::new_ton(alloc_id(), &name, &name, i32::from(k) * tick_ms);
-            push_to_active(ton, true, &mut stack, &mut mps_stack, &mut rung_has_output).map_err(
-                |_| {
-                    format!(
-                        "OUT {} at byte offset {} without preceding LD instruction",
-                        name, i
-                    )
-                },
-            )?;
+            push_to_active(
+                ton,
+                true,
+                true,
+                &mut stack,
+                &mut mps_stack,
+                &mut rung_has_output,
+                &mut alloc_id,
+            )
+            .map_err(|_| {
+                format!(
+                    "OUT {} at byte offset {} without preceding LD instruction",
+                    name, i
+                )
+            })?;
             i += 6;
             continue;
         }
@@ -1656,14 +2083,21 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
             let k = u16::from_le_bytes([bytes[i + 2], bytes[i + 4]]);
             let name = format!("C{}", lo);
             let ctu = LadderElement::new_ctu(alloc_id(), &name, &name, i32::from(k));
-            push_to_active(ctu, true, &mut stack, &mut mps_stack, &mut rung_has_output).map_err(
-                |_| {
-                    format!(
-                        "OUT {} at byte offset {} without preceding LD instruction",
-                        name, i
-                    )
-                },
-            )?;
+            push_to_active(
+                ctu,
+                true,
+                true,
+                &mut stack,
+                &mut mps_stack,
+                &mut rung_has_output,
+                &mut alloc_id,
+            )
+            .map_err(|_| {
+                format!(
+                    "OUT {} at byte offset {} without preceding LD instruction",
+                    name, i
+                )
+            })?;
             i += 6;
             continue;
         }
@@ -1697,6 +2131,7 @@ pub fn decompile_fx_to_ladder(bytes: &[u8], hardware: &str) -> Result<LadderProg
         io_mappings: Vec::new(),
         next_element_id: next_id,
         fx_parameter_header: None,
+        io_config_counts: None,
     })
 }
 
@@ -1920,9 +2355,10 @@ mod tests {
 
     #[test]
     fn compile_and_roundtrip_orb_anb_and_output_mps_mrd_mpp() {
-        // Rung 1: (X0 AND X1) OR (X2 AND NOT X3) -> OUT Y0  (ORB)
-        // Rung 2: X0 AND (X1 OR X2) -> OUT Y1                (ANB)
-        // Rung 3: X0 -> [OUT Y2 | SET M0 | OUT T5 K20]       (MPS / MRD / MPP)
+        // Rung 1: (X0 AND X1) OR (X2 AND NOT X3) -> OUT Y0                     (ORB)
+        // Rung 2: X0 AND (X1 OR X2) -> OUT Y1                                  (ANB)
+        // Rung 3: X0 -> [OUT Y2 | SET M0 | OUT T5 K20]                         (Direct Parallel Coils, no MPS/MRD/MPP)
+        // Rung 4: X0 -> [X1 -> OUT Y2 | X2 -> SET M0 | X3 -> OUT T5 K20]       (3-way Branched Outputs: MPS / MRD / MPP)
         let prog = program_with_rungs(vec![
             vec![
                 LadderElement::new_branch(
@@ -1962,6 +2398,26 @@ mod tests {
                     ],
                 ),
             ],
+            vec![
+                LadderElement::new_contact(17, "X0", "X0", ContactMode::NormallyOpen),
+                LadderElement::new_branch(
+                    18,
+                    vec![
+                        vec![
+                            LadderElement::new_contact(19, "X1", "X1", ContactMode::NormallyOpen),
+                            LadderElement::new_coil(20, "Y2", "Y2", CoilMode::Normal),
+                        ],
+                        vec![
+                            LadderElement::new_contact(21, "X2", "X2", ContactMode::NormallyOpen),
+                            LadderElement::new_coil(22, "M0", "M0", CoilMode::SetLatch),
+                        ],
+                        vec![
+                            LadderElement::new_contact(23, "X3", "X3", ContactMode::NormallyOpen),
+                            LadderElement::new_ton(24, "T5", "T5", 2000),
+                        ],
+                    ],
+                ),
+            ],
         ]);
 
         let compiled = compile_ladder_to_fx(&prog).unwrap();
@@ -1972,9 +2428,11 @@ mod tests {
                 0x00, 0x24, 0x01, 0x44, 0x02, 0x24, 0x03, 0x54, 0xF9, 0xFF, 0x00, 0xC5,
                 // Rung 2: LD X0; LD X1; OR X2; ANB; OUT Y1
                 0x00, 0x24, 0x01, 0x24, 0x02, 0x64, 0xF8, 0xFF, 0x01, 0xC5,
-                // Rung 3: LD X0; MPS; OUT Y2; MRD; SET M0; MPP; OUT T5 K20
-                0x00, 0x24, 0xFA, 0xFF, 0x02, 0xC5, 0xFB, 0xFF, 0x00, 0xD8, 0xFC, 0xFF, 0x05, 0x06,
-                0x14, 0x80, 0x00, 0x80,
+                // Rung 3: LD X0; OUT Y2; SET M0; OUT T5 K20 (Direct parallel coils, NO MPS/MRD/MPP)
+                0x00, 0x24, 0x02, 0xC5, 0x00, 0xD8, 0x05, 0x06, 0x14, 0x80, 0x00, 0x80,
+                // Rung 4: LD X0; MPS; AND X1; OUT Y2; MRD; AND X2; SET M0; MPP; AND X3; OUT T5 K20
+                0x00, 0x24, 0xFA, 0xFF, 0x01, 0x44, 0x02, 0xC5, 0xFB, 0xFF, 0x02, 0x44, 0x00,
+                0xD8, 0xFC, 0xFF, 0x03, 0x44, 0x05, 0x06, 0x14, 0x80, 0x00, 0x80,
                 // END
                 0x0F, 0x00,
             ]
@@ -1982,7 +2440,11 @@ mod tests {
 
         let decompiled =
             decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
-        assert_eq!(decompiled.rungs.len(), 3);
+        assert_eq!(decompiled.rungs.len(), 4);
+        assert_eq!(decompiled.rungs[2].elements[1].element_type, TypeTag::Branch);
+        assert_eq!(decompiled.rungs[2].elements[1].branch_paths.len(), 3);
+        assert_eq!(decompiled.rungs[3].elements[1].element_type, TypeTag::Branch);
+        assert_eq!(decompiled.rungs[3].elements[1].branch_paths.len(), 3);
         let recompiled = compile_ladder_to_fx(&decompiled).unwrap();
         assert_eq!(recompiled.bytes, compiled.bytes);
     }
@@ -2201,10 +2663,14 @@ mod tests {
         let mut rungs = Vec::new();
         for (idx, op) in FxFuncOp::ALL.iter().enumerate() {
             let base = (idx as u64) * 10 + 1;
-            rungs.push(vec![
+            let mut rung = vec![
                 LadderElement::new_contact(base, "X0", "EN", ContactMode::NormallyOpen),
                 LadderElement::new_fx_func(base + 1, *op),
-            ]);
+            ];
+            if op.is_inline_compare() {
+                rung.push(LadderElement::new_coil(base + 2, "Y0", "Y0", CoilMode::Normal));
+            }
+            rungs.push(rung);
         }
 
         let prog = program_with_rungs(rungs);
@@ -2375,6 +2841,7 @@ mod tests {
 
     #[test]
     fn compile_and_roundtrip_nested_mps_output_branches() {
+        // Part 1: Outer MPS/MPP with inner direct parallel coils (NO redundant inner MPS/MPP)
         // Rung 1: X0 -> [ X1 -> [ OUT Y0 | OUT Y1 ] | X2 -> [ OUT Y2 | OUT Y3 ] ]
         // Rung 2: X3 -> OUT Y4
         let prog = program_with_rungs(vec![
@@ -2419,16 +2886,12 @@ mod tests {
                 0x00, 0x24, // LD X0
                 0xFA, 0xFF, // MPS (outer)
                 0x01, 0x44, // AND X1
-                0xFA, 0xFF, // MPS (inner 1)
-                0x00, 0xC5, // OUT Y0
-                0xFC, 0xFF, // MPP (inner 1)
-                0x01, 0xC5, // OUT Y1
+                0x00, 0xC5, // OUT Y0 (direct parallel coil)
+                0x01, 0xC5, // OUT Y1 (direct parallel coil)
                 0xFC, 0xFF, // MPP (outer)
                 0x02, 0x44, // AND X2
-                0xFA, 0xFF, // MPS (inner 2)
-                0x02, 0xC5, // OUT Y2
-                0xFC, 0xFF, // MPP (inner 2)
-                0x03, 0xC5, // OUT Y3
+                0x02, 0xC5, // OUT Y2 (direct parallel coil)
+                0x03, 0xC5, // OUT Y3 (direct parallel coil)
                 0x03, 0x24, 0x04, 0xC5, // LD X3; OUT Y4
                 0x0F, 0x00, // END
             ]
@@ -2437,8 +2900,108 @@ mod tests {
         let decompiled =
             decompile_fx_to_ladder(&compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
         assert_eq!(decompiled.rungs.len(), 2);
+        let outer = &decompiled.rungs[0].elements[1];
+        assert_eq!(outer.element_type, TypeTag::Branch);
+        assert_eq!(outer.branch_paths[0][1].element_type, TypeTag::Branch);
+        assert_eq!(outer.branch_paths[0][1].branch_paths.len(), 2);
+        assert_eq!(outer.branch_paths[1][1].element_type, TypeTag::Branch);
+        assert_eq!(outer.branch_paths[1][1].branch_paths.len(), 2);
         let recompiled = compile_ladder_to_fx(&decompiled).unwrap();
         assert_eq!(recompiled.bytes, compiled.bytes);
+
+        // Part 2: True 2-level nested MPS/MPP (inner branches also have sub-contacts)
+        // X0 -> [ X1 -> [ X4 -> OUT Y0 | X5 -> OUT Y1 ] | X2 -> [ X6 -> OUT Y2 | X7 -> OUT Y3 ] ]
+        let nested_prog = program_with_rungs(vec![vec![
+            LadderElement::new_contact(1, "X0", "X0", ContactMode::NormallyOpen),
+            LadderElement::new_branch(
+                2,
+                vec![
+                    vec![
+                        LadderElement::new_contact(3, "X1", "X1", ContactMode::NormallyOpen),
+                        LadderElement::new_branch(
+                            4,
+                            vec![
+                                vec![
+                                    LadderElement::new_contact(
+                                        5,
+                                        "X4",
+                                        "X4",
+                                        ContactMode::NormallyOpen,
+                                    ),
+                                    LadderElement::new_coil(6, "Y0", "Y0", CoilMode::Normal),
+                                ],
+                                vec![
+                                    LadderElement::new_contact(
+                                        7,
+                                        "X5",
+                                        "X5",
+                                        ContactMode::NormallyOpen,
+                                    ),
+                                    LadderElement::new_coil(8, "Y1", "Y1", CoilMode::Normal),
+                                ],
+                            ],
+                        ),
+                    ],
+                    vec![
+                        LadderElement::new_contact(9, "X2", "X2", ContactMode::NormallyOpen),
+                        LadderElement::new_branch(
+                            10,
+                            vec![
+                                vec![
+                                    LadderElement::new_contact(
+                                        11,
+                                        "X6",
+                                        "X6",
+                                        ContactMode::NormallyOpen,
+                                    ),
+                                    LadderElement::new_coil(12, "Y2", "Y2", CoilMode::Normal),
+                                ],
+                                vec![
+                                    LadderElement::new_contact(
+                                        13,
+                                        "X7",
+                                        "X7",
+                                        ContactMode::NormallyOpen,
+                                    ),
+                                    LadderElement::new_coil(14, "Y3", "Y3", CoilMode::Normal),
+                                ],
+                            ],
+                        ),
+                    ],
+                ],
+            ),
+        ]]);
+
+        let nested_compiled = compile_ladder_to_fx(&nested_prog).unwrap();
+        assert_eq!(
+            nested_compiled.bytes,
+            vec![
+                0x00, 0x24, // LD X0
+                0xFA, 0xFF, // MPS (outer)
+                0x01, 0x44, // AND X1
+                0xFA, 0xFF, // MPS (inner 1)
+                0x04, 0x44, // AND X4
+                0x00, 0xC5, // OUT Y0
+                0xFC, 0xFF, // MPP (inner 1)
+                0x05, 0x44, // AND X5
+                0x01, 0xC5, // OUT Y1
+                0xFC, 0xFF, // MPP (outer)
+                0x02, 0x44, // AND X2
+                0xFA, 0xFF, // MPS (inner 2)
+                0x06, 0x44, // AND X6
+                0x02, 0xC5, // OUT Y2
+                0xFC, 0xFF, // MPP (inner 2)
+                0x07, 0x44, // AND X7
+                0x03, 0xC5, // OUT Y3
+                0x0F, 0x00, // END
+            ]
+        );
+
+        let nested_decompiled =
+            decompile_fx_to_ladder(&nested_compiled.bytes, FX3U_HARDWARE_NAME).unwrap();
+        assert_eq!(nested_decompiled.rungs.len(), 1);
+        let nested_recompiled = compile_ladder_to_fx(&nested_decompiled).unwrap();
+        assert_eq!(nested_recompiled.bytes, nested_compiled.bytes);
     }
 
     #[test]
@@ -2649,14 +3212,16 @@ mod tests {
         assert_eq!(decompiled.rungs[1].elements[0].name, "S0");
         assert_eq!(decompiled.rungs[1].elements[1].name, "S256");
         assert_eq!(decompiled.rungs[1].elements[2].name, "S999");
+        assert_eq!(decompiled.rungs[2].elements[1].element_type, TypeTag::Branch);
         assert_eq!(
-            decompiled.rungs[2].elements[1]
+            decompiled.rungs[2].elements[1].branch_paths[0][0]
                 .fx_func
                 .as_ref()
                 .unwrap()
                 .format_instruction(),
             "STL S0"
         );
+        assert_eq!(decompiled.rungs[2].elements[1].branch_paths[1][0].name, "Y0");
         assert_eq!(decompiled.rungs[3].elements[0].name, "S999");
         assert_eq!(decompiled.rungs[3].elements[1].name, "S0");
 
@@ -2853,8 +3418,9 @@ mod tests {
         assert_eq!(d3u.rungs[0].elements[2].name, "Y377");
         assert_eq!(d3u.rungs[1].elements[0].name, "S4095");
         assert_eq!(d3u.rungs[1].elements[0].contact_mode, ContactMode::NormallyClosed);
-        assert_eq!(d3u.rungs[1].elements[1].name, "M1536");
-        assert_eq!(d3u.rungs[1].elements[2].name, "S1000");
+        assert_eq!(d3u.rungs[1].elements[1].element_type, TypeTag::Branch);
+        assert_eq!(d3u.rungs[1].elements[1].branch_paths[0][0].name, "M1536");
+        assert_eq!(d3u.rungs[1].elements[1].branch_paths[1][0].name, "S1000");
         assert_eq!(d3u.rungs[2].elements[1].name, "T511");
         assert_eq!(d3u.rungs[2].elements[1].preset_value, 2500);
         assert_eq!(d3u.rungs[3].elements[0].name, "T511");
@@ -2928,5 +3494,310 @@ mod tests {
             err.contains("FX1N") && err.contains("D8400"),
             "Expected FX1N rejection for D8400, got: {err}"
         );
+    }
+
+    #[test]
+    fn enforces_fx3u_max_mps_depth_11_and_rejects_depth_12() {
+        fn build_nested_mps_program(depth: usize) -> LadderProgram {
+            let mut next_id: u64 = 1;
+            let mut alloc = || {
+                let id = next_id;
+                next_id += 1;
+                id
+            };
+
+            let mut inner: Vec<LadderElement> =
+                vec![LadderElement::new_coil(alloc(), "Y0", "Y0", CoilMode::Normal)];
+
+            for level in (0..depth).rev() {
+                let c0_name = format!("M{}", level * 2);
+                let c1_name = format!("M{}", level * 2 + 1);
+                let out_name = format!("M{}", 100 + level);
+
+                let mut path0 = vec![LadderElement::new_contact(
+                    alloc(),
+                    &c0_name,
+                    &c0_name,
+                    ContactMode::NormallyOpen,
+                )];
+                path0.append(&mut inner);
+
+                let path1 = vec![
+                    LadderElement::new_contact(
+                        alloc(),
+                        &c1_name,
+                        &c1_name,
+                        ContactMode::NormallyOpen,
+                    ),
+                    LadderElement::new_coil(alloc(), &out_name, &out_name, CoilMode::Normal),
+                ];
+
+                inner = vec![LadderElement::new_branch(alloc(), vec![path0, path1])];
+            }
+
+            let mut rung = vec![LadderElement::new_contact(
+                alloc(),
+                "X0",
+                "X0",
+                ContactMode::NormallyOpen,
+            )];
+            rung.append(&mut inner);
+            program_with_rungs(vec![rung])
+        }
+
+        // Depth 11 is the exact FX3U hardware limit: must compile, decompile, and round-trip cleanly.
+        let prog_11 = build_nested_mps_program(FX_MAX_MPS_DEPTH);
+        let compiled_11 =
+            compile_ladder_to_fx(&prog_11).expect("MPS depth 11 should compile cleanly");
+        let decompiled_11 = decompile_fx_to_ladder(&compiled_11.bytes, FX3U_HARDWARE_NAME)
+            .expect("MPS depth 11 should decompile cleanly");
+        let recompiled_11 =
+            compile_ladder_to_fx(&decompiled_11).expect("MPS depth 11 should recompile cleanly");
+        assert_eq!(recompiled_11.bytes, compiled_11.bytes);
+
+        // Depth 12 exceeds FX3U hardware stack limit of 11: compiler must reject.
+        let prog_12 = build_nested_mps_program(FX_MAX_MPS_DEPTH + 1);
+        let compile_err = compile_ladder_to_fx(&prog_12).unwrap_err();
+        assert!(
+            compile_err.contains("11"),
+            "Expected MPS depth limit error mentioning 11, got: {compile_err}"
+        );
+
+        // Raw bytecode with 12 consecutive MPS instructions: decompiler must reject.
+        let mut raw_12 = vec![0x00, 0x24]; // LD X0
+        for _ in 0..=FX_MAX_MPS_DEPTH {
+            raw_12.extend_from_slice(&[0xFA, 0xFF]); // MPS
+        }
+        raw_12.extend_from_slice(&[0x00, 0xC5]); // OUT Y0
+        for _ in 0..=FX_MAX_MPS_DEPTH {
+            raw_12.extend_from_slice(&[0xFC, 0xFF]); // MPP
+        }
+        raw_12.extend_from_slice(&[0x0F, 0x00]); // END
+        let decompile_err = decompile_fx_to_ladder(&raw_12, FX3U_HARDWARE_NAME).unwrap_err();
+        assert!(
+            decompile_err.contains("11"),
+            "Expected decompiler MPS depth limit error mentioning 11, got: {decompile_err}"
+        );
+    }
+
+    #[test]
+    fn decompiler_rejects_unbalanced_mps_without_mpp() {
+        // LD X0; MPS; OUT Y0; END
+        let unbalanced = [0x00, 0x24, 0xFA, 0xFF, 0x00, 0xC5, 0x0F, 0x00];
+        let err = decompile_fx_to_ladder(&unbalanced, FX3U_HARDWARE_NAME).unwrap_err();
+        assert!(
+            err.contains("MPS") && err.contains("MPP"),
+            "Expected unbalanced MPS/MPP error, got: {err}"
+        );
+    }
+
+    #[test]
+    fn rejects_signed_device_strings_and_octal_boundaries() {
+        use crate::ladder::{FxFuncOp, FxFuncParams};
+
+        for bad_contact in ["X+7", "Y+0", "M+1", "T+0", "C+0", "S+0"] {
+            let p = program_with_rungs(vec![vec![
+                LadderElement::new_contact(1, bad_contact, bad_contact, ContactMode::NormallyOpen),
+                LadderElement::new_coil(2, "Y0", "Y0", CoilMode::Normal),
+            ]]);
+            assert!(
+                compile_ladder_to_fx(&p).is_err(),
+                "expected signed contact device '{}' to be rejected",
+                bad_contact
+            );
+        }
+
+        for bad_coil in ["Y+0", "M+1", "S+0"] {
+            let p = program_with_rungs(vec![vec![
+                LadderElement::new_contact(1, "X0", "X0", ContactMode::NormallyOpen),
+                LadderElement::new_coil(2, bad_coil, bad_coil, CoilMode::Normal),
+            ]]);
+            assert!(
+                compile_ladder_to_fx(&p).is_err(),
+                "expected signed coil device '{}' to be rejected",
+                bad_coil
+            );
+        }
+
+        for bad_arg in ["X+7", "Y+0", "M+1", "T+0", "C+0", "S+0", "D+0", "P+1"] {
+            let mut mov = LadderElement::new_fx_func(2, FxFuncOp::Mov);
+            mov.fx_func = Some(FxFuncParams {
+                op: FxFuncOp::Mov,
+                args: [
+                    "K1".to_string(),
+                    bad_arg.to_string(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                ],
+            });
+            let p = program_with_rungs(vec![vec![
+                LadderElement::new_contact(1, "X0", "X0", ContactMode::NormallyOpen),
+                mov,
+            ]]);
+            assert!(
+                compile_ladder_to_fx(&p).is_err(),
+                "expected signed FX3U operand '{}' to be rejected",
+                bad_arg
+            );
+        }
+    }
+
+    #[test]
+    fn inline_compare_all_18_opcodes_and_roundtrips() {
+        use crate::il_format::IlParser;
+        use crate::ladder::{FxFuncOp, FxFuncParams};
+
+        let make_cmp = |id: u64, op: FxFuncOp, s1: &str, s2: &str| {
+            let mut el = LadderElement::new_fx_func(id, op);
+            el.fx_func = Some(FxFuncParams {
+                op,
+                args: [
+                    s1.to_string(),
+                    s2.to_string(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                ],
+            });
+            el.name = s1.to_string();
+            el.target_reg = s1.to_string();
+            el
+        };
+
+        // Verify exact opcode table for all 6 operators x 3 modes (LD, AND, OR)
+        let expected_words = [
+            (FxFuncOp::CmpEq, 0x01D0u16, 0x01E0u16, 0x01F0u16),
+            (FxFuncOp::CmpGt, 0x01D2, 0x01E2, 0x01F2),
+            (FxFuncOp::CmpLt, 0x01D4, 0x01E4, 0x01F4),
+            (FxFuncOp::CmpNe, 0x01D8, 0x01E8, 0x01F8),
+            (FxFuncOp::CmpLe, 0x01DA, 0x01EA, 0x01FA),
+            (FxFuncOp::CmpGe, 0x01DC, 0x01EC, 0x01FC),
+        ];
+
+        for (op, ld_w, and_w, or_w) in expected_words {
+            assert_eq!(inline_compare_op_to_word(op, ContactOp::Ld), Some(ld_w));
+            assert_eq!(inline_compare_op_to_word(op, ContactOp::And), Some(and_w));
+            assert_eq!(inline_compare_op_to_word(op, ContactOp::Or), Some(or_w));
+            assert_eq!(inline_compare_word_to_op(ld_w), Some((op, ContactOp::Ld)));
+            assert_eq!(inline_compare_word_to_op(and_w), Some((op, ContactOp::And)));
+            assert_eq!(inline_compare_word_to_op(or_w), Some((op, ContactOp::Or)));
+
+            // 1. Leading LD<op> D10 K1 / OUT Y12
+            let p_ld = program_with_rungs(vec![vec![
+                make_cmp(1, op, "D10", "K1"),
+                LadderElement::new_coil(2, "Y12", "Y12", CoilMode::Normal),
+            ]]);
+            let c_ld = compile_ladder_to_fx(&p_ld).expect("compile LD compare");
+            assert_eq!(&c_ld.bytes[0..2], &ld_w.to_le_bytes());
+            let (_, s_ld) = IlParser::export_gx_works2_steps(&p_ld).unwrap();
+            assert_eq!(s_ld * 2, c_ld.bytes.len());
+            let d_ld = decompile_fx_to_ladder(&c_ld.bytes, FX3U_HARDWARE_NAME)
+                .expect("decompile LD compare");
+            assert_eq!(d_ld.rungs.len(), 1);
+            assert_eq!(d_ld.rungs[0].elements.len(), 2);
+            assert_eq!(d_ld.rungs[0].elements[0].fx_func.as_ref().unwrap().op, op);
+            assert_eq!(compile_ladder_to_fx(&d_ld).unwrap().bytes, c_ld.bytes);
+
+            // 2. Series LD M0 / AND<op> D10 K1 / OUT Y12
+            let p_and = program_with_rungs(vec![vec![
+                LadderElement::new_contact(1, "M0", "M0", ContactMode::NormallyOpen),
+                make_cmp(2, op, "D10", "K1"),
+                LadderElement::new_coil(3, "Y12", "Y12", CoilMode::Normal),
+            ]]);
+            let c_and = compile_ladder_to_fx(&p_and).expect("compile AND compare");
+            assert_eq!(&c_and.bytes[2..4], &and_w.to_le_bytes());
+            let (_, s_and) = IlParser::export_gx_works2_steps(&p_and).unwrap();
+            assert_eq!(s_and * 2, c_and.bytes.len());
+            let d_and = decompile_fx_to_ladder(&c_and.bytes, FX3U_HARDWARE_NAME)
+                .expect("decompile AND compare");
+            assert_eq!(d_and.rungs.len(), 1);
+            assert_eq!(d_and.rungs[0].elements.len(), 3);
+            assert_eq!(d_and.rungs[0].elements[1].fx_func.as_ref().unwrap().op, op);
+            assert_eq!(compile_ladder_to_fx(&d_and).unwrap().bytes, c_and.bytes);
+
+            // 3. Parallel LD M0 / OR<op> D10 K1 / OUT Y12 (no ORB)
+            let p_or = program_with_rungs(vec![vec![
+                LadderElement::new_branch(
+                    1,
+                    vec![
+                        vec![LadderElement::new_contact(
+                            2,
+                            "M0",
+                            "M0",
+                            ContactMode::NormallyOpen,
+                        )],
+                        vec![make_cmp(3, op, "D10", "K1")],
+                    ],
+                ),
+                LadderElement::new_coil(4, "Y12", "Y12", CoilMode::Normal),
+            ]]);
+            let c_or = compile_ladder_to_fx(&p_or).expect("compile OR compare");
+            assert_eq!(&c_or.bytes[2..4], &or_w.to_le_bytes());
+            assert!(
+                !c_or.bytes.windows(2).any(|w| w == [0xF9, 0xFF]),
+                "single-element OR compare must not emit ORB"
+            );
+            let (_, s_or) = IlParser::export_gx_works2_steps(&p_or).unwrap();
+            assert_eq!(s_or * 2, c_or.bytes.len());
+            let d_or = decompile_fx_to_ladder(&c_or.bytes, FX3U_HARDWARE_NAME)
+                .expect("decompile OR compare");
+            assert_eq!(d_or.rungs.len(), 1);
+            assert_eq!(d_or.rungs[0].elements[0].element_type, TypeTag::Branch);
+            assert_eq!(
+                d_or.rungs[0].elements[0].branch_paths[1][0]
+                    .fx_func
+                    .as_ref()
+                    .unwrap()
+                    .op,
+                op
+            );
+            assert_eq!(compile_ladder_to_fx(&d_or).unwrap().bytes, c_or.bytes);
+        }
+
+        // 4. Parallel block: (M0) OR (LD> D0 K5 AND X1) -> OUT Y0 (with ORB)
+        let p_orb = program_with_rungs(vec![vec![
+            LadderElement::new_branch(
+                10,
+                vec![
+                    vec![LadderElement::new_contact(
+                        11,
+                        "M0",
+                        "M0",
+                        ContactMode::NormallyOpen,
+                    )],
+                    vec![
+                        make_cmp(12, FxFuncOp::CmpGt, "D0", "K5"),
+                        LadderElement::new_contact(13, "X1", "X1", ContactMode::NormallyOpen),
+                    ],
+                ],
+            ),
+            LadderElement::new_coil(14, "Y0", "Y0", CoilMode::Normal),
+        ]]);
+        let c_orb = compile_ladder_to_fx(&p_orb).expect("compile parallel block with LD> + AND + ORB");
+        assert_eq!(&c_orb.bytes[0..2], &[0x00, 0x28]); // LD M0
+        assert_eq!(&c_orb.bytes[2..4], &[0xD2, 0x01]); // LD> D0 K5
+        assert!(
+            c_orb.bytes.windows(2).any(|w| w == [0xF9, 0xFF]),
+            "multi-element parallel block must emit ORB"
+        );
+        let (_, s_orb) = IlParser::export_gx_works2_steps(&p_orb).unwrap();
+        assert_eq!(s_orb * 2, c_orb.bytes.len());
+        let d_orb = decompile_fx_to_ladder(&c_orb.bytes, FX3U_HARDWARE_NAME)
+            .expect("decompile parallel block with LD> + AND + ORB");
+        assert_eq!(d_orb.rungs.len(), 1);
+        assert_eq!(d_orb.rungs[0].elements[0].element_type, TypeTag::Branch);
+        assert_eq!(d_orb.rungs[0].elements[0].branch_paths.len(), 2);
+        assert_eq!(d_orb.rungs[0].elements[0].branch_paths[1].len(), 2);
+        assert_eq!(
+            d_orb.rungs[0].elements[0].branch_paths[1][0]
+                .fx_func
+                .as_ref()
+                .unwrap()
+                .op,
+            FxFuncOp::CmpGt
+        );
+        assert_eq!(d_orb.rungs[0].elements[0].branch_paths[1][1].name, "X1");
+        assert_eq!(compile_ladder_to_fx(&d_orb).unwrap().bytes, c_orb.bytes);
     }
 }

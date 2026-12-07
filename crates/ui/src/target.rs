@@ -7,6 +7,24 @@ pub const FX3U_INPUT_PINS: [&str; 4] = ["GP10", "GP11", "GP12", "GP13"];
 /// Fixed Pico-FX digital output pins `Y0..Y3`
 pub const FX3U_OUTPUT_PINS: [&str; 4] = ["GP15", "GP14", "GP7", "GP6"];
 
+/// Common Mitsubishi FX board digital I/O point presets (Input / Output counts).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FxIoPreset {
+    pub label: &'static str,
+    pub inputs: usize,
+    pub outputs: usize,
+}
+
+pub const FX_IO_PRESETS: [FxIoPreset; 7] = [
+    FxIoPreset { label: "8 / 8 (Default)", inputs: 8, outputs: 8 },
+    FxIoPreset { label: "FX-14MT (8 / 6)", inputs: 8, outputs: 6 },
+    FxIoPreset { label: "FX-24MT (14 / 10)", inputs: 14, outputs: 10 },
+    FxIoPreset { label: "FX-32MT (16 / 16)", inputs: 16, outputs: 16 },
+    FxIoPreset { label: "FX-40MT (24 / 16)", inputs: 24, outputs: 16 },
+    FxIoPreset { label: "FX-48MT (24 / 24)", inputs: 24, outputs: 24 },
+    FxIoPreset { label: "FX-64MT (32 / 32)", inputs: 32, outputs: 32 },
+];
+
 /// PLC hardware target (Mitsubishi FX1N / FX3U series)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlcTarget {
@@ -68,9 +86,9 @@ impl PlcTarget {
         38_400
     }
 
-    /// Default initial digital input table rows (`X0..X27`).
+    /// Default initial digital input table rows (`X0..X7`).
     pub const fn input_count(self) -> usize {
-        24
+        8
     }
 
     /// Maximum addressable digital inputs for this series (`X0..X177` for FX1N, `X0..X377` for FX3U).
@@ -81,9 +99,9 @@ impl PlcTarget {
         }
     }
 
-    /// Default initial digital output table rows (`Y0..Y17`).
+    /// Default initial digital output table rows (`Y0..Y7`).
     pub const fn output_count(self) -> usize {
-        16
+        8
     }
 
     /// Maximum addressable digital outputs for this series (`Y0..Y177` for FX1N, `Y0..Y377` for FX3U).
@@ -134,8 +152,8 @@ mod tests {
         assert_eq!(t.mcu_name(), "FX3U");
         assert_eq!(t.display_label(), "Mitsubishi FX3U");
         assert_eq!(t.default_baud(), 38_400);
-        assert_eq!(t.input_count(), 24);
-        assert_eq!(t.output_count(), 16);
+        assert_eq!(t.input_count(), 8);
+        assert_eq!(t.output_count(), 8);
         assert_eq!(t.max_input_count(), 256);
         assert_eq!(t.max_output_count(), 256);
         assert_eq!(t.max_program_bytes(), 4000);
@@ -166,8 +184,8 @@ mod tests {
         assert_eq!(fx1n.hardware_name(), FX1N_HARDWARE_NAME);
         assert_eq!(fx1n.mcu_name(), "FX1N");
         assert_eq!(fx1n.display_label(), "Mitsubishi FX1N");
-        assert_eq!(fx1n.input_count(), 24);
-        assert_eq!(fx1n.output_count(), 16);
+        assert_eq!(fx1n.input_count(), 8);
+        assert_eq!(fx1n.output_count(), 8);
         assert_eq!(fx1n.max_input_count(), 128);
         assert_eq!(fx1n.max_output_count(), 128);
         assert_eq!(fx1n.max_program_steps(), 8_000);
@@ -178,5 +196,18 @@ mod tests {
         let legacy = PlcTarget::from_hardware("Mitsubishi PLC FX3U-40MT");
         assert_eq!(legacy, PlcTarget::Fx3u);
         assert_eq!(legacy.hardware_name(), FX3U_HARDWARE_NAME);
+    }
+
+    #[test]
+    fn fx_io_presets_are_within_series_limits() {
+        assert_eq!(FX_IO_PRESETS[0].inputs, 8);
+        assert_eq!(FX_IO_PRESETS[0].outputs, 8);
+        for preset in &FX_IO_PRESETS {
+            assert!(!preset.label.is_empty());
+            assert!(preset.inputs <= PlcTarget::Fx1n.max_input_count());
+            assert!(preset.outputs <= PlcTarget::Fx1n.max_output_count());
+            assert!(preset.inputs <= PlcTarget::Fx3u.max_input_count());
+            assert!(preset.outputs <= PlcTarget::Fx3u.max_output_count());
+        }
     }
 }

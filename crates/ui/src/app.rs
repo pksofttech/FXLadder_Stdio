@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use egui::{CentralPanel, Panel, RichText, Ui, Window};
 use fxladder_core::{Document, IOPortMapping, InsertPosition, PlcStatusSnapshot, SchematicStyle, SimState};
 use serde::{Deserialize, Serialize};
-use crate::canvas::{CanvasDebugEvent, CanvasViewport};
+use crate::canvas::{CanvasDebugEvent, CanvasViewport, ToastKind};
 use crate::panels::{
     dialog_style::{self, DialogAccent},
     element_dialog::ElementConfigModal,
@@ -154,6 +154,14 @@ pub struct AppSettings {
     pub mouse_wheel_mode: crate::canvas::MouseWheelMode,
     #[serde(default)]
     pub factory_io: crate::modbus_tcp::FactoryIoConfig,
+    #[serde(default = "default_io_count")]
+    pub io_input_count: usize,
+    #[serde(default = "default_io_count")]
+    pub io_output_count: usize,
+}
+
+fn default_io_count() -> usize {
+    8
 }
 
 fn default_auto_reconnect() -> bool {
@@ -230,6 +238,8 @@ impl Default for AppSettings {
             show_right_panel: true,
             mouse_wheel_mode: crate::canvas::MouseWheelMode::PlcIde,
             factory_io: crate::modbus_tcp::FactoryIoConfig::default(),
+            io_input_count: default_io_count(),
+            io_output_count: default_io_count(),
         }
     }
 }
@@ -320,25 +330,39 @@ impl AppSettings {
     }
 
     pub fn load() -> Self {
-        let path = Self::config_path();
-        if let Ok(content) = std::fs::read_to_string(&path) {
-            if let Ok(mut settings) = serde_json::from_str::<Self>(&content) {
-                settings.hardware = PlcTarget::from_hardware(&settings.hardware)
-                    .hardware_name()
-                    .to_string();
-                return settings;
-            }
+        #[cfg(test)]
+        {
+            return Self::default();
         }
-        Self::default()
+        #[cfg(not(test))]
+        {
+            let path = Self::config_path();
+            if let Ok(content) = std::fs::read_to_string(&path) {
+                if let Ok(mut settings) = serde_json::from_str::<Self>(&content) {
+                    settings.hardware = PlcTarget::from_hardware(&settings.hardware)
+                        .hardware_name()
+                        .to_string();
+                    return settings;
+                }
+            }
+            Self::default()
+        }
     }
 
     pub fn save(&self) {
-        let path = Self::config_path();
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+        #[cfg(test)]
+        {
+            return;
         }
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(path, json);
+        #[cfg(not(test))]
+        {
+            let path = Self::config_path();
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(json) = serde_json::to_string_pretty(self) {
+                let _ = std::fs::write(path, json);
+            }
         }
     }
 }
@@ -348,6 +372,7 @@ pub enum PendingAction {
     NewProgram,
     OpenProgram,
     ImportIl,
+    ImportGxw,
     UploadFromPlc,
     LoadExample(String),
     OpenRecent(String),
@@ -391,10 +416,18 @@ pub struct CanvasApp {
     pub right_panel_tab: u8,
     pub show_left_panel: bool,
     pub show_right_panel: bool,
+    pub io_input_count: usize,
+    pub io_output_count: usize,
     pub show_il_code: bool,
     pub show_about: bool,
     pub show_code_export: bool,
     pub code_export_copied_at: Option<Instant>,
+    pub il_dialog_tab: u8,
+    pub il_gx_show_steps: bool,
+    pub il_editor_buf: String,
+    pub il_editor_dirty: bool,
+    pub il_editor_error: Option<String>,
+    pub il_editor_status: Option<String>,
     pub show_settings: bool,
     pub settings_tab: u8,
     pub show_update_plc: bool,
@@ -466,10 +499,18 @@ pub struct CanvasApp {
     pub show_plc_diagnostics: bool,
     pub plc_diagnostics: Option<fxladder_core::FxDiagnostics>,
     pub plc_diagnostics_status: String,
+    pub show_plc_verify: bool,
+    pub plc_verify_state: crate::panels::plc_verify_dialog::PlcVerifyDialogState,
+    pub show_symbol_table: bool,
+    pub symbol_table_state: crate::panels::symbol_table_dialog::SymbolTableDialogState,
+    pub show_device_monitor: bool,
+    pub device_monitor_state: crate::panels::device_monitor_dialog::DeviceMonitorState,
+    pub confirm_restore_backup_while_running: Option<String>,
     pub timing_chart: crate::panels::timing_chart::TimingChartState,
     last_timing_sample: Instant,
     last_poll_plan: crate::plc_connection::DynamicPollPlan,
     last_ui_time: f64,
+    initial_fit_pending: bool,
 }
 
 impl Default for CanvasApp {
@@ -479,9 +520,10 @@ impl Default for CanvasApp {
         doc.set_schematic_style(settings.schematic_style);
         doc.is_dirty = false;
         doc.simulator.cycle_time_ms = settings.cycle_time_ms.clamp(1, 1000);
-        doc.program.hardware = PlcTarget::from_hardware(&settings.hardware)
-            .hardware_name()
-            .to_string();
+        let target = PlcTarget::from_hardware(&settings.hardware);
+        doc.program.hardware = target.hardware_name().to_string();
+        let io_input_count = settings.io_input_count.min(target.max_input_count());
+        let io_output_count = settings.io_output_count.min(target.max_output_count());
 
         let mut app = Self {
             doc,
@@ -511,10 +553,18 @@ impl Default for CanvasApp {
             right_panel_tab: 0,
             show_left_panel: settings.show_left_panel,
             show_right_panel: settings.show_right_panel,
+            io_input_count,
+            io_output_count,
             show_il_code: settings.show_il_code,
             show_about: false,
             show_code_export: false,
             code_export_copied_at: None,
+            il_dialog_tab: 0,
+            il_gx_show_steps: true,
+            il_editor_buf: String::new(),
+            il_editor_dirty: false,
+            il_editor_error: None,
+            il_editor_status: None,
             show_settings: false,
             settings_tab: 0,
             show_update_plc: false,
@@ -603,10 +653,18 @@ impl Default for CanvasApp {
             show_plc_diagnostics: false,
             plc_diagnostics: None,
             plc_diagnostics_status: String::new(),
+            show_plc_verify: false,
+            plc_verify_state: crate::panels::plc_verify_dialog::PlcVerifyDialogState::default(),
+            show_symbol_table: false,
+            symbol_table_state: crate::panels::symbol_table_dialog::SymbolTableDialogState::default(),
+            show_device_monitor: false,
+            device_monitor_state: crate::panels::device_monitor_dialog::DeviceMonitorState::default(),
+            confirm_restore_backup_while_running: None,
             timing_chart: crate::panels::timing_chart::TimingChartState::default(),
             last_timing_sample: Instant::now(),
             last_poll_plan: crate::plc_connection::DynamicPollPlan::default(),
             last_ui_time: 0.0,
+            initial_fit_pending: true,
         };
         #[cfg(not(test))]
         if let Some(recovery_path) = Self::autosave_recovery_path() {
@@ -1043,13 +1101,27 @@ impl CanvasApp {
 
     pub fn sync_online_poll_plan(&mut self) {
         let xref = fxladder_core::build_cross_reference(&self.doc.program);
-        let io_monitor_visible = self.show_right_panel && self.right_panel_tab == 2;
+        let io_monitor_visible =
+            (self.show_right_panel && self.right_panel_tab == 2) || self.show_device_monitor;
         let sys_panel_visible = self.show_right_panel && self.right_panel_tab == 3;
+        let mut monitor_d_addrs: Vec<String> = Vec::new();
+        if self.show_device_monitor && self.device_monitor_state.active_tab == 0 {
+            let base = self.device_monitor_state.word_base;
+            let count = self.device_monitor_state.word_count.min(32) as u16;
+            for offset in 0..count {
+                let d_idx = base.saturating_add(offset);
+                if (32..=7999).contains(&d_idx) {
+                    monitor_d_addrs.push(format!("D{}", d_idx));
+                }
+            }
+        }
         let plan = crate::plc_connection::DynamicPollPlan::from_devices_with_views(
             xref.entries
                 .iter()
                 .map(|e| e.address.as_str())
-                .chain(self.watch_rows.iter().map(|r| r.address.as_str())),
+                .chain(self.watch_rows.iter().map(|r| r.address.as_str()))
+                .chain(self.timing_chart.channels.iter().map(|c| c.address.as_str()))
+                .chain(monitor_d_addrs.iter().map(|s| s.as_str())),
             io_monitor_visible,
             sys_panel_visible,
         );
@@ -1100,12 +1172,12 @@ impl CanvasApp {
                     if state { "ON" } else { "OFF" }
                 );
                 self.online_status_text = msg.clone();
-                self.canvas.rejection_toast = Some((msg, self.last_ui_time));
+                self.canvas.show_toast(ToastKind::Success, msg, self.last_ui_time);
             }
             Err(e) => {
                 let msg = format!("Force {} failed: {}", clean, e);
                 self.online_status_text = msg.clone();
-                self.canvas.rejection_toast = Some((msg, self.last_ui_time));
+                self.canvas.show_toast(ToastKind::Error, msg, self.last_ui_time);
             }
         }
     }
@@ -1118,12 +1190,51 @@ impl CanvasApp {
                 self.doc.simulator.write_word(&clean, i32::from(value));
                 let msg = format!("Wrote {} = {} to hardware PLC", clean, value);
                 self.online_status_text = msg.clone();
-                self.canvas.rejection_toast = Some((msg, self.last_ui_time));
+                self.canvas.show_toast(ToastKind::Success, msg, self.last_ui_time);
             }
             Err(e) => {
                 let msg = format!("Write {} failed: {}", clean, e);
                 self.online_status_text = msg.clone();
-                self.canvas.rejection_toast = Some((msg, self.last_ui_time));
+                self.canvas.show_toast(ToastKind::Error, msg, self.last_ui_time);
+            }
+        }
+    }
+
+    pub fn online_write_dword(
+        &mut self,
+        lo_addr: &str,
+        hi_addr: &str,
+        lo: i16,
+        hi: i16,
+        full_val: i32,
+    ) {
+        let clean_lo = lo_addr.trim().to_ascii_uppercase();
+        let clean_hi = hi_addr.trim().to_ascii_uppercase();
+        let cfg = self.plc_connection_config();
+        if let Err(e) = self.plc_conn.write_word(clean_lo.clone(), lo, cfg.clone()) {
+            let msg = format!("Write DINT32 {} (low word) failed: {}", clean_lo, e);
+            self.online_status_text = msg.clone();
+            self.canvas.show_toast(ToastKind::Error, msg, self.last_ui_time);
+            return;
+        }
+        self.doc.simulator.write_word(&clean_lo, i32::from(lo));
+        match self.plc_conn.write_word(clean_hi.clone(), hi, cfg) {
+            Ok(()) => {
+                self.doc.simulator.write_word(&clean_hi, i32::from(hi));
+                let msg = format!(
+                    "Wrote DINT32 {}:{} = {} (lo={}, hi={}) to hardware PLC",
+                    clean_lo, clean_hi, full_val, lo, hi
+                );
+                self.online_status_text = msg.clone();
+                self.canvas.show_toast(ToastKind::Success, msg, self.last_ui_time);
+            }
+            Err(e) => {
+                let msg = format!(
+                    "Write DINT32 {} (high word) failed after writing {}: {}",
+                    clean_hi, clean_lo, e
+                );
+                self.online_status_text = msg.clone();
+                self.canvas.show_toast(ToastKind::Error, msg, self.last_ui_time);
             }
         }
     }
@@ -1234,6 +1345,8 @@ impl CanvasApp {
             show_right_panel: self.show_right_panel,
             mouse_wheel_mode: self.mouse_wheel_mode,
             factory_io: self.factory_io_cfg.clone(),
+            io_input_count: self.io_input_count,
+            io_output_count: self.io_output_count,
         }
     }
 
@@ -1255,18 +1368,196 @@ impl CanvasApp {
     /// Switch the active PLC target series (`FX3U` / `FX1N`), marking the document dirty and persisting settings.
     pub fn set_plc_target(&mut self, target: PlcTarget) {
         let new_hw = target.hardware_name().to_string();
+        let max_in = target.max_input_count();
+        let max_out = target.max_output_count();
+        let mut changed = false;
+
         if self.doc.program.hardware != new_hw {
             self.doc.program.hardware = new_hw;
+            changed = true;
+        }
+        if self.io_input_count > max_in {
+            self.io_input_count = max_in;
+            changed = true;
+        }
+        if self.io_output_count > max_out {
+            self.io_output_count = max_out;
+            changed = true;
+        }
+        if let Some((cfg_in, cfg_out)) = self.doc.program.io_config_counts {
+            if cfg_in > max_in || cfg_out > max_out {
+                self.resize_doc_io_counts(cfg_in.min(max_in), cfg_out.min(max_out));
+                changed = true;
+            }
+        }
+        if changed {
             self.doc.is_dirty = true;
             self.save_settings();
         }
     }
 
-    /// Populate `self.doc.program.io_mappings` with Mitsubishi FX octal I/O (`X0..X27`, `Y0..Y17`).
+    /// Resize `self.doc.program.io_mappings` to exact `(in_count, out_count)` clamped to the
+    /// active PLC target's series maximums, preserving existing symbols and descriptions.
+    pub fn resize_doc_io_counts(&mut self, in_count: usize, out_count: usize) {
+        let target = self.plc_target();
+        let mcu = target.mcu_name();
+        let target_in = in_count.min(target.max_input_count());
+        let target_out = out_count.min(target.max_output_count());
+
+        loop {
+            let cur_in = self
+                .doc
+                .program
+                .io_mappings
+                .iter()
+                .filter(|m| m.is_input)
+                .count();
+            if cur_in > target_in {
+                if let Some(pos) = self
+                    .doc
+                    .program
+                    .io_mappings
+                    .iter()
+                    .rposition(|m| m.is_input)
+                {
+                    self.doc.program.io_mappings.remove(pos);
+                } else {
+                    break;
+                }
+            } else if cur_in < target_in {
+                let n = crate::panels::right_panel::next_available_io_index(
+                    &self.doc.program.io_mappings,
+                    true,
+                );
+                let plc_addr = format!("X{:o}", n);
+                let hw_pin = target.fixed_input_pin(n).unwrap_or("-").to_string();
+                self.doc.program.io_mappings.push(IOPortMapping {
+                    plc_address: plc_addr.clone(),
+                    iec_address: plc_addr.clone(),
+                    symbol: plc_addr,
+                    hw_pin,
+                    description: format!("{} Digital Input", mcu),
+                    is_input: true,
+                });
+            } else {
+                break;
+            }
+        }
+
+        loop {
+            let cur_out = self
+                .doc
+                .program
+                .io_mappings
+                .iter()
+                .filter(|m| !m.is_input)
+                .count();
+            if cur_out > target_out {
+                if let Some(pos) = self
+                    .doc
+                    .program
+                    .io_mappings
+                    .iter()
+                    .rposition(|m| !m.is_input)
+                {
+                    self.doc.program.io_mappings.remove(pos);
+                } else {
+                    break;
+                }
+            } else if cur_out < target_out {
+                let n = crate::panels::right_panel::next_available_io_index(
+                    &self.doc.program.io_mappings,
+                    false,
+                );
+                let plc_addr = format!("Y{:o}", n);
+                let hw_pin = target.fixed_output_pin(n).unwrap_or("-").to_string();
+                self.doc.program.io_mappings.push(IOPortMapping {
+                    plc_address: plc_addr.clone(),
+                    iec_address: plc_addr.clone(),
+                    symbol: plc_addr,
+                    hw_pin,
+                    description: format!("{} Digital Output", mcu),
+                    is_input: false,
+                });
+            } else {
+                break;
+            }
+        }
+
+        self.doc.program.io_config_counts = Some((target_in, target_out));
+        self.doc.program.sync_symbols_from_elements_and_io();
+    }
+
+    /// Update both the active document's digital I/O point counts and the user's persisted default preference.
+    pub fn set_io_counts(&mut self, in_count: usize, out_count: usize) {
+        let target = self.plc_target();
+        let clamped_in = in_count.min(target.max_input_count());
+        let clamped_out = out_count.min(target.max_output_count());
+        self.resize_doc_io_counts(clamped_in, clamped_out);
+        self.io_input_count = clamped_in;
+        self.io_output_count = clamped_out;
+        self.doc.is_dirty = true;
+        self.save_settings();
+    }
+
+    /// Normalize and populate `self.doc.program.io_mappings` with Mitsubishi FX octal I/O.
+    /// Honors explicit `io_config_counts` if present on the document; otherwise ensures at least
+    /// `self.io_input_count` inputs (`X0..`) and `self.io_output_count` outputs (`Y0..`).
     pub fn sync_doc_io_mappings_from_hw_config(&mut self) {
         let target = self.plc_target();
         let mcu = target.mcu_name();
-        for i in 0..target.input_count() {
+
+        for m in &mut self.doc.program.io_mappings {
+            if let Some(bit_idx) =
+                crate::panels::right_panel::parse_fx_io_bit_index(&m.plc_address, m.is_input)
+                    .or_else(|| {
+                        crate::panels::right_panel::parse_fx_io_bit_index(
+                            &m.iec_address,
+                            m.is_input,
+                        )
+                    })
+            {
+                let canon = if m.is_input {
+                    format!("X{:o}", bit_idx)
+                } else {
+                    format!("Y{:o}", bit_idx)
+                };
+                m.plc_address = canon.clone();
+                m.iec_address = canon.clone();
+                if m.hw_pin.trim().is_empty() || m.hw_pin == "-" {
+                    let fixed = if m.is_input {
+                        target.fixed_input_pin(bit_idx)
+                    } else {
+                        target.fixed_output_pin(bit_idx)
+                    };
+                    m.hw_pin = fixed.unwrap_or("-").to_string();
+                }
+                if m.symbol.trim().is_empty() {
+                    m.symbol = canon;
+                }
+            } else {
+                if m.iec_address.trim().is_empty() && !m.plc_address.trim().is_empty() {
+                    m.iec_address = m.plc_address.trim().to_ascii_uppercase();
+                }
+                if m.symbol.trim().is_empty() {
+                    m.symbol = if !m.plc_address.trim().is_empty() {
+                        m.plc_address.trim().to_ascii_uppercase()
+                    } else {
+                        m.iec_address.clone()
+                    };
+                }
+            }
+        }
+
+        if let Some((cfg_in, cfg_out)) = self.doc.program.io_config_counts {
+            self.resize_doc_io_counts(cfg_in, cfg_out);
+            return;
+        }
+
+        let target_in = self.io_input_count.min(target.max_input_count());
+        let target_out = self.io_output_count.min(target.max_output_count());
+
+        for i in 0..target_in {
             let plc_addr = format!("X{:o}", i);
             let hw_pin = target.fixed_input_pin(i).unwrap_or("-").to_string();
             if let Some(existing) = self.doc.program.io_mappings.iter_mut().find(|m| {
@@ -1293,7 +1584,7 @@ impl CanvasApp {
                 });
             }
         }
-        for i in 0..target.output_count() {
+        for i in 0..target_out {
             let plc_addr = format!("Y{:o}", i);
             let hw_pin = target.fixed_output_pin(i).unwrap_or("-").to_string();
             if let Some(existing) = self.doc.program.io_mappings.iter_mut().find(|m| {
@@ -1332,8 +1623,11 @@ impl CanvasApp {
         let palette = self.theme.palette();
         let upper = addr_str.trim().to_ascii_uppercase();
 
-        // 1. Bit Addresses (X0..X27, Y0..Y17, M0..M511, M8000..M8255)
-        let is_bit_addr = (upper.starts_with('X') || upper.starts_with('Y') || upper.starts_with('M'))
+        // 1. Bit Addresses (X0..X377, Y0..Y377, M0..M7679, M8000..M8255, S0..S4095)
+        let is_bit_addr = (upper.starts_with('X')
+            || upper.starts_with('Y')
+            || upper.starts_with('M')
+            || upper.starts_with('S'))
             && upper.len() > 1
             && upper[1..].chars().all(|c| c.is_ascii_digit());
 
@@ -1349,6 +1643,29 @@ impl CanvasApp {
                 WatchDisplayFormat::Bin => if is_on { "0b1".to_string() } else { "0b0".to_string() },
             };
             return (text, true, color);
+        }
+
+        // 1b. Kn Bit-Groups (K1X0..K4X0, K1Y0..K4Y0, K1M0..K4M0, K1S0..K4S0)
+        if let Some((digits, _pfx, _start)) = fxladder_core::simulation::parse_kn_bit_device(&upper) {
+            let v = self.doc.simulator.read_word(&upper);
+            let mask: u32 = match digits {
+                1 => 0x000F,
+                2 => 0x00FF,
+                3 => 0x0FFF,
+                _ => 0xFFFF,
+            };
+            let bits = (v as u32) & mask;
+            let bit_width = usize::from(digits) * 4;
+            let color = if bits != 0 { palette.accent_ok } else { palette.accent_heading };
+            let text = match format {
+                WatchDisplayFormat::Auto | WatchDisplayFormat::Dec => format!("{}", v),
+                WatchDisplayFormat::Hex => format!("0x{:0width$X}", bits, width = usize::from(digits)),
+                WatchDisplayFormat::Bin => format!("0b{:0width$b}", bits, width = bit_width),
+                WatchDisplayFormat::Bool => {
+                    if bits != 0 { "● TRUE (1)".to_string() } else { "○ FALSE (0)".to_string() }
+                }
+            };
+            return (text, false, color);
         }
 
         // 2. Timers (T0..T255)
@@ -1412,6 +1729,17 @@ impl CanvasApp {
             "false" | "0" | "off" | "low" => Some(false),
             _ => None,
         };
+
+        if addr.starts_with('S')
+            && addr.len() > 1
+            && addr[1..].chars().all(|c| c.is_ascii_digit())
+        {
+            let b_val = is_bool_val.unwrap_or_else(|| {
+                val_clean.parse::<i32>().map(|n| n != 0).unwrap_or(false)
+            });
+            self.doc.simulator.set_var_value(&addr, b_val);
+            return Ok(());
+        }
 
         if let Some((vm_addr, region, _name)) = fxladder_core::parse_direct_address(&addr, true) {
             if matches!(region, "X" | "Y" | "M" | "SM") {
@@ -1502,26 +1830,90 @@ impl CanvasApp {
         }
     }
 
-    /// Open file dialog for `.il`, `.json`, or `.ld` programs starting from `last_folder`.
+    /// Open file dialog for `.il`, `.gxw`, `.json`, or `.ld` programs starting from `last_folder`.
     pub fn open_program_dialog(&mut self) {
         let dialog = rfd::FileDialog::new()
             .set_directory(self.dialog_directory())
-            .add_filter("FX3U Instruction List & Projects (*.il, *.json, *.ld)", &["il", "json", "ld"]);
+            .add_filter(
+                "FX Projects & IL (*.il, *.gxw, *.json, *.ld)",
+                &["il", "gxw", "json", "ld"],
+            );
         if let Some(path) = dialog.pick_file() {
             self.set_last_folder_from_path(&path);
-            let _ = self.open_path(&path);
+            if let Err(err) = self.open_path(&path) {
+                self.canvas.show_toast(
+                    ToastKind::Error,
+                    format!("Open failed: {}", err),
+                    self.last_ui_time,
+                );
+            }
         }
     }
 
-    /// Load a `.il` / `.ld` / `.json` program from `path` into the active document
-    /// and record it in the recent-files list. Shared by Open… and Open Recent.
+    /// Load a `.il` / `.ld` / `.json` / `.gxw` program from `path` into the active document
+    /// and record it in the recent-files list. Shared by Open…, Import GXW…, and Open Recent.
     pub fn open_path(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let is_gxw = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("gxw"));
+        if is_gxw {
+            let bytes = std::fs::read(path)
+                .map_err(|e| format!("Cannot read {}: {}", path.display(), e))?;
+            let report = self.doc.load_from_gxw_bytes(&bytes)?;
+            self.doc.program.hardware = PlcTarget::from_hardware(&self.doc.program.hardware)
+                .hardware_name()
+                .to_string();
+            self.sync_doc_io_mappings_from_hw_config();
+            // CRITICAL safety: never let Ctrl+S overwrite a binary .gxw file with text .il
+            self.doc.file_path = None;
+            self.doc.is_dirty = false;
+            self.is_example_template = false;
+            self.canvas.reset_view();
+            self.initial_fit_pending = true;
+            self.il_editor_buf.clear();
+            self.il_editor_dirty = false;
+            self.il_editor_error = None;
+            self.il_editor_status = None;
+            self.clear_autosave_recovery();
+            self.add_recent_file(&path.display().to_string());
+            if !report.warnings.is_empty() {
+                let msg = format!(
+                    "Imported {} ({} rungs, {} warnings)",
+                    report.project_name,
+                    report.rung_count,
+                    report.warnings.len()
+                );
+                self.canvas.show_toast(ToastKind::Warning, msg, self.last_ui_time);
+            }
+            return Ok(());
+        }
+
         let content = std::fs::read_to_string(path)
             .map_err(|e| format!("Cannot read {}: {}", path.display(), e))?;
         if path.extension().and_then(|e| e.to_str()) == Some("json") {
-            let doc = serde_json::from_str(&content)
+            let doc: Document = serde_json::from_str(&content)
                 .map_err(|e| format!("Invalid project {}: {}", path.display(), e))?;
             self.doc = doc;
+            if self.doc.program.io_config_counts.is_none()
+                && !self.doc.program.io_mappings.is_empty()
+            {
+                let in_cnt = self
+                    .doc
+                    .program
+                    .io_mappings
+                    .iter()
+                    .filter(|m| m.is_input)
+                    .count();
+                let out_cnt = self
+                    .doc
+                    .program
+                    .io_mappings
+                    .iter()
+                    .filter(|m| !m.is_input)
+                    .count();
+                self.doc.program.io_config_counts = Some((in_cnt, out_cnt));
+            }
         } else {
             self.doc.load_from_il_str(&content)?;
         }
@@ -1532,8 +1924,13 @@ impl CanvasApp {
         self.doc.file_path = Some(path.display().to_string());
         self.doc.is_dirty = false;
         self.is_example_template = false;
+        self.il_editor_buf.clear();
+        self.il_editor_dirty = false;
+        self.il_editor_error = None;
+        self.il_editor_status = None;
         self.clear_autosave_recovery();
         self.add_recent_file(&path.display().to_string());
+        self.initial_fit_pending = true;
         Ok(())
     }
 
@@ -1659,8 +2056,14 @@ impl CanvasApp {
     }
 
     /// Select an element by `(rung_idx, elem_id)` and scroll the canvas to its network.
+    /// When `elem_id == 0` (e.g., rung-level comment hit), selects the network without selecting a phantom element.
     pub fn jump_to_element(&mut self, rung_idx: usize, elem_id: u64) {
-        self.doc.set_single_selection(Some(rung_idx), elem_id);
+        if elem_id == 0 {
+            self.doc.selected_rung_idx = Some(rung_idx);
+            self.doc.clear_element_selection();
+        } else {
+            self.doc.set_single_selection(Some(rung_idx), elem_id);
+        }
         self.canvas.scroll_to_rung(&self.doc, rung_idx);
     }
 
@@ -1714,8 +2117,10 @@ impl CanvasApp {
         let palette = self.theme.palette();
         let mut do_restore = false;
         let mut do_discard = false;
+        let mut do_dismiss = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
         Window::new("Crash Recovery — Unsaved Program Found")
+            .title_bar(false)
             .order(egui::Order::Foreground)
             .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Orange))
             .collapsible(false)
@@ -1726,14 +2131,16 @@ impl CanvasApp {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 10.0);
 
-                dialog_style::draw_dialog_header(
+                if dialog_style::draw_dialog_header_closable(
                     ui,
                     palette,
                     DialogAccent::Orange,
                     "AUTO-SAVE",
                     "Recover Unsaved Program",
                     Some("An auto-saved backup from a previous session was found."),
-                );
+                ) {
+                    do_dismiss = true;
+                }
 
                 dialog_style::dialog_status_banner(
                     ui,
@@ -1777,35 +2184,59 @@ impl CanvasApp {
                 {
                     Some(program) => {
                         self.doc.program = program;
+                        if self.doc.program.io_config_counts.is_none()
+                            && !self.doc.program.io_mappings.is_empty()
+                        {
+                            let in_cnt = self
+                                .doc
+                                .program
+                                .io_mappings
+                                .iter()
+                                .filter(|m| m.is_input)
+                                .count();
+                            let out_cnt = self
+                                .doc
+                                .program
+                                .io_mappings
+                                .iter()
+                                .filter(|m| !m.is_input)
+                                .count();
+                            self.doc.program.io_config_counts = Some((in_cnt, out_cnt));
+                        }
                         self.doc.clear_element_selection();
                         self.doc.selected_rung_idx = None;
                         self.sync_doc_io_mappings_from_hw_config();
                         self.doc.is_dirty = true;
                         self.is_example_template = false;
-                        self.canvas.rejection_toast = Some((
-                            "Restored auto-saved program from previous session".to_string(),
+                        self.canvas.show_toast(
+                            ToastKind::Success,
+                            "Restored auto-saved program from previous session",
                             ctx.input(|i| i.time),
-                        ));
+                        );
                     }
                     None => {
-                        self.canvas.rejection_toast = Some((
-                            "Failed to parse auto-save recovery file".to_string(),
+                        self.canvas.show_toast(
+                            ToastKind::Error,
+                            "Failed to parse auto-save recovery file",
                             ctx.input(|i| i.time),
-                        ));
+                        );
                     }
                 }
             }
             self.clear_autosave_recovery();
         } else if do_discard {
             self.clear_autosave_recovery();
+        } else if do_dismiss {
+            self.show_recovery_dialog = false;
         }
     }
 
     /// Save current ladder program to `.il` file, defaulting to `last_folder`. Returns true if saved.
     pub fn save_program_dialog(&mut self) -> bool {
+        let target_mcu = self.plc_target().mcu_name();
         let mut dialog = rfd::FileDialog::new()
             .set_directory(self.dialog_directory())
-            .add_filter("FX3U Instruction List (*.il)", &["il"]);
+            .add_filter(format!("{} Instruction List (*.il)", target_mcu), &["il"]);
         if let Some(ref current_path) = self.doc.file_path {
             let path = std::path::Path::new(current_path);
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
@@ -1819,13 +2250,31 @@ impl CanvasApp {
         if let Some(path) = dialog.save_file() {
             self.set_last_folder_from_path(&path);
             let il_text = self.doc.export_to_il_str();
-            if std::fs::write(&path, il_text).is_ok() {
-                self.doc.file_path = Some(path.display().to_string());
-                self.doc.is_dirty = false;
-                self.is_example_template = false;
-                self.clear_autosave_recovery();
-                self.add_recent_file(&path.display().to_string());
-                return true;
+            match std::fs::write(&path, il_text) {
+                Ok(()) => {
+                    self.doc.file_path = Some(path.display().to_string());
+                    self.doc.is_dirty = false;
+                    self.is_example_template = false;
+                    self.clear_autosave_recovery();
+                    self.add_recent_file(&path.display().to_string());
+                    let fname = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("program.il");
+                    self.canvas.show_toast(
+                        ToastKind::Success,
+                        format!("Saved {}", fname),
+                        self.last_ui_time,
+                    );
+                    return true;
+                }
+                Err(e) => {
+                    self.canvas.show_toast(
+                        ToastKind::Error,
+                        format!("Failed to save file: {}", e),
+                        self.last_ui_time,
+                    );
+                }
             }
         }
         false
@@ -1844,14 +2293,39 @@ impl CanvasApp {
         }
         if let Some(path) = dialog.save_file() {
             self.set_last_folder_from_path(&path);
-            if let Ok(json) = serde_json::to_string_pretty(&self.doc) {
-                if std::fs::write(&path, json).is_ok() {
-                    self.doc.file_path = Some(path.display().to_string());
-                    self.doc.is_dirty = false;
-                    self.is_example_template = false;
-                    self.clear_autosave_recovery();
-                    self.add_recent_file(&path.display().to_string());
-                    return true;
+            match serde_json::to_string_pretty(&self.doc) {
+                Ok(json) => match std::fs::write(&path, json) {
+                    Ok(()) => {
+                        self.doc.file_path = Some(path.display().to_string());
+                        self.doc.is_dirty = false;
+                        self.is_example_template = false;
+                        self.clear_autosave_recovery();
+                        self.add_recent_file(&path.display().to_string());
+                        let fname = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("project.json");
+                        self.canvas.show_toast(
+                            ToastKind::Success,
+                            format!("Saved {}", fname),
+                            self.last_ui_time,
+                        );
+                        return true;
+                    }
+                    Err(e) => {
+                        self.canvas.show_toast(
+                            ToastKind::Error,
+                            format!("Failed to save JSON project: {}", e),
+                            self.last_ui_time,
+                        );
+                    }
+                },
+                Err(e) => {
+                    self.canvas.show_toast(
+                        ToastKind::Error,
+                        format!("Failed to serialize project: {}", e),
+                        self.last_ui_time,
+                    );
                 }
             }
         }
@@ -1867,24 +2341,66 @@ impl CanvasApp {
 
         if let Some(current_path) = self.doc.file_path.clone() {
             let path = std::path::Path::new(&current_path);
+            let fname = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&current_path);
             if path.extension().and_then(|e| e.to_str()) == Some("json") {
-                if let Ok(json) = serde_json::to_string_pretty(&self.doc) {
-                    if std::fs::write(path, json).is_ok() {
-                        self.doc.is_dirty = false;
-                        self.is_example_template = false;
-                        self.clear_autosave_recovery();
-                        self.add_recent_file(&current_path);
-                        return true;
+                match serde_json::to_string_pretty(&self.doc) {
+                    Ok(json) => match std::fs::write(path, json) {
+                        Ok(()) => {
+                            self.doc.is_dirty = false;
+                            self.is_example_template = false;
+                            self.clear_autosave_recovery();
+                            self.add_recent_file(&current_path);
+                            self.canvas.show_toast(
+                                ToastKind::Success,
+                                format!("Saved {}", fname),
+                                self.last_ui_time,
+                            );
+                            return true;
+                        }
+                        Err(e) => {
+                            self.canvas.show_toast(
+                                ToastKind::Error,
+                                format!("Save failed ({}): {}", fname, e),
+                                self.last_ui_time,
+                            );
+                            return false;
+                        }
+                    },
+                    Err(e) => {
+                        self.canvas.show_toast(
+                            ToastKind::Error,
+                            format!("Serialize failed: {}", e),
+                            self.last_ui_time,
+                        );
+                        return false;
                     }
                 }
             } else {
                 let il_text = self.doc.export_to_il_str();
-                if std::fs::write(path, il_text).is_ok() {
-                    self.doc.is_dirty = false;
-                    self.is_example_template = false;
-                    self.clear_autosave_recovery();
-                    self.add_recent_file(&current_path);
-                    return true;
+                match std::fs::write(path, il_text) {
+                    Ok(()) => {
+                        self.doc.is_dirty = false;
+                        self.is_example_template = false;
+                        self.clear_autosave_recovery();
+                        self.add_recent_file(&current_path);
+                        self.canvas.show_toast(
+                            ToastKind::Success,
+                            format!("Saved {}", fname),
+                            self.last_ui_time,
+                        );
+                        return true;
+                    }
+                    Err(e) => {
+                        self.canvas.show_toast(
+                            ToastKind::Error,
+                            format!("Save failed ({}): {}", fname, e),
+                            self.last_ui_time,
+                        );
+                        return false;
+                    }
                 }
             }
         }
@@ -1893,29 +2409,76 @@ impl CanvasApp {
 
     /// Import IEC 61131-3 IL code into active document, defaulting to `last_folder`.
     pub fn import_il_dialog(&mut self) {
+        let target_mcu = self.plc_target().mcu_name();
         let dialog = rfd::FileDialog::new()
             .set_directory(self.dialog_directory())
-            .add_filter("FX3U Instruction List (*.il, *.ld)", &["il", "ld"]);
+            .add_filter(format!("{} Instruction List (*.il, *.ld)", target_mcu), &["il", "ld"]);
         if let Some(path) = dialog.pick_file() {
             self.set_last_folder_from_path(&path);
-            if let Ok(content) = std::fs::read_to_string(&path) {
-                let _ = self.doc.load_from_il_str(&content);
-                self.doc.program.hardware = PlcTarget::from_hardware(&self.doc.program.hardware)
-                    .hardware_name()
-                    .to_string();
-                self.sync_doc_io_mappings_from_hw_config();
-                self.doc.file_path = Some(path.display().to_string());
-                self.doc.is_dirty = false;
-                self.is_example_template = false;
+            match std::fs::read_to_string(&path) {
+                Ok(content) => match self.doc.load_from_il_str(&content) {
+                    Ok(()) => {
+                        self.doc.program.hardware =
+                            PlcTarget::from_hardware(&self.doc.program.hardware)
+                                .hardware_name()
+                                .to_string();
+                        self.sync_doc_io_mappings_from_hw_config();
+                        self.doc.file_path = Some(path.display().to_string());
+                        self.doc.is_dirty = false;
+                        self.is_example_template = false;
+                        self.initial_fit_pending = true;
+                        let fname = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("program.il");
+                        self.canvas.show_toast(
+                            ToastKind::Success,
+                            format!("Imported {}", fname),
+                            self.last_ui_time,
+                        );
+                    }
+                    Err(e) => {
+                        self.canvas.show_toast(
+                            ToastKind::Error,
+                            format!("IL parse failed: {}", e),
+                            self.last_ui_time,
+                        );
+                    }
+                },
+                Err(e) => {
+                    self.canvas.show_toast(
+                        ToastKind::Error,
+                        format!("Cannot read IL file: {}", e),
+                        self.last_ui_time,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Import Mitsubishi GX Works2 (`.gxw`) project into active document, defaulting to `last_folder`.
+    pub fn import_gxw_dialog(&mut self) {
+        let dialog = rfd::FileDialog::new()
+            .set_directory(self.dialog_directory())
+            .add_filter("GX Works2 Project (*.gxw)", &["gxw"]);
+        if let Some(path) = dialog.pick_file() {
+            self.set_last_folder_from_path(&path);
+            if let Err(err) = self.open_path(&path) {
+                self.canvas.show_toast(
+                    ToastKind::Error,
+                    format!("GXW import failed: {}", err),
+                    self.last_ui_time,
+                );
             }
         }
     }
 
     /// Export IEC 61131-3 IL code, defaulting to `last_folder`.
     pub fn export_il_dialog(&mut self) {
+        let target_mcu = self.plc_target().mcu_name();
         let mut dialog = rfd::FileDialog::new()
             .set_directory(self.dialog_directory())
-            .add_filter("FX3U Instruction List (*.il)", &["il"]);
+            .add_filter(format!("{} Instruction List (*.il)", target_mcu), &["il"]);
         if let Some(ref current_path) = self.doc.file_path {
             let path = std::path::Path::new(current_path);
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
@@ -1925,16 +2488,44 @@ impl CanvasApp {
         if let Some(path) = dialog.save_file() {
             self.set_last_folder_from_path(&path);
             let il_text = self.doc.export_to_il_str();
-            let _ = std::fs::write(&path, il_text);
+            match std::fs::write(&path, il_text) {
+                Ok(()) => {
+                    let fname = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("program.il");
+                    self.canvas.show_toast(
+                        ToastKind::Success,
+                        format!("Exported IL to {}", fname),
+                        self.last_ui_time,
+                    );
+                }
+                Err(e) => {
+                    self.canvas.show_toast(
+                        ToastKind::Error,
+                        format!("IL export failed: {}", e),
+                        self.last_ui_time,
+                    );
+                }
+            }
         }
     }
 
     /// Export the current ladder program as a standalone vector SVG schematic.
     pub fn export_svg_dialog(&mut self) {
+        let default_svg_name = self
+            .doc
+            .file_path
+            .as_deref()
+            .and_then(|p| std::path::Path::new(p).file_stem())
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(|stem| format!("{}.svg", stem))
+            .unwrap_or_else(|| "ladder_schematic.svg".to_string());
         let dialog = rfd::FileDialog::new()
             .set_directory(self.dialog_directory())
             .add_filter("SVG Schematic", &["svg"])
-            .set_file_name("ladder_schematic.svg");
+            .set_file_name(&default_svg_name);
         if let Some(path) = dialog.save_file() {
             self.set_last_folder_from_path(&path);
             let title = self
@@ -1956,7 +2547,7 @@ impl CanvasApp {
                 &fxladder_core::SvgExportOptions {
                     title,
                     include_symbol_table: true,
-                    dark_theme: false,
+                    dark_theme: !self.theme.is_light(),
                 },
             );
             match std::fs::write(&path, svg) {
@@ -1965,14 +2556,197 @@ impl CanvasApp {
                         "Exported SVG schematic to {}",
                         path.file_name()
                             .and_then(|n| n.to_str())
-                            .unwrap_or("ladder_schematic.svg")
+                            .unwrap_or(&default_svg_name)
                     );
-                    self.canvas.rejection_toast = Some((msg, self.last_ui_time));
+                    self.canvas.show_toast(ToastKind::Success, msg, self.last_ui_time);
                 }
                 Err(e) => {
                     let msg = format!("SVG export failed: {}", e);
-                    self.canvas.rejection_toast = Some((msg, self.last_ui_time));
+                    self.canvas.show_toast(ToastKind::Error, msg, self.last_ui_time);
                 }
+            }
+        }
+    }
+
+    /// Export a self-contained HTML5 / Print-to-PDF engineering handover report.
+    pub fn export_project_report_dialog(&mut self) {
+        let stem = self
+            .doc
+            .file_path
+            .as_deref()
+            .and_then(|p| std::path::Path::new(p).file_stem())
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.to_string());
+        let project_name = stem.clone().unwrap_or_else(|| "FXLadder Project".to_string());
+        let default_html_name = format!(
+            "{}_report.html",
+            stem.as_deref().unwrap_or("fxladder_project")
+        );
+        let dialog = rfd::FileDialog::new()
+            .set_directory(self.dialog_directory())
+            .add_filter("HTML Project Report", &["html", "htm"])
+            .set_file_name(&default_html_name);
+        if let Some(path) = dialog.save_file() {
+            self.set_last_folder_from_path(&path);
+            let params = self
+                .doc
+                .program
+                .fx_parameter_header
+                .clone()
+                .unwrap_or_else(|| self.plc_param_draft.clone());
+            let opts = fxladder_core::ProjectReportOptions {
+                project_name,
+                target_name: self.plc_target().mcu_name().to_string(),
+                ..fxladder_core::ProjectReportOptions::default()
+            };
+            let html = fxladder_core::export_project_report_html(
+                &self.doc.program,
+                &self.doc.program.symbols,
+                &params,
+                &opts,
+            );
+            match std::fs::write(&path, html) {
+                Ok(()) => {
+                    let msg = format!(
+                        "Exported project report to {}",
+                        path.file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(&default_html_name)
+                    );
+                    self.canvas
+                        .show_toast(ToastKind::Success, msg, self.last_ui_time);
+                }
+                Err(e) => {
+                    let msg = format!("Project report export failed: {}", e);
+                    self.canvas
+                        .show_toast(ToastKind::Error, msg, self.last_ui_time);
+                }
+            }
+        }
+    }
+
+    /// Save the cached pre-write PLC backup raw bytes to a `.fxbin` file.
+    pub fn save_last_backup_fxbin_dialog(&mut self) {
+        let Some(backup) = self.plc_conn.last_backup().cloned() else {
+            self.canvas.show_toast(
+                ToastKind::Warning,
+                "No pre-write PLC backup is cached yet".to_string(),
+                self.last_ui_time,
+            );
+            return;
+        };
+        let default_name = format!(
+            "plc_backup_{}_0x{:04X}.fxbin",
+            self.plc_target().mcu_name().to_ascii_lowercase(),
+            backup.checksum
+        );
+        let dialog = rfd::FileDialog::new()
+            .set_directory(self.dialog_directory())
+            .add_filter("FX PLC Binary Backup", &["fxbin", "bin"])
+            .set_file_name(&default_name);
+        if let Some(path) = dialog.save_file() {
+            self.set_last_folder_from_path(&path);
+            match std::fs::write(&path, &backup.bytes) {
+                Ok(()) => {
+                    let msg = format!(
+                        "Saved pre-write PLC backup ({} B) to {}",
+                        backup.bytes.len(),
+                        path.file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(&default_name)
+                    );
+                    self.canvas
+                        .show_toast(ToastKind::Success, msg, self.last_ui_time);
+                }
+                Err(e) => {
+                    let msg = format!("Failed to save .fxbin backup: {}", e);
+                    self.canvas
+                        .show_toast(ToastKind::Error, msg, self.last_ui_time);
+                }
+            }
+        }
+    }
+
+    /// Decompile and save the cached pre-write PLC backup as an `.il` program file.
+    pub fn save_last_backup_il_dialog(&mut self) {
+        let Some(backup) = self.plc_conn.last_backup().cloned() else {
+            self.canvas.show_toast(
+                ToastKind::Warning,
+                "No pre-write PLC backup is cached yet".to_string(),
+                self.last_ui_time,
+            );
+            return;
+        };
+        let il_text = match crate::panels::plc_verify_dialog::format_backup_as_il(
+            &backup,
+            self.plc_target(),
+        ) {
+            Ok(s) => s,
+            Err(e) => {
+                self.canvas.show_toast(
+                    ToastKind::Error,
+                    format!("Backup IL export failed: {}", e),
+                    self.last_ui_time,
+                );
+                return;
+            }
+        };
+        let default_name = format!(
+            "plc_backup_{}_0x{:04X}.il",
+            self.plc_target().mcu_name().to_ascii_lowercase(),
+            backup.checksum
+        );
+        let dialog = rfd::FileDialog::new()
+            .set_directory(self.dialog_directory())
+            .add_filter("Instruction List", &["il"])
+            .set_file_name(&default_name);
+        if let Some(path) = dialog.save_file() {
+            self.set_last_folder_from_path(&path);
+            match std::fs::write(&path, il_text) {
+                Ok(()) => {
+                    let msg = format!(
+                        "Saved pre-write PLC backup IL to {}",
+                        path.file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(&default_name)
+                    );
+                    self.canvas
+                        .show_toast(ToastKind::Success, msg, self.last_ui_time);
+                }
+                Err(e) => {
+                    let msg = format!("Failed to save backup .il: {}", e);
+                    self.canvas
+                        .show_toast(ToastKind::Error, msg, self.last_ui_time);
+                }
+            }
+        }
+    }
+
+    /// Start restoring the cached pre-write PLC backup back to hardware PLC memory.
+    pub fn execute_restore_last_backup(&mut self, force_stop_if_running: bool) {
+        let Some(backup) = self.plc_conn.last_backup().cloned() else {
+            self.update_plc_is_error = true;
+            self.update_plc_status = "No pre-write PLC backup available to restore.".to_string();
+            return;
+        };
+        let cfg = self.plc_connection_config();
+        match self
+            .plc_conn
+            .request_restore_backup_checked(backup, force_stop_if_running, cfg)
+        {
+            Ok(()) => {
+                self.update_plc_is_error = false;
+                self.update_plc_status = "Restoring pre-write PLC backup...".to_string();
+            }
+            Err(e) => {
+                self.update_plc_is_error = true;
+                self.update_plc_status = format!("Could not start backup restore: {}", e);
+                self.canvas.show_toast(
+                    ToastKind::Error,
+                    self.update_plc_status.clone(),
+                    self.last_ui_time,
+                );
             }
         }
     }
@@ -2001,6 +2775,15 @@ impl CanvasApp {
             self.pending_action = Some(PendingAction::ImportIl);
         } else {
             self.import_il_dialog();
+        }
+    }
+
+    /// Request importing a GX Works2 (`.gxw`) project. Prompts if unsaved changes exist.
+    pub fn request_import_gxw(&mut self) {
+        if self.doc.is_dirty {
+            self.pending_action = Some(PendingAction::ImportGxw);
+        } else {
+            self.import_gxw_dialog();
         }
     }
 
@@ -2060,6 +2843,7 @@ impl CanvasApp {
             self.doc.file_path = Some(path_str.to_string());
             self.doc.is_dirty = false;
             self.is_example_template = true;
+            self.initial_fit_pending = true;
         }
     }
 
@@ -2075,6 +2859,9 @@ impl CanvasApp {
                 }
                 PendingAction::ImportIl => {
                     self.import_il_dialog();
+                }
+                PendingAction::ImportGxw => {
+                    self.import_gxw_dialog();
                 }
                 PendingAction::UploadFromPlc => {
                     self.transmit_bytecode_to_plc(fxladder_core::PlcSerialCommand::UploadProgram);
@@ -2108,6 +2895,7 @@ impl CanvasApp {
             Some(PendingAction::NewProgram) => "creating a new program",
             Some(PendingAction::OpenProgram) => "opening another program",
             Some(PendingAction::ImportIl) => "importing an IL file",
+            Some(PendingAction::ImportGxw) => "importing a GX Works2 (.gxw) project",
             Some(PendingAction::UploadFromPlc) => "reading the program from PLC",
             Some(PendingAction::LoadExample(_)) => "loading an example",
             Some(PendingAction::OpenRecent(_)) => "opening a recent program",
@@ -2120,6 +2908,7 @@ impl CanvasApp {
         let mut do_cancel = false;
 
         egui::Window::new("Unsaved Changes")
+            .title_bar(false)
             .order(egui::Order::Foreground)
             .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Orange))
             .collapsible(false)
@@ -2146,14 +2935,16 @@ impl CanvasApp {
                     )
                 };
 
-                dialog_style::draw_dialog_header(
+                if dialog_style::draw_dialog_header_closable(
                     ui,
                     palette,
                     DialogAccent::Orange,
                     "UNSAVED",
                     &prompt_title,
                     Some(&prompt_subtext),
-                );
+                ) {
+                    do_cancel = true;
+                }
 
                 ui.add_space(4.0);
                 ui.separator();
@@ -2214,6 +3005,7 @@ impl CanvasApp {
         let mut do_cancel = false;
 
         egui::Window::new("Live Hardware Safety Warning")
+            .title_bar(false)
             .order(egui::Order::Foreground)
             .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Orange))
             .collapsible(false)
@@ -2224,14 +3016,16 @@ impl CanvasApp {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
 
-                dialog_style::draw_dialog_header(
+                if dialog_style::draw_dialog_header_closable(
                     ui,
                     palette,
                     DialogAccent::Orange,
                     "SAFETY",
                     "Entering Live Hardware Online Mode",
                     Some(&format!("Target: {} on {}", target_name, port_display)),
-                );
+                ) {
+                    do_cancel = true;
+                }
 
                 dialog_style::dialog_section_card(ui, palette, None, |ui| {
                     ui.add(
@@ -2486,7 +3280,13 @@ impl CanvasApp {
                     self.right_panel_tab = 2;
                 }
             }
-            self.doc.single_step_simulation(self.doc.simulator.cycle_time_ms);
+            let step_ms = self.doc.simulator.cycle_time_ms;
+            self.doc.single_step_simulation(step_ms);
+            if self.timing_chart.open && self.timing_chart.recording && !self.timing_chart.paused {
+                let dt = (step_ms as f64 / 1000.0).max(0.01);
+                self.timing_chart.sample_from_simulator(&self.doc.simulator, dt);
+                self.last_timing_sample = Instant::now();
+            }
         }
     }
 
@@ -2512,6 +3312,16 @@ impl CanvasApp {
         } else {
             self.doc.reset_simulation();
         }
+    }
+
+    /// Cold Reset Simulator: clears both volatile and retentive memory (`M64..M95`, `D96..D127`).
+    pub fn cold_reset_simulation(&mut self) {
+        self.doc.reset_simulation_cold();
+        self.canvas.show_toast(
+            ToastKind::Info,
+            "Cold Reset: volatile + retentive memory cleared".to_string(),
+            self.last_ui_time,
+        );
     }
 
     /// Force a digital bit (Input X, Output Y, or Marker M) in Local Simulator
@@ -2623,6 +3433,12 @@ impl CanvasApp {
         self.elem_modal.close();
         self.show_code_export = false;
         self.code_export_copied_at = None;
+        self.il_dialog_tab = 0;
+        self.il_gx_show_steps = true;
+        self.il_editor_buf.clear();
+        self.il_editor_dirty = false;
+        self.il_editor_error = None;
+        self.il_editor_status = None;
         self.update_plc_status.clear();
         self.update_plc_is_error = false;
 
@@ -2630,6 +3446,7 @@ impl CanvasApp {
         self.canvas.context_menu_pos = None;
         self.canvas.drag_candidate = None;
         self.canvas.dragging_elem = None;
+        self.canvas.drag_copy_mode = false;
         self.canvas.dragging_tool = None;
         self.canvas.marquee_start = None;
         self.canvas.show_diagnostics_popover = false;
@@ -3049,7 +3866,51 @@ impl eframe::App for CanvasApp {
         if had_conn_events || self.plc_conn.state().is_connecting_or_reconnecting() {
             ui.ctx().request_repaint();
         }
-        if self.plc_transfer.is_some() {
+        if let Some(restore_res) = self.plc_conn.poll_restore_result() {
+            match restore_res {
+                Ok(crate::plc_connection::RestoreBackupOutcome::NeedsStopConfirm(mode_label)) => {
+                    self.plc_remote_running = mode_label == "RUN";
+                    self.confirm_restore_backup_while_running = Some(mode_label.clone());
+                    self.update_plc_is_error = false;
+                    self.update_plc_status = format!(
+                        "PLC is currently {} — confirmation required to STOP & restore pre-write backup",
+                        mode_label
+                    );
+                }
+                Ok(crate::plc_connection::RestoreBackupOutcome::Restored {
+                    bytes_written,
+                    port,
+                    baud,
+                    status_label,
+                    remote_running,
+                    warnings,
+                }) => {
+                    self.plc_remote_running = remote_running;
+                    let warn_suffix = if warnings.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" | Warning: {}", warnings.join(" "))
+                    };
+                    let msg = format!(
+                        "Restored & verified {} bytes of pre-write backup to {} @ {} 7E1 — Status: {}{}",
+                        bytes_written, port, baud, status_label, warn_suffix
+                    );
+                    self.update_plc_is_error = false;
+                    self.update_plc_status = msg.clone();
+                    self.canvas
+                        .show_toast(ToastKind::Success, msg, self.last_ui_time);
+                }
+                Err(e) => {
+                    let msg = format!("Pre-write backup restore failed: {}", e);
+                    self.update_plc_is_error = true;
+                    self.update_plc_status = msg.clone();
+                    self.canvas
+                        .show_toast(ToastKind::Error, msg, self.last_ui_time);
+                }
+            }
+            ui.ctx().request_repaint();
+        }
+        if self.plc_transfer.is_some() || self.plc_conn.is_restore_in_progress() {
             ui.ctx().request_repaint_after(Duration::from_millis(33));
         }
 
@@ -3104,10 +3965,16 @@ impl eframe::App for CanvasApp {
             || self.show_plc_parameter_dialog
             || self.confirm_param_write_while_running.is_some()
             || self.show_plc_rtc_dialog
+            || self.show_plc_diagnostics
+            || self.show_plc_verify
+            || self.show_symbol_table
+            || self.show_device_monitor
+            || self.confirm_restore_backup_while_running.is_some()
             || self.show_plc_connection_dialog
             || self.show_factory_io_dialog
             || self.updater.show_window
             || self.pending_action.is_some()
+            || self.show_recovery_dialog
             || self.plc_transfer.is_some();
 
         self.updater.poll();
@@ -3201,9 +4068,15 @@ impl eframe::App for CanvasApp {
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
                     self.doc.select_neighbor_rung(-1);
+                    if let Some(r_idx) = self.doc.selected_rung_idx {
+                        self.canvas.scroll_to_rung(&self.doc, r_idx);
+                    }
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
                     self.doc.select_neighbor_rung(1);
+                    if let Some(r_idx) = self.doc.selected_rung_idx {
+                        self.canvas.scroll_to_rung(&self.doc, r_idx);
+                    }
                 }
                 if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A)) {
                     self.doc.select_all_elements();
@@ -3217,6 +4090,9 @@ impl eframe::App for CanvasApp {
                 }
                 let has_sel = !self.doc.selected_element_ids.is_empty() || self.doc.selected_element_id.is_some();
                 if is_edit_mode && has_sel {
+                    if ui.input(|i| !i.modifiers.command && !i.modifiers.ctrl && i.key_pressed(egui::Key::I)) {
+                        self.doc.toggle_selected_elements_mode();
+                    }
                     if ui.input(|i| !i.modifiers.command && !i.modifiers.ctrl && i.key_pressed(egui::Key::P)) {
                         let next_id = self.doc.program.alloc_id();
                         let new_elem = self.active_tool.create_default_element(next_id)
@@ -3228,6 +4104,23 @@ impl eframe::App for CanvasApp {
                         let new_elem = self.active_tool.create_default_element(next_id)
                             .unwrap_or_else(|| fxladder_core::LadderElement::new_contact(next_id, "X0", "SER", fxladder_core::ContactMode::NormallyOpen));
                         self.doc.insert_series_to_selection(new_elem, true);
+                    }
+                }
+                if self.work_mode == WorkMode::Simulator
+                    && ui.input(|i| {
+                        !i.modifiers.command
+                            && !i.modifiers.ctrl
+                            && !i.pointer.any_down()
+                            && i.key_pressed(egui::Key::Space)
+                    })
+                {
+                    if let Some(sel_id) = self.doc.selected_element_id {
+                        if let Some(el) = self.doc.element_by_id(sel_id) {
+                            let name = el.name.clone();
+                            if !name.trim().is_empty() {
+                                self.doc.toggle_input(&name);
+                            }
+                        }
                     }
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::F5)) {
@@ -3364,6 +4257,17 @@ impl eframe::App for CanvasApp {
                     ui.disable();
                 }
                 ui.set_clip_rect(ui.max_rect());
+                if self.initial_fit_pending {
+                    let avail = ui.available_size();
+                    if avail.x >= 200.0 && avail.y >= 150.0 {
+                        self.canvas.fit_width_to_viewport(&self.doc, avail);
+                        if self.canvas.zoom > 1.0 {
+                            self.canvas.zoom = 1.0;
+                            self.canvas.target_zoom = 1.0;
+                        }
+                        self.initial_fit_pending = false;
+                    }
+                }
                 self.canvas.is_edit_mode = self.work_mode == WorkMode::Edit;
                 self.canvas.is_online_hw_mode = self.work_mode == WorkMode::OnlineDebug;
                 self.canvas.wheel_mode = self.mouse_wheel_mode;
@@ -3524,7 +4428,7 @@ impl eframe::App for CanvasApp {
                                                 );
                                                 ui.separator();
                                                 ui.label(
-                                                    RichText::new("Click any element on canvas to Force ON/OFF on Hardware")
+                                                    RichText::new("Double-click or right-click any element to Force ON/OFF on Hardware")
                                                         .color(palette.text_primary)
                                                         .size(11.0),
                                                 );
@@ -3568,7 +4472,11 @@ impl eframe::App for CanvasApp {
         if let Some(ev) = self.canvas.pending_debug_event.take() {
             match ev {
                 CanvasDebugEvent::ForceBit { addr, val } => {
-                    self.force_bit_by_name(&addr, val);
+                    if self.work_mode == WorkMode::OnlineDebug {
+                        self.online_force_bit(&addr, val);
+                    } else {
+                        self.force_bit_by_name(&addr, val);
+                    }
                 }
                 CanvasDebugEvent::UnforceBit { addr } => {
                     self.unforce_bit_by_name(&addr);
@@ -3594,8 +4502,7 @@ impl eframe::App for CanvasApp {
             self.set_work_mode(new_mode);
         }
         if open_hw_settings {
-            self.settings_tab = 1;
-            self.show_settings = true;
+            self.open_plc_connection_dialog();
         }
 
         // --- Full-Screen Frosted / Dimmed Modal Backdrop Shield for all In-App Dialogs ---
@@ -3613,48 +4520,38 @@ impl eframe::App for CanvasApp {
         if self.show_settings {
             if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.show_settings = false;
-            }
-            let mut open_settings = self.show_settings;
-            let mut close_settings = false;
-            let mut settings_changed = false;
-            let max_w = (ui.ctx().content_rect().width() - 32.0).max(520.0);
-            let target_w = 560.0_f32.min(max_w);
-            Window::new("Settings")
-                .order(egui::Order::Foreground)
-                .open(&mut open_settings)
-                .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Blue))
-                .min_width(target_w)
-                .default_width(target_w)
-                .max_width(max_w)
-                .resizable(true)
-                .collapsible(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .show(ui.ctx(), |ui| {
-                    dialog_style::draw_dialog_header(
-                        ui,
-                        palette,
-                        DialogAccent::Blue,
-                        "CONFIG",
-                        "Settings",
-                        Some("Appearance, Schematic Style, Simulator & Serial Hardware"),
-                    );
-                    ui.add_space(6.0);
-
-                    // Segmented 2-Tab Bar
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        for (idx, label) in [(0u8, "General"), (1u8, "Hardware")] {
-                            let tab_btn = egui::Button::new(
-                                RichText::new(label).strong().size(11.5),
-                            )
-                            .selected(self.settings_tab == idx)
-                            .corner_radius(egui::CornerRadius::same(4));
-                            if ui.add(tab_btn).clicked() {
-                                self.settings_tab = idx;
-                            }
+            } else {
+                let mut close_settings = false;
+                let mut settings_changed = false;
+                let max_w = (ui.ctx().content_rect().width() - 32.0).max(520.0);
+                let target_w = 560.0_f32.min(max_w);
+                Window::new("Settings")
+                    .title_bar(false)
+                    .order(egui::Order::Foreground)
+                    .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Blue))
+                    .min_width(target_w)
+                    .default_width(target_w)
+                    .max_width(max_w)
+                    .resizable(true)
+                    .collapsible(false)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                    .show(ui.ctx(), |ui| {
+                        if dialog_style::draw_dialog_header_closable(
+                            ui,
+                            palette,
+                            DialogAccent::Blue,
+                            "CONFIG",
+                            "Settings",
+                            Some("Appearance, Schematic Style, Simulator & Serial Hardware"),
+                        ) {
+                            close_settings = true;
                         }
-                    });
-                    ui.add_space(6.0);
+                        ui.add_space(6.0);
+
+                        // Segmented 2-Tab Bar
+                        let tabs = [(0u8, "General", None), (1u8, "Hardware", None)];
+                        dialog_style::segmented_tabs(ui, palette, &tabs, &mut self.settings_tab);
+                        ui.add_space(6.0);
 
                     // Tab Content Card
                     dialog_style::dialog_section_card(ui, palette, None, |ui| {
@@ -3926,209 +4823,582 @@ impl eframe::App for CanvasApp {
                     });
                 });
 
-            if settings_changed {
-                self.save_settings();
-            }
-            if !open_settings || close_settings {
-                self.show_settings = false;
+                if settings_changed {
+                    self.save_settings();
+                }
+                if close_settings {
+                    self.show_settings = false;
+                }
             }
         }
 
-        // --- Mitsubishi FX IL Code Preview & Export Dialog ---
+        // --- Mitsubishi FX IL Code Preview, GX Works2 Steps & Two-Way Editor Dialog ---
         if self.show_code_export {
-            if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
-                self.show_code_export = false;
-            }
-            let mut open_code_export = self.show_code_export;
-            let mut close_code_export = false;
-            let code = self.doc.export_to_il_str();
-            let line_count = code.lines().count();
-            let target = self.plc_target();
-            let max_w = (ui.ctx().content_rect().width() - 32.0).max(480.0);
-            let target_w = 560.0_f32.min(max_w);
+            let mut close_code_export = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
+            let mut save_il_content: Option<String> = None;
 
-            Window::new(format!("Mitsubishi {} IL Code", target.mcu_name()))
-                .order(egui::Order::Foreground)
-                .open(&mut open_code_export)
-                .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Blue))
-                .min_width(target_w)
-                .default_width(target_w)
-                .max_width(max_w)
-                .collapsible(false)
-                .resizable(true)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .show(ui.ctx(), |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            if !close_code_export {
+                let full_il_code = self.doc.export_to_il_str();
+                let target = self.plc_target();
+                let max_bytes = target.max_program_bytes();
+                let max_steps = max_bytes / 2;
+                let steps_res = self.doc.export_gx_works2_steps();
+                let (total_steps, gx_err_opt) = match &steps_res {
+                    Ok((_, total)) => (Some(*total), None),
+                    Err(e) => (None, Some(e.clone())),
+                };
+                let header_subtitle = match total_steps {
+                    Some(steps) => format!(
+                        "{} / {} steps · {} / {} B · {} (series spec {} steps)",
+                        steps,
+                        max_steps,
+                        steps * 2,
+                        max_bytes,
+                        target.display_label(),
+                        target.max_program_steps()
+                    ),
+                    None => format!(
+                        "{} lines · {} Instruction List",
+                        full_il_code.lines().count(),
+                        target.display_label()
+                    ),
+                };
 
-                    dialog_style::draw_dialog_header(
-                        ui,
-                        palette,
-                        DialogAccent::Blue,
-                        &format!("{} IL", target.mcu_name()),
-                        &format!("Mitsubishi {} IL Code", target.mcu_name()),
-                        Some(&format!("{} lines · {} Instruction List", line_count, target.display_label())),
-                    );
+                let max_w = (ui.ctx().content_rect().width() - 32.0).max(520.0);
+                let target_w = 660.0_f32.min(max_w);
 
-                    dialog_style::dialog_section_card(ui, palette, None, |ui| {
-                        egui::ScrollArea::both().max_height(320.0).show(ui, |ui| {
-                            let mut text = code.as_str();
-                            ui.add(
-                                egui::TextEdit::multiline(&mut text)
-                                    .code_editor()
-                                    .desired_width(f32::INFINITY),
-                            );
-                        });
-                    });
+                Window::new(format!("Mitsubishi {} IL Code", target.mcu_name()))
+                    .id(egui::Id::unique("fx_il_code_dialog_window"))
+                    .title_bar(false)
+                    .order(egui::Order::Foreground)
+                    .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Blue))
+                    .min_width(target_w)
+                    .default_width(target_w)
+                    .max_width(max_w)
+                    .collapsible(false)
+                    .resizable(true)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                    .show(ui.ctx(), |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
 
-                    ui.separator();
-
-                    ui.horizontal(|ui| {
-                        let just_copied = self
-                            .code_export_copied_at
-                            .is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
-                        if just_copied {
-                            ui.ctx().request_repaint_after(Duration::from_millis(200));
-                        }
-                        let copy_label = if just_copied { "Copied!" } else { "Copy" };
-                        if ui
-                            .add(dialog_style::secondary_button(copy_label, palette, 72.0))
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(code.clone());
-                            self.code_export_copied_at = Some(Instant::now());
+                        if dialog_style::draw_dialog_header_closable(
+                            ui,
+                            palette,
+                            DialogAccent::Blue,
+                            &format!("{} IL", target.mcu_name()),
+                            &format!("Mitsubishi {} IL Code", target.mcu_name()),
+                            Some(&header_subtitle),
+                        ) {
+                            close_code_export = true;
                         }
 
-                        if ui
-                            .add(dialog_style::secondary_button("Save .il...", palette, 88.0))
-                            .clicked()
-                        {
-                            let mut dialog = rfd::FileDialog::new()
-                                .set_directory(self.dialog_directory())
-                                .add_filter("FX3U Instruction List (*.il)", &["il"]);
-                            if let Some(ref current_path) = self.doc.file_path {
-                                let path = std::path::Path::new(current_path);
-                                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                                    dialog = dialog.set_file_name(format!("{}.il", stem));
+                        // 3-Tab Segmented Bar
+                        let prev_tab = self.il_dialog_tab;
+                        let il_tabs = [
+                            (0u8, "Full IL (.il)", None),
+                            (1u8, "GX Works2 Steps", None),
+                            (2u8, "Edit IL (Two-Way)", None),
+                        ];
+                        dialog_style::segmented_tabs(ui, palette, &il_tabs, &mut self.il_dialog_tab);
+
+                    if self.il_dialog_tab == 2
+                        && (prev_tab != 2 || self.il_editor_buf.is_empty())
+                        && !self.il_editor_dirty
+                    {
+                        self.il_editor_buf = full_il_code.clone();
+                    }
+
+                    let just_copied = self
+                        .code_export_copied_at
+                        .is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+                    if just_copied {
+                        ui.ctx().request_repaint_after(Duration::from_millis(200));
+                    }
+
+                    match self.il_dialog_tab {
+                        // Tab 0: Full IL (.il)
+                        0 => {
+                            dialog_style::dialog_section_card(ui, palette, None, |ui| {
+                                egui::ScrollArea::both().max_height(330.0).show(ui, |ui| {
+                                    let mut text = full_il_code.as_str();
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut text)
+                                            .code_editor()
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                });
+                            });
+
+                            ui.separator();
+
+                            ui.horizontal(|ui| {
+                                let copy_label = if just_copied { "Copied!" } else { "Copy" };
+                                if ui
+                                    .add(dialog_style::secondary_button(copy_label, palette, 78.0))
+                                    .clicked()
+                                {
+                                    ui.ctx().copy_text(full_il_code.clone());
+                                    self.code_export_copied_at = Some(Instant::now());
                                 }
-                            }
-                            if let Some(path) = dialog.save_file() {
-                                self.set_last_folder_from_path(&path);
-                                let _ = std::fs::write(path, &code);
-                            }
+
+                                if ui
+                                    .add(dialog_style::secondary_button("Save .il...", palette, 88.0))
+                                    .clicked()
+                                {
+                                    save_il_content = Some(full_il_code.clone());
+                                }
+
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui
+                                        .add(dialog_style::secondary_button("Close", palette, 78.0))
+                                        .clicked()
+                                    {
+                                        close_code_export = true;
+                                    }
+                                });
+                            });
                         }
 
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(dialog_style::secondary_button("Close", palette, 78.0))
-                                .clicked()
-                            {
-                                close_code_export = true;
+                        // Tab 1: GX Works2 Steps (Pure GX Works2 IL)
+                        1 => {
+                            let gx_pure_il = self.doc.export_gx_works2_il(false).ok();
+                            let gx_display_il =
+                                self.doc.export_gx_works2_il(self.il_gx_show_steps).ok();
+
+                            // Compact top toolbar: Show Step Numbers + step usage bar
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut self.il_gx_show_steps, "Show Step Numbers");
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if let Some(steps) = total_steps {
+                                        let ratio = (steps as f32 / max_steps as f32).clamp(0.0, 1.0);
+                                        let bar_color = if steps > max_steps {
+                                            palette.accent_danger
+                                        } else if ratio > 0.85 {
+                                            palette.accent_warn
+                                        } else {
+                                            palette.accent_ok
+                                        };
+                                        ui.add(
+                                            egui::ProgressBar::new(ratio)
+                                                .desired_width(170.0)
+                                                .fill(bar_color)
+                                                .text(format!("{} / {} steps", steps, max_steps)),
+                                        );
+                                    }
+                                });
+                            });
+
+                            if let Some(ref err) = gx_err_opt {
+                                dialog_style::dialog_status_banner(
+                                    ui,
+                                    palette,
+                                    DialogAccent::Red,
+                                    "GX Works2 IL Export Error",
+                                    Some(err),
+                                );
+                            } else if let Some(ref display_code) = gx_display_il {
+                                dialog_style::dialog_section_card(ui, palette, None, |ui| {
+                                    egui::ScrollArea::both().max_height(310.0).show(ui, |ui| {
+                                        let mut text = display_code.as_str();
+                                        ui.add(
+                                            egui::TextEdit::multiline(&mut text)
+                                                .code_editor()
+                                                .desired_width(f32::INFINITY),
+                                        );
+                                    });
+                                });
                             }
-                        });
-                    });
+
+                            ui.separator();
+
+                            ui.horizontal(|ui| {
+                                let pure_label = if just_copied {
+                                    "Copied!"
+                                } else {
+                                    "Copy (Pure IL)"
+                                };
+                                if ui
+                                    .add_enabled(
+                                        gx_pure_il.is_some(),
+                                        dialog_style::primary_button(
+                                            pure_label,
+                                            palette,
+                                            DialogAccent::Blue,
+                                            116.0,
+                                        ),
+                                    )
+                                    .on_hover_text("Copy pure GX Works2 IL without step numbers (ready to paste into GX Works2)")
+                                    .clicked()
+                                {
+                                    if let Some(ref pure) = gx_pure_il {
+                                        ui.ctx().copy_text(pure.clone());
+                                        self.code_export_copied_at = Some(Instant::now());
+                                    }
+                                }
+
+                                if self.il_gx_show_steps {
+                                    if ui
+                                        .add_enabled(
+                                            gx_display_il.is_some(),
+                                            dialog_style::secondary_button(
+                                                "Copy w/ Steps",
+                                                palette,
+                                                104.0,
+                                            ),
+                                        )
+                                        .clicked()
+                                    {
+                                        if let Some(ref with_steps) = gx_display_il {
+                                            ui.ctx().copy_text(with_steps.clone());
+                                            self.code_export_copied_at = Some(Instant::now());
+                                        }
+                                    }
+                                }
+
+                                if ui
+                                    .add_enabled(
+                                        gx_display_il.is_some(),
+                                        dialog_style::secondary_button("Save .il...", palette, 88.0),
+                                    )
+                                    .clicked()
+                                {
+                                    if let Some(ref content) = gx_display_il {
+                                        save_il_content = Some(content.clone());
+                                    }
+                                }
+
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui
+                                        .add(dialog_style::secondary_button("Close", palette, 78.0))
+                                        .clicked()
+                                    {
+                                        close_code_export = true;
+                                    }
+                                });
+                            });
+                        }
+
+                        // Tab 2: Edit IL (Two-Way)
+                        _ => {
+                            let is_edit_mode = self.work_mode == WorkMode::Edit;
+                            if !is_edit_mode {
+                                dialog_style::dialog_status_banner(
+                                    ui,
+                                    palette,
+                                    DialogAccent::Orange,
+                                    "Editing disabled outside Edit Mode",
+                                    Some("Switch to Edit Mode to apply IL changes back to the Ladder diagram."),
+                                );
+                            }
+
+                            dialog_style::dialog_section_card(ui, palette, None, |ui| {
+                                egui::ScrollArea::both().max_height(290.0).show(ui, |ui| {
+                                    let resp = ui.add_enabled(
+                                        is_edit_mode,
+                                        egui::TextEdit::multiline(&mut self.il_editor_buf)
+                                            .code_editor()
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                    if resp.changed() {
+                                        self.il_editor_dirty = true;
+                                        self.il_editor_error = None;
+                                        self.il_editor_status = None;
+                                    }
+                                });
+                            });
+
+                            if let Some(ref err) = self.il_editor_error {
+                                dialog_style::dialog_status_banner(
+                                    ui,
+                                    palette,
+                                    DialogAccent::Red,
+                                    "IL Parse Error",
+                                    Some(err),
+                                );
+                            } else if let Some(ref status) = self.il_editor_status {
+                                let report = fxladder_core::validate_program(&self.doc.program);
+                                let (accent, detail) = if report.error_count() > 0 {
+                                    (
+                                        DialogAccent::Orange,
+                                        format!(
+                                            "Validation: {} error(s), {} warning(s) · {} rung(s)",
+                                            report.error_count(),
+                                            report.warning_count(),
+                                            self.doc.program.rungs.len()
+                                        ),
+                                    )
+                                } else if report.warning_count() > 0 {
+                                    (
+                                        DialogAccent::Orange,
+                                        format!(
+                                            "Validation: 0 errors, {} warning(s) · {} rung(s)",
+                                            report.warning_count(),
+                                            self.doc.program.rungs.len()
+                                        ),
+                                    )
+                                } else {
+                                    (
+                                        DialogAccent::Green,
+                                        format!(
+                                            "Validation: OK (0 errors) · {} rung(s)",
+                                            self.doc.program.rungs.len()
+                                        ),
+                                    )
+                                };
+                                dialog_style::dialog_status_banner(
+                                    ui,
+                                    palette,
+                                    accent,
+                                    status,
+                                    Some(&detail),
+                                );
+                            }
+
+                            ui.separator();
+
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_enabled(
+                                        is_edit_mode,
+                                        dialog_style::primary_button(
+                                            "Apply to Ladder",
+                                            palette,
+                                            DialogAccent::Blue,
+                                            118.0,
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    match self.doc.apply_il_str(&self.il_editor_buf) {
+                                        Ok(()) => {
+                                            self.il_editor_dirty = false;
+                                            self.il_editor_error = None;
+                                            self.il_editor_status = Some(
+                                                "Applied IL to Ladder (Undo with Ctrl+Z)".to_string(),
+                                            );
+                                            self.is_example_template = false;
+                                        }
+                                        Err(e) => {
+                                            self.il_editor_error = Some(e);
+                                            self.il_editor_status = None;
+                                        }
+                                    }
+                                }
+
+                                if ui
+                                    .add(dialog_style::secondary_button(
+                                        "Reload from Ladder",
+                                        palette,
+                                        130.0,
+                                    ))
+                                    .clicked()
+                                {
+                                    self.il_editor_buf = self.doc.export_to_il_str();
+                                    self.il_editor_dirty = false;
+                                    self.il_editor_error = None;
+                                    self.il_editor_status = None;
+                                }
+
+                                if ui
+                                    .add(dialog_style::secondary_button(
+                                        "Load Pure GX IL",
+                                        palette,
+                                        116.0,
+                                    ))
+                                    .clicked()
+                                {
+                                    match self.doc.export_gx_works2_il(false) {
+                                        Ok(gx) => {
+                                            self.il_editor_buf = gx;
+                                            self.il_editor_dirty = false;
+                                            self.il_editor_error = None;
+                                            self.il_editor_status = None;
+                                        }
+                                        Err(e) => {
+                                            self.il_editor_error = Some(e);
+                                            self.il_editor_status = None;
+                                        }
+                                    }
+                                }
+
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui
+                                        .add(dialog_style::secondary_button("Close", palette, 78.0))
+                                        .clicked()
+                                    {
+                                        close_code_export = true;
+                                    }
+                                });
+                            });
+                        }
+                    }
                 });
-            if !open_code_export || close_code_export {
+
+            }
+
+            if let Some(content_to_save) = save_il_content {
+                let target_mcu = self.plc_target().mcu_name();
+                let mut dialog = rfd::FileDialog::new()
+                    .set_directory(self.dialog_directory())
+                    .add_filter(format!("{} Instruction List (*.il)", target_mcu), &["il"]);
+                if let Some(ref current_path) = self.doc.file_path {
+                    let path = std::path::Path::new(current_path);
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                        dialog = dialog.set_file_name(format!("{}.il", stem));
+                    }
+                }
+                if let Some(path) = dialog.save_file() {
+                    self.set_last_folder_from_path(&path);
+                    match std::fs::write(&path, &content_to_save) {
+                        Ok(()) => {
+                            let fname = path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("program.il");
+                            self.canvas.show_toast(
+                                ToastKind::Success,
+                                format!("Saved {}", fname),
+                                self.last_ui_time,
+                            );
+                        }
+                        Err(e) => {
+                            self.canvas.show_toast(
+                                ToastKind::Error,
+                                format!("Failed to save IL: {}", e),
+                                self.last_ui_time,
+                            );
+                        }
+                    }
+                }
+            }
+
+            if close_code_export {
                 self.show_code_export = false;
                 self.code_export_copied_at = None;
+                self.il_editor_buf.clear();
+                self.il_editor_dirty = false;
+                self.il_editor_error = None;
+                self.il_editor_status = None;
             }
         }
 
         // --- Update to PLC (Mitsubishi FX1N / FX3U 38400 7E1) Dialog ---
         if self.show_update_plc {
-            if self.confirm_download_while_running.is_none()
+            let mut close_update_plc = self.confirm_download_while_running.is_none()
+                && self.confirm_restore_backup_while_running.is_none()
                 && self.plc_transfer.is_none()
-                && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
-            {
-                self.show_update_plc = false;
-            }
-            let mut open_update_plc = self.show_update_plc;
-            let mut close_update_plc = false;
+                && !self.plc_conn.is_restore_in_progress()
+                && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
             let mut open_plc_param = false;
             let mut settings_changed = false;
             let mut trigger_cmd: Option<fxladder_core::PlcSerialCommand> = None;
-            let target = self.plc_target();
-            let target_mcu = target.mcu_name();
+            let mut save_backup_fxbin = false;
+            let mut save_backup_il = false;
+            let mut trigger_restore_backup = false;
 
-            let val_report = fxladder_core::validate_program(&self.doc.program);
-            let val_ok = val_report.can_compile();
-            let val_first_err = val_report
-                .issues
-                .iter()
-                .find(|i| i.severity == fxladder_core::ValidationSeverity::Error)
-                .map(|first| {
-                    format!(
-                        "Validation Error ({} error(s)) — Rung {} [{}]: {}",
-                        val_report.error_count(),
-                        first.rung_idx + 1,
-                        first.rule_id,
-                        first.message
-                    )
-                });
-            let fx_res = fxladder_core::compile_ladder_to_fx(&self.doc.program);
-            let (fx_bytes_opt, fx_err, fx_warns) = match fx_res {
-                Ok(c) => (Some(c.bytes), None, c.warnings),
-                Err(e) => (None, Some(e), Vec::new()),
-            };
-            let can_download = val_ok && fx_bytes_opt.is_some();
-            if can_download
-                && self.update_plc_is_error
-                && (self.update_plc_status.starts_with("Validation blocked")
-                    || self.update_plc_status.contains("compile error"))
-            {
-                self.update_plc_status.clear();
-                self.update_plc_is_error = false;
-            }
-            let used_bytes = fx_bytes_opt.as_ref().map_or(0, |b| b.len());
-            let max_bytes = fxladder_core::FX_MAX_PROGRAM_BYTES;
-            let port_exists = serial::configured_port_available(&self.com_port);
+            if !close_update_plc {
+                let target = self.plc_target();
+                let target_mcu = target.mcu_name();
 
-            let max_w = (ui.ctx().content_rect().width() - 32.0).max(500.0);
-            let target_w = 560.0_f32.min(max_w);
-            let win_title = format!("Update to PLC ({})", target_mcu);
+                let val_report = fxladder_core::validate_program(&self.doc.program);
+                let val_ok = val_report.can_compile();
+                let val_first_err = val_report
+                    .issues
+                    .iter()
+                    .find(|i| i.severity == fxladder_core::ValidationSeverity::Error)
+                    .map(|first| {
+                        format!(
+                            "Validation Error ({} error(s)) — Rung {} [{}]: {}",
+                            val_report.error_count(),
+                            first.rung_idx + 1,
+                            first.rule_id,
+                            first.message
+                        )
+                    });
+                let fx_res = fxladder_core::compile_ladder_to_fx(&self.doc.program);
+                let (fx_bytes_opt, fx_err, fx_warns) = match fx_res {
+                    Ok(c) => (Some(c.bytes), None, c.warnings),
+                    Err(e) => (None, Some(e), Vec::new()),
+                };
+                let can_download = val_ok && fx_bytes_opt.is_some();
+                if can_download
+                    && self.update_plc_is_error
+                    && (self.update_plc_status.starts_with("Validation blocked")
+                        || self.update_plc_status.contains("compile error"))
+                {
+                    self.update_plc_status.clear();
+                    self.update_plc_is_error = false;
+                }
+                let used_bytes = fx_bytes_opt.as_ref().map_or(0, |b| b.len());
+                let max_bytes = target.max_program_bytes();
+                let plc_is_connected = self.plc_conn.is_connected();
+                let port_exists = serial::configured_port_available(&self.com_port);
 
-            Window::new(&win_title)
-                .id(egui::Id::unique("update_to_plc_window"))
-                .order(egui::Order::Foreground)
-                .open(&mut open_update_plc)
-                .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Orange))
-                .min_width(target_w)
-                .default_width(target_w)
-                .max_width(max_w)
-                .resizable(true)
-                .collapsible(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .show(ui.ctx(), |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                let max_w = (ui.ctx().content_rect().width() - 32.0).max(500.0);
+                let target_w = 560.0_f32.min(max_w);
+                let win_title = format!("Update to PLC ({})", target_mcu);
 
-                    dialog_style::draw_dialog_header(
-                        ui,
-                        palette,
-                        DialogAccent::Orange,
-                        "TRANSFER",
-                        &win_title,
-                        Some("Compile Ladder, Transfer over 7E1, Verify Readback & Control RUN/STOP"),
-                    );
+                Window::new(&win_title)
+                    .id(egui::Id::unique("update_to_plc_window"))
+                    .title_bar(false)
+                    .order(egui::Order::Foreground)
+                    .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Orange))
+                    .min_width(target_w)
+                    .default_width(target_w)
+                    .max_width(max_w)
+                    .resizable(true)
+                    .collapsible(false)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                    .show(ui.ctx(), |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
 
-                    // 1. Compact Connection Bar
-                    dialog_style::dialog_section_card(ui, palette, None, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            let status_color = if port_exists {
-                                palette.accent_ok
-                            } else {
-                                palette.accent_danger
-                            };
-                            let (dot_rect, _) = ui.allocate_exact_size(
-                                egui::vec2(8.0, 8.0),
-                                egui::Sense::hover(),
-                            );
-                            ui.painter()
-                                .circle_filled(dot_rect.center(), 3.0, status_color);
-                            ui.label(
-                                RichText::new(if port_exists { "Connected" } else { "Offline" })
-                                    .color(status_color)
-                                    .strong()
-                                    .size(11.5),
-                            );
+                        if dialog_style::draw_dialog_header_closable(
+                            ui,
+                            palette,
+                            DialogAccent::Orange,
+                            "TRANSFER",
+                            &win_title,
+                            Some("Compile Ladder, Transfer over 7E1, Verify Readback & Control RUN/STOP"),
+                        ) && self.plc_transfer.is_none()
+                        {
+                            close_update_plc = true;
+                        }
+
+                        // 1. Compact Connection Bar
+                        dialog_style::dialog_section_card(ui, palette, None, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                let (status_color, status_label, status_tip) = if plc_is_connected {
+                                    (
+                                        palette.accent_ok,
+                                        "Connected",
+                                        "Active PLC serial session established",
+                                    )
+                                } else if port_exists {
+                                    (
+                                        palette.accent_warn,
+                                        "Port Ready",
+                                        "Serial port detected, but no active PLC session — transfer will open port on demand",
+                                    )
+                                } else {
+                                    (
+                                        palette.accent_danger,
+                                        "Offline",
+                                        "No matching serial port found",
+                                    )
+                                };
+                                let (dot_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(8.0, 8.0),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter()
+                                    .circle_filled(dot_rect.center(), 3.0, status_color);
+                                ui.label(
+                                    RichText::new(status_label)
+                                        .color(status_color)
+                                        .strong()
+                                        .size(11.5),
+                                )
+                                .on_hover_text(status_tip);
                             ui.separator();
 
                             ui.label(
@@ -4449,8 +5719,112 @@ impl eframe::App for CanvasApp {
                         });
                     });
 
+                    // 4c. Retained Pre-Write PLC Backup Card
+                    if let Some(backup) = self.plc_conn.last_backup().cloned() {
+                        let restore_busy = self.plc_conn.is_restore_in_progress();
+                        let backup_transfer_busy = self.plc_transfer.is_some() || restore_busy;
+                        dialog_style::dialog_section_card(
+                            ui,
+                            palette,
+                            Some("Last Pre-Write PLC Backup"),
+                            |ui| {
+                                let model_suffix = backup
+                                    .model_id
+                                    .as_deref()
+                                    .map(|m| format!(" · Model {}", m))
+                                    .unwrap_or_default();
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} bytes @ 0x{:04X} · Checksum 0x{:04X}{}",
+                                        backup.bytes.len(),
+                                        backup.start_addr,
+                                        backup.checksum,
+                                        model_suffix
+                                    ))
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(palette.rung_text_dim),
+                                );
+                                if restore_busy {
+                                    let (stage, frac) = self
+                                        .plc_conn
+                                        .restore_progress()
+                                        .unwrap_or(("Restoring backup...", 0.2));
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new(stage)
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(palette.text_primary),
+                                    );
+                                    ui.add(
+                                        egui::ProgressBar::new(frac.clamp(0.0, 1.0))
+                                            .show_percentage()
+                                            .animate(true),
+                                    );
+                                }
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add(dialog_style::secondary_button(
+                                            "Save .fxbin",
+                                            palette,
+                                            88.0,
+                                        ))
+                                        .on_hover_text(
+                                            "Save raw pre-write PLC machine code bytes to a .fxbin file",
+                                        )
+                                        .clicked()
+                                    {
+                                        save_backup_fxbin = true;
+                                    }
+                                    if ui
+                                        .add(dialog_style::secondary_button(
+                                            "Save .il",
+                                            palette,
+                                            76.0,
+                                        ))
+                                        .on_hover_text(
+                                            "Decompile and save pre-write PLC backup as a re-importable .il file",
+                                        )
+                                        .clicked()
+                                    {
+                                        save_backup_il = true;
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let restore_lbl = if restore_busy {
+                                                "Restoring..."
+                                            } else {
+                                                "Restore to PLC"
+                                            };
+                                            if ui
+                                                .add_enabled(
+                                                    !backup_transfer_busy,
+                                                    dialog_style::danger_outline_button(
+                                                        restore_lbl,
+                                                        palette,
+                                                        118.0,
+                                                    ),
+                                                )
+                                                .on_hover_text(
+                                                    "Write this pre-write backup back to the PLC and verify readback",
+                                                )
+                                                .clicked()
+                                            {
+                                                trigger_restore_backup = true;
+                                            }
+                                        },
+                                    );
+                                });
+                            },
+                        );
+                    }
+
                     // 5. Action Bar
-                    let transfer_busy = self.plc_transfer.is_some();
+                    let transfer_busy =
+                        self.plc_transfer.is_some() || self.plc_conn.is_restore_in_progress();
                     ui.separator();
                     ui.horizontal(|ui| {
                         if ui
@@ -4557,8 +5931,19 @@ impl eframe::App for CanvasApp {
                     });
                 });
 
+            }
+
             if open_plc_param {
                 self.open_plc_parameter_dialog();
+            }
+            if save_backup_fxbin {
+                self.save_last_backup_fxbin_dialog();
+            }
+            if save_backup_il {
+                self.save_last_backup_il_dialog();
+            }
+            if trigger_restore_backup {
+                self.execute_restore_last_backup(false);
             }
             if let Some(cmd) = trigger_cmd {
                 self.transmit_bytecode_to_plc(cmd);
@@ -4566,7 +5951,7 @@ impl eframe::App for CanvasApp {
             if settings_changed {
                 self.save_settings();
             }
-            if !open_update_plc || close_update_plc {
+            if close_update_plc {
                 self.show_update_plc = false;
             }
         }
@@ -4584,6 +5969,7 @@ impl eframe::App for CanvasApp {
             let mut cancel = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
 
             Window::new("PLC Mode Warning — Confirm STOP & Write")
+                .title_bar(false)
                 .order(egui::Order::Foreground)
                 .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Red))
                 .collapsible(false)
@@ -4593,7 +5979,7 @@ impl eframe::App for CanvasApp {
                 .show(ui.ctx(), |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 10.0);
 
-                    dialog_style::draw_dialog_header(
+                    if dialog_style::draw_dialog_header_closable(
                         ui,
                         palette,
                         DialogAccent::Red,
@@ -4604,7 +5990,9 @@ impl eframe::App for CanvasApp {
                             self.plc_target().display_label(),
                             mode_label
                         )),
-                    );
+                    ) {
+                        cancel = true;
+                    }
 
                     dialog_style::dialog_status_banner(
                         ui,
@@ -4659,6 +6047,155 @@ impl eframe::App for CanvasApp {
         // PLC Diagnostics (D8004 / D8060–D8067) Modal
         crate::panels::plc_diagnostics_dialog::render(&ui.ctx().clone(), self);
 
+        // Verify / Compare Program with PLC Modal
+        if self.show_plc_verify {
+            self.plc_verify_state.fallback_config = Some(self.plc_connection_config());
+            let target = self.plc_target();
+            crate::panels::plc_verify_dialog::render_plc_verify_dialog(
+                &ui.ctx().clone(),
+                &mut self.show_plc_verify,
+                &mut self.plc_verify_state,
+                &self.doc,
+                &mut self.plc_conn,
+                target,
+                &palette,
+            );
+        }
+
+        // Global Symbol & I/O Table Manager Modal
+        if self.show_symbol_table {
+            let is_edit_mode = self.work_mode == WorkMode::Edit;
+            if let Some((kind, msg)) = crate::panels::symbol_table_dialog::render_symbol_table_dialog(
+                &ui.ctx().clone(),
+                &mut self.show_symbol_table,
+                &mut self.symbol_table_state,
+                &mut self.doc,
+                &palette,
+                is_edit_mode,
+            ) {
+                self.canvas.show_toast(kind, msg, self.last_ui_time);
+            }
+        }
+
+        // Device Memory Batch Monitor Modal (Word Grid / Bit Matrix / Modbus RTU Slave)
+        if self.show_device_monitor {
+            let is_sim_mode = self.work_mode == WorkMode::Simulator;
+            let is_online_mode = self.work_mode == WorkMode::OnlineDebug;
+            match crate::panels::device_monitor_dialog::render_device_monitor_dialog(
+                &ui.ctx().clone(),
+                &mut self.show_device_monitor,
+                &mut self.device_monitor_state,
+                &mut self.doc,
+                is_sim_mode,
+                is_online_mode,
+                &palette,
+            ) {
+                crate::panels::device_monitor_dialog::DeviceMonitorAction::None => {}
+                crate::panels::device_monitor_dialog::DeviceMonitorAction::OnlineForceBit(
+                    addr,
+                    state,
+                ) => {
+                    self.online_force_bit(&addr, state);
+                }
+                crate::panels::device_monitor_dialog::DeviceMonitorAction::OnlineWriteWord(
+                    addr,
+                    val,
+                ) => {
+                    let clamped = val.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                    self.online_write_word(&addr, clamped);
+                }
+                crate::panels::device_monitor_dialog::DeviceMonitorAction::OnlineWriteDword {
+                    lo_addr,
+                    hi_addr,
+                    lo,
+                    hi,
+                    value,
+                } => {
+                    self.online_write_dword(&lo_addr, &hi_addr, lo, hi, value);
+                }
+                crate::panels::device_monitor_dialog::DeviceMonitorAction::Toast(kind, msg) => {
+                    self.canvas.show_toast(kind, msg, self.last_ui_time);
+                }
+            }
+        }
+
+        // Confirm STOP & Restore Pre-Write PLC Backup Modal
+        if let Some(mode_label) = self.confirm_restore_backup_while_running.clone() {
+            let mut proceed = false;
+            let mut cancel = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
+
+            Window::new("PLC Mode Warning — Confirm STOP & Restore Backup")
+                .title_bar(false)
+                .order(egui::Order::Foreground)
+                .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Red))
+                .collapsible(false)
+                .resizable(false)
+                .default_width(450.0)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ui.ctx(), |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 10.0);
+
+                    if dialog_style::draw_dialog_header_closable(
+                        ui,
+                        palette,
+                        DialogAccent::Red,
+                        "STOP & RESTORE",
+                        "PLC Mode Warning",
+                        Some(&format!(
+                            "{} is currently in {} mode (not STOP)",
+                            self.plc_target().display_label(),
+                            mode_label
+                        )),
+                    ) {
+                        cancel = true;
+                    }
+
+                    dialog_style::dialog_status_banner(
+                        ui,
+                        palette,
+                        DialogAccent::Orange,
+                        "Physical Outputs Will Turn OFF During Backup Restore",
+                        Some(
+                            "To restore the pre-write PLC backup safely, FXLadder Studio will STOP the PLC first (turning OFF all physical outputs Y0–Y17 during transfer), write and verify the backup program, and then restart RUN.",
+                        ),
+                    );
+
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let stop_restore_btn = dialog_style::primary_button(
+                                "Stop PLC & Restore Backup",
+                                palette,
+                                DialogAccent::Red,
+                                192.0,
+                            );
+                            if ui.add(stop_restore_btn).clicked() {
+                                proceed = true;
+                            }
+
+                            if ui
+                                .add(dialog_style::secondary_button("Cancel", palette, 80.0))
+                                .clicked()
+                            {
+                                cancel = true;
+                            }
+                        });
+                    });
+                });
+
+            if proceed {
+                self.confirm_restore_backup_while_running = None;
+                self.execute_restore_last_backup(true);
+            } else if cancel {
+                self.confirm_restore_backup_while_running = None;
+                self.update_plc_is_error = false;
+                self.update_plc_status = format!(
+                    "Backup restore cancelled — PLC remains in {}",
+                    mode_label
+                );
+            }
+        }
+
         // Live Timing Chart / Signal Waveform Monitor
         crate::panels::timing_chart::render(&ui.ctx().clone(), self);
 
@@ -4673,6 +6210,7 @@ impl eframe::App for CanvasApp {
             let mut cancel = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
 
             Window::new("PLC Mode Warning — Confirm STOP & Write Parameter")
+                .title_bar(false)
                 .order(egui::Order::Foreground)
                 .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Red))
                 .collapsible(false)
@@ -4682,7 +6220,7 @@ impl eframe::App for CanvasApp {
                 .show(ui.ctx(), |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 10.0);
 
-                    dialog_style::draw_dialog_header(
+                    if dialog_style::draw_dialog_header_closable(
                         ui,
                         palette,
                         DialogAccent::Red,
@@ -4693,7 +6231,9 @@ impl eframe::App for CanvasApp {
                             self.plc_target().display_label(),
                             mode_label
                         )),
-                    );
+                    ) {
+                        cancel = true;
+                    }
 
                     dialog_style::dialog_status_banner(
                         ui,
@@ -4903,6 +6443,8 @@ mod tests {
                             custom_mappings: Vec::new(),
                             ..crate::modbus_tcp::FactoryIoConfig::default()
                         },
+                        io_input_count: 14,
+                        io_output_count: 10,
                     };
                     let json = serde_json::to_string_pretty(&settings).unwrap();
                     let loaded: AppSettings = serde_json::from_str(&json).unwrap();
@@ -4923,6 +6465,8 @@ mod tests {
                     assert_eq!(loaded.show_right_panel, settings.show_right_panel);
                     assert_eq!(loaded.mouse_wheel_mode, mouse_wheel_mode);
                     assert_eq!(loaded.factory_io, settings.factory_io);
+                    assert_eq!(loaded.io_input_count, 14);
+                    assert_eq!(loaded.io_output_count, 10);
                 }
             }
         }
@@ -5071,10 +6615,14 @@ mod tests {
         assert!(app.pending_action.is_none());
         assert!(!app.doc.is_dirty);
 
-        // 4. Dirty: request_import_il and request_upload_from_plc set PendingAction
+        // 4. Dirty: request_import_il, request_import_gxw, and request_upload_from_plc set PendingAction
         app.doc.is_dirty = true;
         app.request_import_il();
         assert_eq!(app.pending_action, Some(PendingAction::ImportIl));
+        app.pending_action = None;
+
+        app.request_import_gxw();
+        assert_eq!(app.pending_action, Some(PendingAction::ImportGxw));
         app.pending_action = None;
 
         app.request_upload_from_plc();
@@ -5523,8 +7071,8 @@ mod tests {
         // Execute New Program
         app.new_program();
 
-        // Verify all previous state is cleared (only fresh FX default I/O symbols remain)
-        assert_eq!(app.doc.program.symbols.records.len(), 40);
+        // Verify all previous state is cleared (only fresh FX default I/O symbols remain: 8 In + 8 Out)
+        assert_eq!(app.doc.program.symbols.records.len(), 16);
         assert_eq!(app.doc.program.symbols.get_symbol("X0"), Some("X0"));
         assert_eq!(app.doc.program.symbols.get_symbol("Y0"), Some("Y0"));
         assert!(app.doc.simulator.forced_bits.is_empty());
@@ -5555,6 +7103,8 @@ mod tests {
     #[test]
     fn test_sync_doc_io_mappings_defaults_fx() {
         let mut app = CanvasApp::default();
+        app.io_input_count = 8;
+        app.io_output_count = 8;
         app.new_program();
 
         let inputs: Vec<_> = app
@@ -5572,8 +7122,8 @@ mod tests {
             .filter(|m| !m.is_input)
             .collect();
 
-        assert_eq!(inputs.len(), 24);
-        assert_eq!(outputs.len(), 16);
+        assert_eq!(inputs.len(), 8);
+        assert_eq!(outputs.len(), 8);
 
         for (i, io) in inputs.iter().enumerate() {
             let expected = format!("X{:o}", i);
@@ -5609,6 +7159,8 @@ END
         std::fs::write(&tmp_path, il_content).expect("write temp .il file");
 
         let mut app = CanvasApp::default();
+        app.io_input_count = 8;
+        app.io_output_count = 8;
         app.doc.is_dirty = true;
         let res = app.open_path(&tmp_path);
         let _ = std::fs::remove_file(&tmp_path);
@@ -5630,12 +7182,12 @@ END
             .filter(|m| !m.is_input)
             .collect();
 
-        assert_eq!(inputs.len(), 24);
-        assert_eq!(outputs.len(), 16);
+        assert_eq!(inputs.len(), 8);
+        assert_eq!(outputs.len(), 8);
 
         let x0 = inputs.iter().find(|m| m.plc_address == "X0").expect("X0 exists");
         assert_eq!(x0.symbol, "START_PB");
-        for i in 1..24 {
+        for i in 1..8 {
             let expected = format!("X{:o}", i);
             let port = inputs
                 .iter()
@@ -5646,7 +7198,7 @@ END
 
         let y0 = outputs.iter().find(|m| m.plc_address == "Y0").expect("Y0 exists");
         assert_eq!(y0.symbol, "MOTOR_RUN");
-        for i in 1..16 {
+        for i in 1..8 {
             let expected = format!("Y{:o}", i);
             let port = outputs
                 .iter()
@@ -5654,6 +7206,191 @@ END
                 .unwrap_or_else(|| panic!("missing {}", expected));
             assert_eq!(port.symbol, expected);
         }
+    }
+
+    #[test]
+    fn test_resize_io_counts_preserves_symbols_and_octal_order() {
+        let mut app = CanvasApp::default();
+        app.io_input_count = 8;
+        app.io_output_count = 8;
+        app.new_program();
+
+        // Assign custom symbols to X0, X3, Y0
+        for m in &mut app.doc.program.io_mappings {
+            if m.plc_address == "X0" {
+                m.symbol = "START_BTN".to_string();
+            } else if m.plc_address == "X3" {
+                m.symbol = "LIMIT_SW".to_string();
+            } else if m.plc_address == "Y0" {
+                m.symbol = "MAIN_MOTOR".to_string();
+            }
+        }
+
+        // Expand to FX-24MT (14 / 10): octal X0..X7, X10..X15 and Y0..Y7, Y10..Y11
+        app.set_io_counts(14, 10);
+        assert_eq!(app.io_input_count, 14);
+        assert_eq!(app.io_output_count, 10);
+        assert_eq!(app.doc.program.io_config_counts, Some((14, 10)));
+        assert!(app.doc.is_dirty);
+
+        let inputs: Vec<_> = app
+            .doc
+            .program
+            .io_mappings
+            .iter()
+            .filter(|m| m.is_input)
+            .collect();
+        let outputs: Vec<_> = app
+            .doc
+            .program
+            .io_mappings
+            .iter()
+            .filter(|m| !m.is_input)
+            .collect();
+        assert_eq!(inputs.len(), 14);
+        assert_eq!(outputs.len(), 10);
+        assert_eq!(inputs[0].symbol, "START_BTN");
+        assert_eq!(inputs[3].symbol, "LIMIT_SW");
+        assert_eq!(inputs[8].plc_address, "X10");
+        assert_eq!(inputs[13].plc_address, "X15");
+        assert_eq!(outputs[0].symbol, "MAIN_MOTOR");
+        assert_eq!(outputs[8].plc_address, "Y10");
+        assert_eq!(outputs[9].plc_address, "Y11");
+
+        // Shrink to 4 / 2: preserves X0..X3 and Y0..Y1 including custom symbols
+        app.set_io_counts(4, 2);
+        assert_eq!(app.doc.program.io_config_counts, Some((4, 2)));
+        let inputs: Vec<_> = app
+            .doc
+            .program
+            .io_mappings
+            .iter()
+            .filter(|m| m.is_input)
+            .collect();
+        let outputs: Vec<_> = app
+            .doc
+            .program
+            .io_mappings
+            .iter()
+            .filter(|m| !m.is_input)
+            .collect();
+        assert_eq!(inputs.len(), 4);
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(inputs[0].symbol, "START_BTN");
+        assert_eq!(inputs[3].symbol, "LIMIT_SW");
+        assert_eq!(outputs[0].symbol, "MAIN_MOTOR");
+
+        // Clamping when switching FX3U (200/200) -> FX1N (max 128/128)
+        app.set_io_counts(200, 200);
+        assert_eq!(app.io_input_count, 200);
+        assert_eq!(app.io_output_count, 200);
+        app.set_plc_target(PlcTarget::Fx1n);
+        assert_eq!(app.io_input_count, 128);
+        assert_eq!(app.io_output_count, 128);
+        assert_eq!(app.doc.program.io_config_counts, Some((128, 128)));
+        assert_eq!(
+            app.doc.program.io_mappings.iter().filter(|m| m.is_input).count(),
+            128
+        );
+        assert_eq!(
+            app.doc.program.io_mappings.iter().filter(|m| !m.is_input).count(),
+            128
+        );
+    }
+
+    #[test]
+    fn test_open_path_il_preserves_explicit_io_counts() {
+        let mut src_app = CanvasApp::default();
+        src_app.io_input_count = 8;
+        src_app.io_output_count = 8;
+        src_app.new_program();
+        src_app.set_io_counts(14, 10);
+        if let Some(x0) = src_app
+            .doc
+            .program
+            .io_mappings
+            .iter_mut()
+            .find(|m| m.plc_address == "X0")
+        {
+            x0.symbol = "SENSOR_A".to_string();
+        }
+        let il_14_10 = src_app.doc.export_to_il_str();
+
+        // Also test smaller-than-default explicit count (4 / 2)
+        src_app.set_io_counts(4, 2);
+        let il_4_2 = src_app.doc.export_to_il_str();
+
+        let tmp_14 = std::env::temp_dir().join(format!(
+            "fxladder_test_explicit_io_14_10_{}.il",
+            std::process::id()
+        ));
+        let tmp_4 = std::env::temp_dir().join(format!(
+            "fxladder_test_explicit_io_4_2_{}.il",
+            std::process::id()
+        ));
+        std::fs::write(&tmp_14, il_14_10).expect("write 14/10 il");
+        std::fs::write(&tmp_4, il_4_2).expect("write 4/2 il");
+
+        // Fresh app with default 8/8 opens both files and must honor each file's exact counts
+        let mut dst_app = CanvasApp::default();
+        dst_app.io_input_count = 8;
+        dst_app.io_output_count = 8;
+
+        let r1 = dst_app.open_path(&tmp_14);
+        let _ = std::fs::remove_file(&tmp_14);
+        assert!(r1.is_ok(), "open_path 14/10 failed: {:?}", r1.err());
+        assert_eq!(dst_app.doc.program.io_config_counts, Some((14, 10)));
+        assert_eq!(
+            dst_app.doc.program.io_mappings.iter().filter(|m| m.is_input).count(),
+            14
+        );
+        assert_eq!(
+            dst_app.doc.program.io_mappings.iter().filter(|m| !m.is_input).count(),
+            10
+        );
+        let x0 = dst_app
+            .doc
+            .program
+            .io_mappings
+            .iter()
+            .find(|m| m.plc_address == "X0")
+            .expect("X0 exists");
+        assert_eq!(x0.symbol, "SENSOR_A");
+
+        let r2 = dst_app.open_path(&tmp_4);
+        let _ = std::fs::remove_file(&tmp_4);
+        assert!(r2.is_ok(), "open_path 4/2 failed: {:?}", r2.err());
+        assert_eq!(dst_app.doc.program.io_config_counts, Some((4, 2)));
+        assert_eq!(
+            dst_app.doc.program.io_mappings.iter().filter(|m| m.is_input).count(),
+            4
+        );
+        assert_eq!(
+            dst_app.doc.program.io_mappings.iter().filter(|m| !m.is_input).count(),
+            2
+        );
+    }
+
+    #[test]
+    fn test_app_settings_io_counts_default_and_serde() {
+        let def = AppSettings::default();
+        assert_eq!(def.io_input_count, 8);
+        assert_eq!(def.io_output_count, 8);
+
+        // Legacy JSON missing io_input_count / io_output_count defaults to 8 / 8
+        let legacy_json = r#"{ "theme": "Industrial" }"#;
+        let loaded_legacy: AppSettings = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(loaded_legacy.io_input_count, 8);
+        assert_eq!(loaded_legacy.io_output_count, 8);
+
+        // Custom counts round-trip cleanly
+        let mut custom = AppSettings::default();
+        custom.io_input_count = 24;
+        custom.io_output_count = 16;
+        let json = serde_json::to_string(&custom).unwrap();
+        let loaded: AppSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.io_input_count, 24);
+        assert_eq!(loaded.io_output_count, 16);
     }
 
     #[test]
@@ -5750,5 +7487,25 @@ END
 
         // Restore original user config preference
         app.set_plc_target(orig_target);
+    }
+
+    #[test]
+    fn test_open_path_gxw_loads_21_rungs_and_preserves_none_file_path() {
+        let mut app = CanvasApp::default();
+        app.doc.file_path = Some("/tmp/previous_project.il".to_string());
+        app.doc.is_dirty = true;
+
+        let gxw_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/Car_Count_loop.gxw");
+        let res = app.open_path(&gxw_path);
+        assert!(res.is_ok(), "open_path(.gxw) failed: {:?}", res.err());
+
+        assert_eq!(app.doc.program.rungs.len(), 21);
+        assert_eq!(app.doc.program.hardware, FX3U_HARDWARE_NAME);
+        assert!(
+            app.doc.file_path.is_none(),
+            "Opening .gxw must leave file_path = None so Ctrl+S cannot overwrite binary .gxw"
+        );
+        assert!(!app.doc.is_dirty);
     }
 }

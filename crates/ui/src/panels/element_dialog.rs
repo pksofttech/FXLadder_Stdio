@@ -68,9 +68,12 @@ impl ElementConfigModal {
             i.key_pressed(egui::Key::Enter) && (i.modifiers.command || i.modifiers.ctrl)
         });
 
-        let title = format!("Configure {}", self.draft.element_type.display_name());
+        let title = if self.draft.is_inline_compare() {
+            "Configure Contact Compare (LD/AND/OR)".to_string()
+        } else {
+            format!("Configure {}", self.draft.element_type.display_name())
+        };
 
-        let mut open_flag = self.is_open;
         let max_w = (screen_rect.width() - 32.0).max(460.0);
         let target_w = 520.0_f32.min(max_w);
         let max_h = (screen_rect.height() - 24.0).max(480.0);
@@ -78,8 +81,9 @@ impl ElementConfigModal {
         let needs_vscroll = screen_rect.height() < 560.0;
 
         Window::new(&title)
+            .id(egui::Id::unique("element_config_modal_window"))
+            .title_bar(false)
             .order(egui::Order::Foreground)
-            .open(&mut open_flag)
             .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Blue))
             .collapsible(false)
             .resizable(true)
@@ -93,14 +97,16 @@ impl ElementConfigModal {
                 ui.set_min_width(target_w - 28.0);
 
                 // --- 0. Industrial HMI Header ---
-                dialog_style::draw_dialog_header(
+                if dialog_style::draw_dialog_header_closable(
                     ui,
                     palette,
                     DialogAccent::Blue,
                     "ELEMENT",
                     &title,
                     Some("Mitsubishi FX1N / FX3U Ladder Instruction & Symbol Mapping"),
-                );
+                ) {
+                    cancel_clicked = true;
+                }
 
                 ui.add_space(8.0);
 
@@ -120,38 +126,82 @@ impl ElementConfigModal {
                         .show(ui, |ui| {
                             ui.label(RichText::new("FX Address").color(palette.rung_text_dim));
                             ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 5.0;
                                 let resp = ui.add(
                                     egui::TextEdit::singleline(&mut self.draft.name)
                                         .font(egui::TextStyle::Monospace)
                                         .hint_text("X0–X377, Y0–Y377, M0–M7679, M8013, T0, C0, D0")
-                                        .desired_width(170.0),
+                                        .desired_width(136.0),
                                 );
                                 if resp.changed() {
                                     self.draft.name = self.draft.name.to_ascii_uppercase();
                                     // Auto-resolve symbol from Special Register table or Global Symbol Table
-                                    if self.draft.element_type != TypeTag::FxFunc {
-                                        if let Some(sr) =
-                                            fxladder_core::lookup_special_register(&self.draft.name)
-                                        {
-                                            self.draft.symbol = sr.tag.to_string();
-                                        } else if let Some(sym) =
-                                            doc.resolve_symbol_for_address(&self.draft.name)
-                                        {
-                                            if !sym.is_empty() {
-                                                self.draft.symbol = sym;
-                                            }
-                                        } else if fxladder_core::FX_SPECIAL_REGISTERS
+                                    if self.draft.element_type == TypeTag::FxFunc {
+                                        sync_fx_primary_arg_from_name(&mut self.draft);
+                                    } else if let Some(sr) =
+                                        fxladder_core::lookup_special_register(&self.draft.name)
+                                    {
+                                        self.draft.symbol = sr.tag.to_string();
+                                    } else if let Some(sym) =
+                                        doc.resolve_symbol_for_address(&self.draft.name)
+                                    {
+                                        if !sym.is_empty() {
+                                            self.draft.symbol = sym;
+                                        }
+                                    } else if fxladder_core::FX_SPECIAL_REGISTERS
+                                        .iter()
+                                        .any(|s| s.tag == self.draft.symbol)
+                                    {
+                                        self.draft.symbol.clear();
+                                    }
+                                }
+
+                                let next_free_btn = egui::Button::new(
+                                    RichText::new("Next Free")
+                                        .small()
+                                        .strong()
+                                        .color(palette.accent_ok),
+                                )
+                                .fill(palette.pill_bg)
+                                .stroke(Stroke::new(1.0, palette.accent_ok.gamma_multiply(0.55)))
+                                .corner_radius(CornerRadius::same(4));
+                                if ui
+                                    .add(next_free_btn)
+                                    .on_hover_text("Suggest next unused address (avoids double-coil)")
+                                    .clicked()
+                                {
+                                    let prev_name = self.draft.name.clone();
+                                    let prefix = infer_suggest_prefix(&self.draft);
+                                    let suggested = doc.suggest_next_unused_address(prefix);
+                                    self.draft.name = suggested;
+                                    if self.draft.element_type == TypeTag::FxFunc {
+                                        sync_fx_primary_arg_from_name(&mut self.draft);
+                                    } else if let Some(sr) =
+                                        fxladder_core::lookup_special_register(&self.draft.name)
+                                    {
+                                        self.draft.symbol = sr.tag.to_string();
+                                    } else if let Some(sym) =
+                                        doc.resolve_symbol_for_address(&self.draft.name)
+                                    {
+                                        if !sym.is_empty() {
+                                            self.draft.symbol = sym;
+                                        }
+                                    } else if self.draft.symbol.eq_ignore_ascii_case(&prev_name)
+                                        || fxladder_core::FX_SPECIAL_REGISTERS
                                             .iter()
                                             .any(|s| s.tag == self.draft.symbol)
-                                        {
-                                            self.draft.symbol.clear();
-                                        }
+                                        || doc
+                                            .program
+                                            .symbols
+                                            .is_symbol_taken_by_other(&self.draft.symbol, &self.draft.name)
+                                    {
+                                        self.draft.symbol.clear();
                                     }
                                 }
 
                                 // Inline picker for existing FX3U elements and I/O mappings
                                 let existing_iec = doc.program.collect_all_iec_elements();
-                                let combo_w = (ui.available_width() - 4.0).max(140.0);
+                                let combo_w = (ui.available_width() - 4.0).max(100.0);
                                 egui::ComboBox::from_id_salt("existing_tag_picker")
                                     .selected_text("Pick...")
                                     .width(combo_w)
@@ -165,7 +215,11 @@ impl ElementConfigModal {
                                                 .clicked()
                                             {
                                                 self.draft.name = raw.clone();
-                                                self.draft.symbol = sym.clone();
+                                                if self.draft.element_type == TypeTag::FxFunc {
+                                                    sync_fx_primary_arg_from_name(&mut self.draft);
+                                                } else {
+                                                    self.draft.symbol = sym.clone();
+                                                }
                                             }
                                         }
                                         for io in &doc.program.io_mappings {
@@ -181,7 +235,11 @@ impl ElementConfigModal {
                                                 .clicked()
                                             {
                                                 self.draft.name = fx_addr.clone();
-                                                self.draft.symbol = io.symbol.clone();
+                                                if self.draft.element_type == TypeTag::FxFunc {
+                                                    sync_fx_primary_arg_from_name(&mut self.draft);
+                                                } else {
+                                                    self.draft.symbol = io.symbol.clone();
+                                                }
                                             }
                                         }
                                     });
@@ -237,6 +295,25 @@ impl ElementConfigModal {
                                                         .strong()
                                                         .color(palette.text_primary),
                                                 );
+                                            } else if self.draft.is_inline_compare() {
+                                                let cmp_label = self
+                                                    .draft
+                                                    .fx_func
+                                                    .as_ref()
+                                                    .map(|f| f.op.display_label())
+                                                    .unwrap_or(self.draft.symbol.as_str());
+                                                ui.label(
+                                                    RichText::new("CMP")
+                                                        .small()
+                                                        .strong()
+                                                        .color(palette.accent_ok),
+                                                );
+                                                ui.label(
+                                                    RichText::new(cmp_label)
+                                                        .monospace()
+                                                        .strong()
+                                                        .color(palette.text_primary),
+                                                );
                                             } else {
                                                 let mnemonic = self
                                                     .draft
@@ -272,6 +349,10 @@ impl ElementConfigModal {
                                         .collect::<Vec<_>>()
                                         .join("\n\n");
                                     resp.on_hover_text(hover);
+                                } else if self.draft.is_inline_compare() {
+                                    resp.on_hover_text(
+                                        "Contact compare automatically compiles as LD, AND, or OR depending on its position in the rung.",
+                                    );
                                 } else {
                                     resp.on_hover_text(
                                         "Instruction mnemonic is fixed by the selected FX3U function.",
@@ -602,25 +683,60 @@ impl ElementConfigModal {
                         }
 
                         TypeTag::FxFunc => {
-                            let fx = self.draft.fx_func.get_or_insert_with(|| {
-                                fxladder_core::FxFuncParams::new(fxladder_core::FxFuncOp::Mov)
-                            });
-                            let cur_op = fx.op;
+                            let cur_op = self
+                                .draft
+                                .fx_func
+                                .get_or_insert_with(|| {
+                                    fxladder_core::FxFuncParams::new(fxladder_core::FxFuncOp::Mov)
+                                })
+                                .op;
                             let mut chosen_op = cur_op;
+                            if cur_op.is_inline_compare() {
+                                let cmp_ops = [
+                                    fxladder_core::FxFuncOp::CmpEq,
+                                    fxladder_core::FxFuncOp::CmpGt,
+                                    fxladder_core::FxFuncOp::CmpLt,
+                                    fxladder_core::FxFuncOp::CmpNe,
+                                    fxladder_core::FxFuncOp::CmpLe,
+                                    fxladder_core::FxFuncOp::CmpGe,
+                                ];
+                                let pill_w = ((ui.available_width() - 30.0) / 6.0).max(48.0);
+                                egui::Grid::new("inline_cmp_op_pills_grid")
+                                    .num_columns(6)
+                                    .spacing([6.0, 6.0])
+                                    .show(ui, |ui| {
+                                        for op in cmp_ops {
+                                            let sym =
+                                                op.inline_compare_symbol().unwrap_or(op.mnemonic());
+                                            segmented_mode_pill(
+                                                ui,
+                                                pill_w,
+                                                None,
+                                                sym,
+                                                op.description(),
+                                                chosen_op == op,
+                                                palette,
+                                                || chosen_op = op,
+                                            );
+                                        }
+                                        ui.end_row();
+                                    });
+                                ui.add_space(6.0);
+                            }
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("Instruction:").strong().size(11.5));
                                 egui::ComboBox::from_id_salt("elem_dlg_fx_func_op")
                                     .width(260.0)
                                     .selected_text(format!(
                                         "{} — {}",
-                                        cur_op.mnemonic(),
+                                        cur_op.display_label(),
                                         cur_op.description()
                                     ))
                                     .show_ui(ui, |ui| {
                                         for op in fxladder_core::FxFuncOp::ALL {
                                             let lbl = format!(
                                                 "{} — {}",
-                                                op.mnemonic(),
+                                                op.display_label(),
                                                 op.description()
                                             );
                                             if ui.selectable_label(chosen_op == op, lbl).clicked() {
@@ -630,20 +746,12 @@ impl ElementConfigModal {
                                     });
                             });
                             if chosen_op != cur_op {
-                                fx.op = chosen_op;
-                                let defs = chosen_op.default_args();
-                                fx.args = [
-                                    defs[0].to_string(),
-                                    defs[1].to_string(),
-                                    defs[2].to_string(),
-                                    defs[3].to_string(),
-                                    defs[4].to_string(),
-                                ];
-                                let dest = fx.primary_dest().to_string();
-                                self.draft.name = dest.clone();
-                                self.draft.target_reg = dest;
-                                self.draft.symbol = chosen_op.mnemonic().to_string();
+                                apply_fx_op_change(&mut self.draft, chosen_op);
                             }
+
+                            let fx = self.draft.fx_func.get_or_insert_with(|| {
+                                fxladder_core::FxFuncParams::new(fxladder_core::FxFuncOp::Mov)
+                            });
 
                             ui.add_space(6.0);
                             let labels = fx.op.operand_labels();
@@ -845,7 +953,7 @@ impl ElementConfigModal {
             apply_clicked = true;
         }
 
-        if !open_flag || cancel_clicked {
+        if cancel_clicked {
             self.is_open = false;
         } else if delete_clicked {
             doc.selected_element_id = Some(self.target_id);
@@ -1048,7 +1156,11 @@ impl ElementConfigModal {
             let active_style = self.draft.coil_style.unwrap_or(global_coil_style);
             let is_memory = self.draft.name.trim_start_matches('%').starts_with('M');
             let stroke_col = if is_memory {
-                Color32::from_rgb(190, 130, 255)
+                if palette.is_light() {
+                    Color32::from_rgb(126, 34, 206)
+                } else {
+                    Color32::from_rgb(192, 132, 252)
+                }
             } else {
                 palette.accent_heading
             };
@@ -1174,7 +1286,7 @@ impl ElementConfigModal {
                     p.circle_filled(c, lamp_r, palette.card_bg);
                     p.circle_stroke(c, lamp_r, Stroke::new(2.0, stroke_col));
 
-                    let d = lamp_r * 0.7071;
+                    let d = lamp_r * std::f32::consts::FRAC_1_SQRT_2;
                     p.line_segment([pos2(c.x - d, c.y - d), pos2(c.x + d, c.y + d)], Stroke::new(1.6, stroke_col));
                     p.line_segment([pos2(c.x - d, c.y + d), pos2(c.x + d, c.y - d)], Stroke::new(1.6, stroke_col));
 
@@ -1224,11 +1336,20 @@ impl ElementConfigModal {
             FontId::monospace(13.0),
             palette.accent_warn,
         );
-        if !self.draft.symbol.trim().is_empty() {
+        let display_sym = if self.draft.is_inline_compare() {
+            self.draft
+                .fx_func
+                .as_ref()
+                .map(|f| f.op.display_label())
+                .unwrap_or(self.draft.symbol.trim())
+        } else {
+            self.draft.symbol.trim()
+        };
+        if !display_sym.is_empty() {
             ip.text(
                 pos2(name_rect.max.x, rect.min.y + 16.0),
                 Align2::LEFT_CENTER,
-                format!("  —  {}", self.draft.symbol.trim()),
+                format!("  —  {}", display_sym),
                 FontId::proportional(12.0),
                 palette.text_primary,
             );
@@ -1264,7 +1385,7 @@ impl ElementConfigModal {
                 .draft
                 .fx_func
                 .as_ref()
-                .map(|f| format!("[ {} ]", f.format_instruction()))
+                .map(|f| format!("[ {} ]", f.format_display_instruction()))
                 .unwrap_or_else(|| "FX3U FNC".to_string()),
             _ => self.draft.element_type.display_name().to_string(),
         };
@@ -1364,15 +1485,93 @@ fn segmented_mode_pill(
     }
 }
 
+fn sync_fx_primary_arg_from_name(draft: &mut LadderElement) {
+    if draft.element_type == TypeTag::FxFunc {
+        if let Some(ref mut fx) = draft.fx_func {
+            let arity = fx.op.arity();
+            let primary_idx = fx.op.primary_dest_arg_index();
+            if arity > 0 && primary_idx < arity {
+                let cleaned = draft.name.trim().to_ascii_uppercase();
+                fx.args[primary_idx] = cleaned.clone();
+                draft.target_reg = cleaned;
+            }
+        }
+    }
+}
+
+fn apply_fx_op_change(draft: &mut LadderElement, chosen_op: fxladder_core::FxFuncOp) {
+    let fx = draft
+        .fx_func
+        .get_or_insert_with(|| fxladder_core::FxFuncParams::new(fxladder_core::FxFuncOp::Mov));
+    let cur_op = fx.op;
+    if chosen_op == cur_op {
+        return;
+    }
+    let preserve_args = cur_op.is_inline_compare() && chosen_op.is_inline_compare();
+    fx.op = chosen_op;
+    if !preserve_args {
+        let defs = chosen_op.default_args();
+        fx.args = [
+            defs[0].to_string(),
+            defs[1].to_string(),
+            defs[2].to_string(),
+            defs[3].to_string(),
+            defs[4].to_string(),
+        ];
+    }
+    let dest = fx.primary_dest().to_string();
+    draft.name = dest.clone();
+    draft.target_reg = dest;
+    draft.symbol = chosen_op.mnemonic().to_string();
+}
+
 /// `true` if `addr` lies in the RETAIN area (`M64..M95`, `D96..D127`).
 /// Delegates to the core helper [`IlParser::check_persistent_address`](fxladder_core::IlParser::check_persistent_address).
 pub fn is_retain_address(addr: &str) -> bool {
     !addr.trim().is_empty() && fxladder_core::IlParser::check_persistent_address(addr).is_some()
 }
 
+/// Infer the Mitsubishi FX device prefix (`X`, `Y`, `M`, `S`, `T`, `C`, `D`, `P`)
+/// for the "Next Free" button from the draft element's current address or type.
+fn infer_suggest_prefix(draft: &LadderElement) -> &'static str {
+    match draft.element_type {
+        TypeTag::Ton => return "T",
+        TypeTag::Ctu => return "C",
+        _ => {}
+    }
+
+    let trimmed = draft.name.trim();
+    let alpha: String = trimmed
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    match alpha.as_str() {
+        "X" => "X",
+        "Y" => "Y",
+        "M" => "M",
+        "S" => "S",
+        "T" => "T",
+        "C" => "C",
+        "D" => "D",
+        "P" => "P",
+        _ => match draft.element_type {
+            TypeTag::Contact => "X",
+            TypeTag::Coil => "Y",
+            TypeTag::Ton => "T",
+            TypeTag::Ctu => "C",
+            TypeTag::FxFunc => "D",
+            _ => "M",
+        },
+    }
+}
+
 #[cfg(test)]
 mod retain_tests {
-    use super::is_retain_address;
+    use super::{
+        apply_fx_op_change, infer_suggest_prefix, is_retain_address, sync_fx_primary_arg_from_name,
+    };
+    use fxladder_core::{CoilMode, ContactMode, FxFuncOp, FxFuncParams, LadderElement};
 
     #[test]
     fn retain_address_fx3u() {
@@ -1382,5 +1581,99 @@ mod retain_tests {
         for a in ["", "M63", "M96", "D95", "D128", "X0", "T0"] {
             assert!(!is_retain_address(a), "{} should not be RETAIN", a);
         }
+    }
+
+    #[test]
+    fn inline_compare_display_label_and_format() {
+        let cases = [
+            (FxFuncOp::CmpEq, "[= ] (LD=/AND=/OR=)", "= D10 K1"),
+            (FxFuncOp::CmpGt, "[> ] (LD>/AND>/OR>)", "> D10 K1"),
+            (FxFuncOp::CmpLt, "[< ] (LD</AND</OR<)", "< D10 K1"),
+            (FxFuncOp::CmpNe, "[<>] (LD<>/AND<>/OR<>)", "<> D10 K1"),
+            (FxFuncOp::CmpLe, "[<=] (LD<=/AND<=/OR<=)", "<= D10 K1"),
+            (FxFuncOp::CmpGe, "[>=] (LD>=/AND>=/OR>=)", ">= D10 K1"),
+        ];
+        for (op, expected_label, expected_fmt) in cases {
+            assert_eq!(op.display_label(), expected_label);
+            let mut params = FxFuncParams::new(op);
+            params.args[0] = "D10".to_string();
+            params.args[1] = "K1".to_string();
+            assert_eq!(params.format_display_instruction(), expected_fmt);
+        }
+
+        assert_eq!(FxFuncOp::Mov.display_label(), "MOV");
+        let mov = FxFuncParams::new(FxFuncOp::Mov);
+        assert_eq!(mov.format_display_instruction(), mov.format_instruction());
+        assert_eq!(mov.format_display_instruction(), "MOV K100 D0");
+    }
+
+    #[test]
+    fn apply_fx_op_change_preserves_inline_compare_args_and_resets_for_other_ops() {
+        let mut el = LadderElement::new_fx_func(1, FxFuncOp::CmpEq);
+        {
+            let fx = el.fx_func.as_mut().unwrap();
+            fx.args[0] = "D10".to_string();
+            fx.args[1] = "K1".to_string();
+        }
+        el.name = "D10".to_string();
+        el.target_reg = "D10".to_string();
+
+        apply_fx_op_change(&mut el, FxFuncOp::CmpGe);
+        let fx = el.fx_func.as_ref().unwrap();
+        assert_eq!(fx.op, FxFuncOp::CmpGe);
+        assert_eq!(fx.args[0], "D10");
+        assert_eq!(fx.args[1], "K1");
+        assert_eq!(el.name, "D10");
+        assert_eq!(el.target_reg, "D10");
+        assert_eq!(el.symbol, "LD>=");
+
+        apply_fx_op_change(&mut el, FxFuncOp::Mov);
+        let fx = el.fx_func.as_ref().unwrap();
+        assert_eq!(fx.op, FxFuncOp::Mov);
+        let defs = FxFuncOp::Mov.default_args();
+        assert_eq!(fx.args[0], defs[0]);
+        assert_eq!(fx.args[1], defs[1]);
+        assert_eq!(el.name, "D0");
+        assert_eq!(el.target_reg, "D0");
+        assert_eq!(el.symbol, "MOV");
+    }
+
+    #[test]
+    fn sync_fx_primary_arg_from_name_updates_arg0_and_target_without_touching_symbol() {
+        let mut el = LadderElement::new_fx_func(1, FxFuncOp::CmpEq);
+        let orig_symbol = el.symbol.clone();
+        el.name = "  d25 ".to_string();
+
+        sync_fx_primary_arg_from_name(&mut el);
+
+        let fx = el.fx_func.as_ref().unwrap();
+        assert_eq!(fx.args[0], "D25");
+        assert_eq!(el.target_reg, "D25");
+        assert_eq!(el.symbol, orig_symbol);
+    }
+
+    #[test]
+    fn infer_suggest_prefix_uses_address_or_element_type() {
+        let mut c = LadderElement::new_contact(1, "M12", "FLAG", ContactMode::NormallyOpen);
+        assert_eq!(infer_suggest_prefix(&c), "M");
+        c.name = "x7".to_string();
+        assert_eq!(infer_suggest_prefix(&c), "X");
+        c.name.clear();
+        assert_eq!(infer_suggest_prefix(&c), "X");
+
+        let mut q = LadderElement::new_coil(2, "", "", CoilMode::Normal);
+        assert_eq!(infer_suggest_prefix(&q), "Y");
+        q.name = "S0".to_string();
+        assert_eq!(infer_suggest_prefix(&q), "S");
+
+        let ton = LadderElement::new_ton(3, "", "", 1000);
+        assert_eq!(infer_suggest_prefix(&ton), "T");
+
+        let ctu = LadderElement::new_ctu(4, "", "", 5);
+        assert_eq!(infer_suggest_prefix(&ctu), "C");
+
+        let mut fx = LadderElement::new_fx_func(5, FxFuncOp::Mov);
+        fx.name.clear();
+        assert_eq!(infer_suggest_prefix(&fx), "D");
     }
 }

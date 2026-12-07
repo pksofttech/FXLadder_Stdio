@@ -515,9 +515,117 @@ END
     assert_eq!(prog.rungs[0].elements[1].contact_mode, ContactMode::NormallyClosed);
     assert_eq!(prog.rungs[0].elements[2].element_type, TypeTag::Coil);
 
-    assert_eq!(prog.rungs[1].elements.len(), 3);
-    assert_eq!(prog.rungs[1].elements[1].element_type, TypeTag::Ton);
-    assert_eq!(prog.rungs[1].elements[1].preset_value, 3000);
+    assert_eq!(prog.rungs[1].elements.len(), 2);
+    assert_eq!(prog.rungs[1].elements[0].element_type, TypeTag::Contact);
+    assert_eq!(prog.rungs[1].elements[0].name, "Y0");
+    assert_eq!(prog.rungs[1].elements[1].element_type, TypeTag::Branch);
+    assert_eq!(prog.rungs[1].elements[1].branch_paths.len(), 2);
+    assert_eq!(prog.rungs[1].elements[1].branch_paths[0].len(), 1);
+    assert_eq!(prog.rungs[1].elements[1].branch_paths[0][0].element_type, TypeTag::Ton);
+    assert_eq!(prog.rungs[1].elements[1].branch_paths[0][0].preset_value, 3000);
+    assert_eq!(prog.rungs[1].elements[1].branch_paths[1].len(), 1);
+    assert_eq!(prog.rungs[1].elements[1].branch_paths[1][0].element_type, TypeTag::Coil);
+    assert_eq!(prog.rungs[1].elements[1].branch_paths[1][0].name, "Y1");
+}
+
+#[test]
+fn test_direct_parallel_coils_il_parse_validate_and_compile() {
+    let script = r#"
+(* ==================================================================== *)
+(* Mitsubishi PLC FX3U Instruction List (IL) Program                    *)
+(* Target Hardware: Mitsubishi PLC FX3U                                 *)
+(* ==================================================================== *)
+
+PROGRAM MainProgram
+VAR
+    X0 AT X0 : BOOL; (* Pin: GP10 | Symbol: X0 | FX3U Digital Input *)
+    X1 AT X1 : BOOL; (* Pin: GP11 | Symbol: X1 | FX3U Digital Input *)
+    Y0 AT Y0 : BOOL; (* Pin: GP15 | Symbol: Y0 | FX3U Digital Output *)
+    Y1 AT Y1 : BOOL; (* Pin: GP14 | Symbol: Y1 | FX3U Digital Output *)
+    Y10 AT Y10 : BOOL; (* Pin: - | Symbol: สายพาน | FX3U Digital Output *)
+    Y11 AT Y11 : BOOL; (* Pin: - | Symbol: ปล่อยกล่อง | FX3U Digital Output *)
+END_VAR
+
+(* Network 01: Start Latch M0 *)
+    LD   X0
+    SET  M0
+
+(* Network 02: Stop Reset M0 *)
+    LD   X1
+    RST  M0
+
+(* Network 03: Run Output Y0 *)
+    LD   M0
+    OUT  Y0
+
+(* Network 04: Stop Output Y1 *)
+    LDI  M0
+    OUT  Y1
+
+(* Network 05: Direct Parallel Coils - ปล่อยกล่อง & สายพาน *)
+    LD   M0
+    OUT  Y11
+    OUT  Y10
+
+END
+"#;
+
+    let prog = IlParser::parse(script).expect("Failed to parse 5-network direct parallel coils IL");
+    assert_eq!(prog.rungs.len(), 5);
+
+    // Network 05 must parse as [Contact(M0), Branch([[Coil(Y11)], [Coil(Y10)]])]
+    let r4 = &prog.rungs[4].elements;
+    assert_eq!(r4.len(), 2);
+    assert_eq!(r4[0].element_type, TypeTag::Contact);
+    assert_eq!(r4[0].name, "M0");
+    assert_eq!(r4[1].element_type, TypeTag::Branch);
+    assert_eq!(r4[1].branch_paths.len(), 2);
+    assert_eq!(r4[1].branch_paths[0].len(), 1);
+    assert_eq!(r4[1].branch_paths[0][0].element_type, TypeTag::Coil);
+    assert_eq!(r4[1].branch_paths[0][0].name, "Y11");
+    assert_eq!(r4[1].branch_paths[0][0].symbol, "ปล่อยกล่อง");
+    assert_eq!(r4[1].branch_paths[1].len(), 1);
+    assert_eq!(r4[1].branch_paths[1][0].element_type, TypeTag::Coil);
+    assert_eq!(r4[1].branch_paths[1][0].name, "Y10");
+    assert_eq!(r4[1].branch_paths[1][0].symbol, "สายพาน");
+
+    // Must validate with 0 errors and 0 warnings
+    let report = validate_program(&prog);
+    assert_eq!(
+        report.error_count(),
+        0,
+        "Expected 0 validation errors, got: {:?}",
+        report.issues
+    );
+    assert_eq!(
+        report.warning_count(),
+        0,
+        "Expected 0 validation warnings, got: {:?}",
+        report.issues
+    );
+
+    // Round-trip via export_il
+    let exported = IlParser::export_il(&prog);
+    assert!(!exported.contains("MPS"), "Direct parallel coils should not emit MPS");
+    assert!(!exported.contains("MPP"), "Direct parallel coils should not emit MPP");
+    assert!(exported.contains("OUT  Y11"));
+    assert!(exported.contains("OUT  Y10"));
+
+    let reparsed = IlParser::parse(&exported).expect("Failed to re-parse exported IL");
+    assert_eq!(reparsed.rungs.len(), 5);
+    assert_eq!(reparsed.rungs[4].elements.len(), 2);
+    assert_eq!(reparsed.rungs[4].elements[1].element_type, TypeTag::Branch);
+    assert_eq!(reparsed.rungs[4].elements[1].branch_paths.len(), 2);
+    let reparsed_report = validate_program(&reparsed);
+    assert_eq!(reparsed_report.error_count(), 0);
+    assert_eq!(reparsed_report.warning_count(), 0);
+
+    // Compile cleanly with compile_ladder_to_fx and verify identical bytes after round-trip
+    let fx_orig = compile_ladder_to_fx(&prog).expect("Failed to compile original program to FX");
+    let fx_reparsed =
+        compile_ladder_to_fx(&reparsed).expect("Failed to compile reparsed program to FX");
+    assert!(!fx_orig.bytes.is_empty());
+    assert_eq!(fx_orig.bytes, fx_reparsed.bytes);
 }
 
 #[test]

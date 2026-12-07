@@ -17,6 +17,15 @@ pub enum ScrollbarDrag {
     Horizontal { start_mouse_x: f32, start_pan_x: f32 },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ToastKind {
+    #[default]
+    Error,
+    Warning,
+    Info,
+    Success,
+}
+
 #[derive(Clone, Debug)]
 pub enum CanvasDebugEvent {
     ForceBit { addr: String, val: bool },
@@ -25,7 +34,38 @@ pub enum CanvasDebugEvent {
     SwitchToEditMode { open_elem_id: Option<u64> },
 }
 
+fn forced_bit_state(sim: &fxladder_core::PlcSimulator, addr: &str) -> Option<bool> {
+    let clean = addr.trim().to_ascii_uppercase();
+    if clean.is_empty() {
+        return None;
+    }
+    let (vm_addr, region, _) = fxladder_core::parse_direct_address(&clean, false)?;
+    if matches!(region, "X" | "Y" | "M") {
+        sim.is_bit_forced(vm_addr)
+    } else {
+        None
+    }
+}
+
 const FX_FUNC_WIDTH_CELLS: f32 = 2.2;
+const CANVAS_PAN_MARGIN_X: f32 = 14.0;
+const CANVAS_PAN_MARGIN_Y: f32 = 16.0;
+const RAIL_RIGHT_EDGE_PAD: f32 = 22.0;
+const NETWORK_HEADER_BASE_H: f32 = 28.0;
+const NETWORK_HEADER_EXTRA_LINE_H: f32 = 15.0;
+
+#[derive(Clone, Copy, Debug)]
+struct WorldLayoutMetrics {
+    cell_w: f32,
+    cell_h: f32,
+    rung_header_w: f32,
+    margin_left: f32,
+    margin_top: f32,
+    content_margin_right: f32,
+    #[allow(dead_code)]
+    rail_bottom_y: f32,
+    world_size: Vec2,
+}
 
 fn should_format_fx_hex(op: FxFuncOp, reg_upper: &str, args: &[&str]) -> bool {
     if reg_upper == "D8120" {
@@ -243,6 +283,7 @@ pub struct CanvasViewport {
     pub context_menu_pos: Option<Pos2>,
     pub drag_candidate: Option<(u64, String, Pos2)>,
     pub dragging_elem: Option<(u64, String)>,
+    pub drag_copy_mode: bool,
     pub dragging_tool: Option<(ActiveTool, String)>,
     pub marquee_start: Option<Pos2>,
     pub dragging_scrollbar: Option<ScrollbarDrag>,
@@ -251,6 +292,7 @@ pub struct CanvasViewport {
     pub pending_debug_event: Option<CanvasDebugEvent>,
     pub show_diagnostics_popover: bool,
     pub rejection_toast: Option<(String, f64)>,
+    pub toast_kind: ToastKind,
 }
 
 impl Default for CanvasViewport {
@@ -269,6 +311,7 @@ impl Default for CanvasViewport {
             context_menu_pos: None,
             drag_candidate: None,
             dragging_elem: None,
+            drag_copy_mode: false,
             dragging_tool: None,
             marquee_start: None,
             dragging_scrollbar: None,
@@ -277,6 +320,7 @@ impl Default for CanvasViewport {
             pending_debug_event: None,
             show_diagnostics_popover: false,
             rejection_toast: None,
+            toast_kind: ToastKind::Error,
         }
     }
 }
@@ -348,6 +392,21 @@ fn find_placement_context(rung: &Rung, elem_id: u64) -> PlacementContext {
     walk(&rung.elements, elem_id, false, false).unwrap_or_default()
 }
 
+fn placement_tag_for_tool(tool: ActiveTool) -> Option<TypeTag> {
+    match tool {
+        ActiveTool::FxFunc(op) if op.is_inline_compare() => Some(TypeTag::Contact),
+        other => other.element_type(),
+    }
+}
+
+fn placement_tag_for_element(el: &LadderElement) -> TypeTag {
+    if el.is_inline_compare() {
+        TypeTag::Contact
+    } else {
+        el.element_type
+    }
+}
+
 fn validate_placement(
     source_tag: TypeTag,
     target_elem: &LadderElement,
@@ -417,7 +476,9 @@ fn validate_placement(
     }
 
     // R06 / R07: Cannot parallel an output coil across an input contact, or place outputs before contacts
-    if target_elem.element_type == TypeTag::Contact && source_tag == TypeTag::Coil {
+    if (target_elem.element_type == TypeTag::Contact || target_elem.is_inline_compare())
+        && source_tag == TypeTag::Coil
+    {
         if insert_pos == InsertPosition::TopParallel || insert_pos == InsertPosition::BottomParallel {
             return Err(PlacementViolation {
                 rule_id: "R07",
@@ -433,7 +494,7 @@ fn validate_placement(
             });
         }
     }
-    if target_elem.element_type == TypeTag::Contact
+    if (target_elem.element_type == TypeTag::Contact || target_elem.is_inline_compare())
         && source_tag != TypeTag::Coil
         && source_tag.is_right_aligned()
         && insert_pos == InsertPosition::Left
@@ -445,7 +506,7 @@ fn validate_placement(
         });
     }
     if target_elem.element_type != TypeTag::Coil
-        && target_elem.element_type.is_right_aligned()
+        && target_elem.is_right_aligned()
         && source_tag == TypeTag::Contact
         && insert_pos == InsertPosition::Right
     {
@@ -659,8 +720,8 @@ fn network_badge_rail_color(
 
 /// Mitsubishi FX3U (GX Works2) right-rail alignment rule:
 /// Timers (`TON`) are output coils on the right rail alongside Coils, Counters, and Applied Instructions.
-fn is_fx3u_right_aligned(tag: TypeTag) -> bool {
-    tag.is_right_aligned() || matches!(tag, TypeTag::Ton)
+fn is_fx3u_right_aligned(elem: &LadderElement) -> bool {
+    elem.is_right_aligned() || matches!(elem.element_type, TypeTag::Ton)
 }
 
 /// Returns `true` when `elem` is a parallel output branch whose every non-empty path ends in
@@ -674,40 +735,45 @@ fn is_fx3u_output_branch(elem: &LadderElement) -> bool {
     }
     elem.branch_paths.iter().all(|path| {
         path.last()
-            .map(|last| is_fx3u_right_aligned(last.element_type) || is_fx3u_output_branch(last))
+            .map(|last| is_fx3u_right_aligned(last) || is_fx3u_output_branch(last))
             .unwrap_or(false)
     })
 }
 
 impl CanvasViewport {
+    pub fn show_toast(&mut self, kind: ToastKind, msg: impl Into<String>, now: f64) {
+        self.toast_kind = kind;
+        self.rejection_toast = Some((msg.into(), now));
+    }
+
     pub fn reset_view(&mut self) {
-        self.pan_offset = vec2(14.0, 16.0);
+        self.pan_offset = vec2(CANVAS_PAN_MARGIN_X, CANVAS_PAN_MARGIN_Y);
         self.zoom = 1.0;
         self.target_zoom = 1.0;
         self.zoom_anchor = None;
     }
 
     pub fn fit_to_viewport(&mut self, doc: &Document, viewport_size: Vec2) {
-        let world_sz = Self::compute_world_content_size(doc, viewport_size.x);
-        let world_w = world_sz.x.max(1.0);
-        let world_h = world_sz.y.max(1.0);
-        let usable_w = (viewport_size.x - 28.0).max(120.0);
-        let usable_h = (viewport_size.y - 32.0).max(120.0);
+        let layout = Self::compute_world_layout(doc, viewport_size.x);
+        let world_w = layout.content_margin_right.max(1.0);
+        let world_h = layout.world_size.y.max(1.0);
+        let usable_w = (viewport_size.x - CANVAS_PAN_MARGIN_X - RAIL_RIGHT_EDGE_PAD).max(120.0);
+        let usable_h = (viewport_size.y - CANVAS_PAN_MARGIN_Y * 2.0).max(120.0);
         let fit_z = (usable_w / world_w).min(usable_h / world_h).clamp(0.45, 1.25);
         self.zoom = fit_z;
         self.target_zoom = fit_z;
         self.zoom_anchor = None;
-        self.pan_offset = vec2(14.0, 16.0);
+        self.pan_offset = vec2(CANVAS_PAN_MARGIN_X, CANVAS_PAN_MARGIN_Y);
     }
 
     pub fn fit_width_to_viewport(&mut self, doc: &Document, viewport_size: Vec2) {
-        let world_sz = Self::compute_world_content_size(doc, viewport_size.x);
-        let usable_w = (viewport_size.x - 28.0).max(120.0);
-        let fit_z = (usable_w / world_sz.x.max(1.0)).clamp(0.45, 1.5);
+        let layout = Self::compute_world_layout(doc, viewport_size.x);
+        let usable_w = (viewport_size.x - CANVAS_PAN_MARGIN_X - RAIL_RIGHT_EDGE_PAD).max(120.0);
+        let fit_z = (usable_w / layout.content_margin_right.max(1.0)).clamp(0.45, 1.5);
         self.zoom = fit_z;
         self.target_zoom = fit_z;
         self.zoom_anchor = None;
-        self.pan_offset.x = 14.0;
+        self.pan_offset.x = CANVAS_PAN_MARGIN_X;
         self.clamp_pan_offset(doc, viewport_size);
     }
 
@@ -715,12 +781,38 @@ impl CanvasViewport {
         let world_sz = Self::compute_world_content_size(doc, viewport_size.x);
         let scaled_w = world_sz.x * self.zoom;
         let scaled_h = world_sz.y * self.zoom;
-        let max_x = 14.0_f32;
+        let max_x = CANVAS_PAN_MARGIN_X;
         let min_x = (viewport_size.x - scaled_w).min(max_x);
-        let max_y = 16.0_f32;
+        let max_y = CANVAS_PAN_MARGIN_Y;
         let min_y = (viewport_size.y - scaled_h).min(max_y);
         self.pan_offset.x = self.pan_offset.x.clamp(min_x, max_x);
         self.pan_offset.y = self.pan_offset.y.clamp(min_y, max_y);
+    }
+
+    fn network_inline_actions_rect(
+        header_rect: Rect,
+        viewport_rect: Rect,
+        zoom: f32,
+        btn_count: usize,
+    ) -> Rect {
+        let btn_sz = 18.0_f32;
+        let gap = 3.0_f32;
+        let pad_x = 4.0_f32;
+        let pad_y = 2.0_f32;
+        let bar_w = btn_count as f32 * btn_sz
+            + btn_count.saturating_sub(1) as f32 * gap
+            + pad_x * 2.0;
+        let bar_h = btn_sz + pad_y * 2.0;
+        let min_x = viewport_rect.min.x + 8.0;
+        let max_x = (viewport_rect.max.x - bar_w - 14.0).max(min_x);
+        let bar_x = (header_rect.max.x - bar_w - 4.0).clamp(min_x, max_x);
+        let top_band_h = ((NETWORK_HEADER_BASE_H - 4.0) * zoom).min(header_rect.height());
+        let bar_y = if top_band_h >= bar_h {
+            header_rect.min.y + (top_band_h - bar_h) * 0.5
+        } else {
+            header_rect.max.y - bar_h
+        };
+        Rect::from_min_size(pos2(bar_x, bar_y), vec2(bar_w, bar_h))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -730,7 +822,8 @@ impl CanvasViewport {
         painter: &Painter,
         r_idx: usize,
         total_rungs: usize,
-        badge_rect: Rect,
+        header_rect: Rect,
+        viewport_rect: Rect,
         hover_pos: Option<Pos2>,
         is_clicked: bool,
         palette: ThemePalette,
@@ -783,42 +876,31 @@ impl CanvasViewport {
             },
         ];
 
-        let pad_left = 5.5 * self.zoom;
-        let pad_right = 3.5 * self.zoom;
-        let top_y = badge_rect.min.y + 22.0 * self.zoom;
-        let pad_bottom = 3.5 * self.zoom;
+        // Zoom-invariant crisp horizontal pill toolbar seated inside the network header strip
+        let btn_sz = 18.0_f32;
+        let gap = 3.0_f32;
+        let pad_x = 4.0_f32;
+        let pad_y = 2.0_f32;
+        let bar_rect =
+            Self::network_inline_actions_rect(header_rect, viewport_rect, self.zoom, btns.len());
 
-        let divider_y = badge_rect.min.y + 19.5 * self.zoom;
-        painter.line_segment(
-            [
-                pos2(badge_rect.min.x + pad_left, divider_y),
-                pos2(badge_rect.max.x - pad_right, divider_y),
-            ],
-            Stroke::new(1.0, palette.rung_badge_border.gamma_multiply(0.55)),
+        if hover_pos.map_or(false, |hp| bar_rect.contains(hp)) {
+            *any_interactive_hovered = true;
+        }
+        painter.rect_filled(bar_rect, CornerRadius::same(5), palette.card_bg.gamma_multiply(0.95));
+        painter.rect_stroke(
+            bar_rect,
+            CornerRadius::same(5),
+            Stroke::new(1.0, palette.rung_badge_sel_border.gamma_multiply(0.65)),
+            StrokeKind::Inside,
         );
 
-        let avail_w = (badge_rect.width() - pad_left - pad_right).max(12.0);
-        let avail_h = (badge_rect.max.y - top_y - pad_bottom).max(12.0);
-        let gap = (2.0 * self.zoom).max(1.5);
-        let cols = 3usize;
-        let rows = 2usize;
-        let btn_w = ((avail_w - (cols - 1) as f32 * gap) / cols as f32).max(6.0);
-        let btn_h = ((avail_h - (rows - 1) as f32 * gap) / rows as f32).max(6.0);
-        let btn_sz = btn_w.min(btn_h);
-
-        let grid_w = cols as f32 * btn_sz + (cols - 1) as f32 * gap;
-        let grid_h = rows as f32 * btn_sz + (rows - 1) as f32 * gap;
-        let start_x = badge_rect.min.x + pad_left + (avail_w - grid_w) * 0.5;
-        let start_y = top_y + (avail_h - grid_h) * 0.5;
-        let ic_sz = (btn_sz * 0.62).clamp(6.0, 14.0);
-
+        let ic_sz = 11.5_f32;
         let mut chosen = None;
 
         for (idx, btn) in btns.into_iter().enumerate() {
-            let col = idx % cols;
-            let row = idx / cols;
-            let bx = start_x + col as f32 * (btn_sz + gap);
-            let by = start_y + row as f32 * (btn_sz + gap);
+            let bx = bar_rect.min.x + pad_x + idx as f32 * (btn_sz + gap);
+            let by = bar_rect.min.y + pad_y;
             let b_rect = Rect::from_min_size(pos2(bx, by), vec2(btn_sz, btn_sz));
 
             let b_hov = btn.enabled && hover_pos.map_or(false, |hp| b_rect.contains(hp));
@@ -840,11 +922,11 @@ impl CanvasViewport {
             }
 
             let ic_col = if !btn.enabled {
-                palette.rung_text_dim.gamma_multiply(0.40)
+                palette.rung_text_dim.gamma_multiply(0.38)
             } else if b_hov {
                 btn.accent
             } else {
-                palette.text_primary.gamma_multiply(0.85)
+                palette.text_primary.gamma_multiply(0.88)
             };
             let ic_rect = Rect::from_center_size(b_rect.center(), vec2(ic_sz, ic_sz));
             paint_icon(painter, ic_rect, btn.icon, ic_col);
@@ -939,7 +1021,7 @@ impl CanvasViewport {
         let mut cols = 0.0_f32;
         let mut has_right_aligned = false;
         for el in elements {
-            if is_fx3u_right_aligned(el.element_type) {
+            if is_fx3u_right_aligned(el) {
                 has_right_aligned = true;
             }
             if el.element_type == TypeTag::Branch {
@@ -1015,18 +1097,14 @@ impl CanvasViewport {
 
     fn rung_header_offset(rung: &fxladder_core::Rung) -> f32 {
         let line_count = Self::rung_comment_lines(&rung.comment).len();
-        if line_count == 0 {
-            0.0
-        } else {
-            let extra_lines = line_count.saturating_sub(1) as f32;
-            26.0 + extra_lines * 15.0
-        }
+        let extra_lines = line_count.saturating_sub(1) as f32;
+        NETWORK_HEADER_BASE_H + extra_lines * NETWORK_HEADER_EXTRA_LINE_H
     }
 
-    fn compute_world_content_size(doc: &Document, viewport_width: f32) -> Vec2 {
+    fn compute_world_layout(doc: &Document, viewport_width: f32) -> WorldLayoutMetrics {
         let cell_h = 88.0;
         let rung_header_w = 76.0;
-        let margin_left = 14.0 + rung_header_w;
+        let margin_left = CANVAS_PAN_MARGIN_X + rung_header_w;
         let margin_top = 24.0;
 
         let max_req_cols = doc
@@ -1036,11 +1114,12 @@ impl CanvasViewport {
             .map(|r| Self::rung_required_cols(&r.elements))
             .fold(5.0_f32, f32::max);
 
-        let base_world_right = (viewport_width - 60.0).max(520.0);
+        let base_world_right =
+            (viewport_width - CANVAS_PAN_MARGIN_X - RAIL_RIGHT_EDGE_PAD).max(520.0);
         let avail_span = (base_world_right - margin_left - 24.0).max(320.0);
         let cell_w = (avail_span / max_req_cols.max(5.5)).clamp(84.0, 108.0);
         let min_required_right = margin_left + 24.0 + max_req_cols * cell_w + 16.0;
-        let margin_right = base_world_right.max(min_required_right);
+        let content_margin_right = base_world_right.max(min_required_right);
 
         let mut cur_y = margin_top;
         for rung in &doc.program.rungs {
@@ -1057,10 +1136,30 @@ impl CanvasViewport {
         }
 
         let rail_bottom_y = (cur_y - 8.0).max(margin_top + cell_h);
-        let total_world_w = margin_right + 80.0;
+        let total_world_w = content_margin_right + RAIL_RIGHT_EDGE_PAD;
         let total_world_h = rail_bottom_y + 60.0;
 
-        vec2(total_world_w, total_world_h)
+        WorldLayoutMetrics {
+            cell_w,
+            cell_h,
+            rung_header_w,
+            margin_left,
+            margin_top,
+            content_margin_right,
+            rail_bottom_y,
+            world_size: vec2(total_world_w, total_world_h),
+        }
+    }
+
+    fn effective_margin_right(&self, content_margin_right: f32, viewport_width: f32) -> f32 {
+        let viewport_fit_right = (viewport_width - CANVAS_PAN_MARGIN_X - RAIL_RIGHT_EDGE_PAD)
+            .max(0.0)
+            / self.zoom.max(0.01);
+        content_margin_right.max(viewport_fit_right)
+    }
+
+    fn compute_world_content_size(doc: &Document, viewport_width: f32) -> Vec2 {
+        Self::compute_world_layout(doc, viewport_width).world_size
     }
 
     pub fn compute_content_size(&self, doc: &Document, viewport_width: f32) -> Vec2 {
@@ -1314,39 +1413,30 @@ impl CanvasViewport {
         painter.rect_filled(viewport_rect, 0.0, palette.canvas_bg);
         self.draw_grid(&painter, viewport_rect, origin, palette.grid_dot);
 
-        // Rigid World Geometry (independent of self.zoom / self.pan_offset so zooming never shifts layout)
-        let cell_h = 88.0;
-        let rung_header_w = 76.0;
-        let margin_left = 14.0 + rung_header_w;
-        let margin_top = 24.0;
-
-        let max_req_cols = doc
-            .program
-            .rungs
-            .iter()
-            .map(|r| Self::rung_required_cols(&r.elements))
-            .fold(5.0_f32, f32::max);
-
-        let base_world_right = (viewport_rect.width() - 60.0).max(520.0);
-        let avail_span = (base_world_right - margin_left - 24.0).max(320.0);
-        let cell_w = (avail_span / max_req_cols.max(5.5)).clamp(84.0, 108.0);
-        let min_required_right = margin_left + 24.0 + max_req_cols * cell_w + 16.0;
-        let margin_right = base_world_right.max(min_required_right);
+        // Rigid content geometry (cell_w / min_required_right stay zoom-invariant);
+        // L2 right rail stretches to fill the viewport edge when zoomed out (e.g., View Fit).
+        let layout = Self::compute_world_layout(doc, viewport_rect.width());
+        let cell_h = layout.cell_h;
+        let rung_header_w = layout.rung_header_w;
+        let margin_left = layout.margin_left;
+        let margin_top = layout.margin_top;
+        let cell_w = layout.cell_w;
+        let margin_right =
+            self.effective_margin_right(layout.content_margin_right, viewport_rect.width());
 
         let sim_active = doc.simulator.is_active();
 
-        let content_sz = self.compute_content_size(doc, viewport_rect.width());
-        let total_screen_w = content_sz.x;
-        let total_screen_h = content_sz.y;
+        let total_screen_w = layout.world_size.x * self.zoom;
+        let total_screen_h = layout.world_size.y * self.zoom;
 
         let viewport_w = viewport_rect.width();
         let viewport_h = viewport_rect.height();
 
-        let max_pan_x = 14.0_f32;
+        let max_pan_x = CANVAS_PAN_MARGIN_X;
         let min_pan_x = (viewport_w - total_screen_w).min(max_pan_x);
         let pan_span_x = (max_pan_x - min_pan_x).max(0.0);
 
-        let max_pan_y = 16.0_f32;
+        let max_pan_y = CANVAS_PAN_MARGIN_Y;
         let min_pan_y = (viewport_h - total_screen_h).min(max_pan_y);
         let pan_span_y = (max_pan_y - min_pan_y).max(0.0);
 
@@ -1519,25 +1609,56 @@ impl CanvasViewport {
                 }
             }
         }
+        self.drag_copy_mode = self.dragging_elem.is_some()
+            && ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
 
         let mut is_dragging = self.dragging_elem.is_some() || self.dragging_tool.is_some();
-        if is_dragging && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
+        let mut armed_tool = if self.is_edit_mode && !sim_active && !is_dragging && !pan_mode {
+            placement_tag_for_tool(*active_tool).map(|_| *active_tool)
+        } else {
+            None
+        };
+        if (is_dragging || armed_tool.is_some()) && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
             self.dragging_elem = None;
             self.dragging_tool = None;
             self.drag_candidate = None;
+            self.drag_copy_mode = false;
             is_dragging = false;
+            if armed_tool.is_some() {
+                *active_tool = ActiveTool::Select;
+                armed_tool = None;
+            }
         }
+        // Right-clicking while a placement tool is armed cancels back to Select mode
+        let mut is_right_clicked = is_right_clicked;
+        if armed_tool.is_some() && is_right_clicked {
+            *active_tool = ActiveTool::Select;
+            armed_tool = None;
+            is_right_clicked = false;
+        }
+        let is_placing = is_dragging || armed_tool.is_some();
         let dragging_source_type: Option<TypeTag> = if let Some((tool, _)) = self.dragging_tool {
             tool.element_type()
         } else if let Some((drag_id, _)) = self.dragging_elem {
             doc.element_by_id(drag_id).map(|e| e.element_type)
+        } else if let Some(tool) = armed_tool {
+            tool.element_type()
+        } else {
+            None
+        };
+        let dragging_placement_type: Option<TypeTag> = if let Some((tool, _)) = self.dragging_tool {
+            placement_tag_for_tool(tool)
+        } else if let Some((drag_id, _)) = self.dragging_elem {
+            doc.element_by_id(drag_id).map(placement_tag_for_element)
+        } else if let Some(tool) = armed_tool {
+            placement_tag_for_tool(tool)
         } else {
             None
         };
 
         // Compute active marquee selection rectangle if dragging from empty space
         let active_marquee_rect: Option<Rect> =
-            if primary_down && !pan_mode && !is_dragging && self.drag_candidate.is_none() {
+            if primary_down && !pan_mode && !is_placing && self.drag_candidate.is_none() {
                 if let Some(start_p) = self.marquee_start {
                     let cur_p = hover_pos.or(mouse_pos).unwrap_or(start_p);
                     if cur_p.distance(start_p) >= 4.0 {
@@ -1559,7 +1680,7 @@ impl CanvasViewport {
         let mut rung_y_spans: Vec<(usize, f32, f32)> = Vec::new();
         let mut cur_y = margin_top;
         if let Some(msg) = doc.last_edit_rejection.take() {
-            self.rejection_toast = Some((msg, ui.input(|i| i.time)));
+            self.show_toast(ToastKind::Error, msg, ui.input(|i| i.time));
         }
         let validation_report = validate_program(&doc.program);
         let mut pending_tooltip: Option<(Pos2, Vec<String>, Color32)> = None;
@@ -1590,7 +1711,6 @@ impl CanvasViewport {
             let is_rung_selected = doc.selected_rung_idx == Some(r_idx);
             let comment_lines = Self::rung_comment_lines(&rung.comment);
             let comment_offset = Self::rung_header_offset(rung);
-            let has_header_bar = comment_offset > 0.0;
 
             // 0a. Subtle Hairline Divider Between Networks
             if r_idx > 0 {
@@ -1657,64 +1777,154 @@ impl CanvasViewport {
                 );
             }
 
-            // Network Header Bar (Shows Flag Badge for Target Label + Network Comment)
-            if has_header_bar {
-                let c_min = self.to_screen(pos2(margin_left + 8.0, cur_y + 2.0), origin);
-                let c_max = self.to_screen(pos2(margin_right - 8.0, cur_y + comment_offset - 3.0), origin);
-                let c_rect = Rect::from_two_pos(c_min, c_max);
-                let comment_hovered = hover_pos.map_or(false, |hp| c_rect.contains(hp));
-                let header_border = if comment_hovered {
-                    palette.accent_heading.gamma_multiply(0.55)
+            // Permanent TIA Portal-style Network Header Strip (Title + Comment + Inline Actions)
+            let c_min = self.to_screen(pos2(margin_left + 6.0, cur_y + 1.0), origin);
+            let c_max = self.to_screen(pos2(margin_right - 6.0, cur_y + comment_offset - 3.0), origin);
+            let c_rect = Rect::from_two_pos(c_min, c_max);
+            let show_net_actions = self.is_edit_mode && !is_placing && is_rung_selected;
+            let net_actions_rect = show_net_actions.then(|| {
+                Self::network_inline_actions_rect(c_rect, viewport_rect, self.zoom, 5)
+            });
+            let net_actions_hovered =
+                net_actions_rect.map_or(false, |r| hover_pos.map_or(false, |hp| r.contains(hp)));
+            let comment_hovered =
+                !net_actions_hovered && hover_pos.map_or(false, |hp| c_rect.contains(hp));
+
+            let has_comment = !comment_lines.is_empty();
+            let header_bg = if has_comment {
+                palette.comment_bg
+            } else if is_rung_selected {
+                palette
+                    .rung_badge_sel_bg
+                    .gamma_multiply(if palette.is_light() { 0.85 } else { 0.65 })
+            } else {
+                palette
+                    .card_bg
+                    .gamma_multiply(if palette.is_light() { 0.88 } else { 0.72 })
+            };
+            let header_border = if is_rung_selected {
+                palette.rung_badge_sel_border.gamma_multiply(0.55)
+            } else if comment_hovered {
+                palette.accent_heading.gamma_multiply(0.55)
+            } else {
+                palette.card_border.gamma_multiply(0.55)
+            };
+            painter.rect(
+                c_rect,
+                CornerRadius::same(4),
+                header_bg,
+                Stroke::new(1.0, header_border),
+                StrokeKind::Inside,
+            );
+
+            let accent_bar = Rect::from_min_max(
+                c_rect.min,
+                pos2(c_rect.min.x + 3.0 * self.zoom, c_rect.max.y),
+            );
+            let header_accent_col = if is_rung_selected {
+                palette.accent_heading
+            } else if sim_active && rung.is_energized {
+                palette.accent_ok
+            } else if has_comment {
+                palette.comment_fg.gamma_multiply(0.75)
+            } else {
+                palette.rung_badge_border
+            };
+            painter.rect_filled(accent_bar, CornerRadius::same(2), header_accent_col);
+            if comment_hovered {
+                any_interactive_hovered = true;
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+
+            let text_clip_max_x = net_actions_rect
+                .map_or(c_rect.max.x - 6.0, |r| (r.min.x - 6.0).max(c_rect.min.x));
+            let header_clip = Rect::from_min_max(
+                c_rect.min,
+                pos2(text_clip_max_x, c_rect.max.y),
+            )
+            .intersect(viewport_rect);
+            let header_painter = painter.with_clip_rect(header_clip);
+            let line0_y = self.to_screen(pos2(0.0, cur_y + 13.0), origin).y;
+            let text_x = c_rect.min.x + 9.0 * self.zoom;
+            let net_title = format!("Network {:02}", r_idx + 1);
+            let title_rect = header_painter.text(
+                pos2(text_x, line0_y),
+                Align2::LEFT_CENTER,
+                net_title,
+                self.font_mono(10.0),
+                if is_rung_selected {
+                    palette.rung_text_sel
                 } else {
-                    palette.card_border.gamma_multiply(0.65)
-                };
-                painter.rect(
+                    palette.rung_text_num
+                },
+            );
+            let comment_x = title_rect.max.x + 8.0 * self.zoom;
+
+            if has_comment {
+                header_painter.text(
+                    pos2(comment_x, line0_y),
+                    Align2::LEFT_CENTER,
+                    format!("// {}", comment_lines[0]),
+                    self.font_prop(11.0),
+                    palette.comment_fg,
+                );
+                for (line_idx, line_str) in comment_lines.iter().enumerate().skip(1) {
+                    let line_y = self
+                        .to_screen(
+                            pos2(
+                                0.0,
+                                cur_y + 13.0 + line_idx as f32 * NETWORK_HEADER_EXTRA_LINE_H,
+                            ),
+                            origin,
+                        )
+                        .y;
+                    header_painter.text(
+                        pos2(comment_x, line_y),
+                        Align2::LEFT_CENTER,
+                        format!("// {}", line_str),
+                        self.font_prop(11.0),
+                        palette.comment_fg,
+                    );
+                }
+            } else if self.is_edit_mode && (is_rung_selected || comment_hovered) {
+                header_painter.text(
+                    pos2(comment_x, line0_y),
+                    Align2::LEFT_CENTER,
+                    "Double-click to add comment...",
+                    self.font_prop(10.0),
+                    palette.rung_text_dim.gamma_multiply(0.65),
+                );
+            }
+
+            let mut net_act_handled = false;
+            if show_net_actions {
+                let net_act = self.render_network_inline_actions(
+                    ui,
+                    &painter,
+                    r_idx,
+                    total_rungs,
                     c_rect,
-                    CornerRadius::same(4),
-                    palette.comment_bg,
-                    Stroke::new(1.0, header_border),
-                    StrokeKind::Inside,
+                    viewport_rect,
+                    hover_pos,
+                    is_clicked,
+                    palette,
+                    &mut any_interactive_hovered,
+                    &mut pending_tooltip,
                 );
-
-                let accent_bar = Rect::from_min_max(
-                    c_rect.min,
-                    pos2(c_rect.min.x + 3.0 * self.zoom, c_rect.max.y),
-                );
-                let header_accent_col = if is_rung_selected {
-                    palette.accent_heading
-                } else if sim_active && rung.is_energized {
-                    palette.accent_ok
-                } else {
-                    palette.comment_fg.gamma_multiply(0.75)
-                };
-                painter.rect_filled(accent_bar, CornerRadius::same(2), header_accent_col);
-                if comment_hovered {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                if net_act.is_some() {
+                    action = net_act;
+                    net_act_handled = true;
                 }
+            }
 
-                let text_x = c_rect.min.x + 9.0 * self.zoom;
-
-                if !comment_lines.is_empty() {
-                    for (line_idx, line_str) in comment_lines.iter().enumerate() {
-                        let line_y = self
-                            .to_screen(pos2(0.0, cur_y + 12.5 + line_idx as f32 * 15.0), origin)
-                            .y;
-                        painter.text(
-                            pos2(text_x, line_y),
-                            Align2::LEFT_CENTER,
-                            format!("// {}", line_str),
-                            self.font_prop(11.0),
-                            palette.comment_fg,
-                        );
-                    }
-                }
-
+            if !net_act_handled {
                 if comment_hovered && is_double_clicked {
-                    if let Some(first_el) = rung.elements.first() {
-                        action = Some(CanvasAction::OpenConfigModal(first_el.id));
-                    } else {
-                        action = Some(CanvasAction::SelectRung(r_idx));
-                    }
+                    action = Some(CanvasAction::SelectRung(r_idx));
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::unique("canvas_focus_rung_comment"), true);
+                    });
+                } else if comment_hovered && is_clicked {
+                    action = Some(CanvasAction::SelectRung(r_idx));
                 }
             }
 
@@ -1826,64 +2036,31 @@ impl CanvasViewport {
                 }
             }
             let text_cx = r_badge_screen.center().x + 1.5 * self.zoom;
-            let show_net_actions = self.is_edit_mode && !is_dragging && is_rung_selected;
-            let mut net_act_handled = false;
-            if show_net_actions {
-                painter.text(
-                    pos2(text_cx, r_badge_screen.min.y + 10.5 * self.zoom),
-                    Align2::CENTER_CENTER,
-                    format!("NET {:02}", r_idx + 1),
-                    self.font_mono(9.5),
-                    if is_rung_selected {
-                        palette.rung_text_sel
-                    } else {
-                        palette.rung_text_num
-                    },
-                );
-                let net_act = self.render_network_inline_actions(
-                    ui,
-                    &painter,
-                    r_idx,
-                    total_rungs,
-                    r_badge_screen,
-                    hover_pos,
-                    is_clicked,
-                    palette,
-                    &mut any_interactive_hovered,
-                    &mut pending_tooltip,
-                );
-                if net_act.is_some() {
-                    action = net_act;
-                    net_act_handled = true;
-                }
-            } else {
-                painter.text(
-                    pos2(text_cx, r_badge_screen.center().y - 7.0 * self.zoom),
-                    Align2::CENTER_CENTER,
-                    "NET",
-                    self.font_mono(7.5),
-                    palette.rung_text_dim,
-                );
-                painter.text(
-                    pos2(text_cx, r_badge_screen.center().y + 7.0 * self.zoom),
-                    Align2::CENTER_CENTER,
-                    format!("{:02}", r_idx + 1),
-                    self.font_mono(13.5),
-                    if is_rung_selected {
-                        palette.rung_text_sel
-                    } else {
-                        palette.rung_text_num
-                    },
-                );
-            }
+            painter.text(
+                pos2(text_cx, r_badge_screen.center().y - 7.0 * self.zoom),
+                Align2::CENTER_CENTER,
+                "NET",
+                self.font_mono(7.5),
+                palette.rung_text_dim,
+            );
+            painter.text(
+                pos2(text_cx, r_badge_screen.center().y + 7.0 * self.zoom),
+                Align2::CENTER_CENTER,
+                format!("{:02}", r_idx + 1),
+                self.font_mono(13.5),
+                if is_rung_selected {
+                    palette.rung_text_sel
+                } else {
+                    palette.rung_text_num
+                },
+            );
 
             if !net_act_handled {
                 if is_double_clicked && badge_hovered {
-                    if let Some(first_el) = rung.elements.first() {
-                        action = Some(CanvasAction::OpenConfigModal(first_el.id));
-                    } else {
-                        action = Some(CanvasAction::SelectRung(r_idx));
-                    }
+                    action = Some(CanvasAction::SelectRung(r_idx));
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::unique("canvas_focus_rung_comment"), true);
+                    });
                 } else if is_clicked && badge_hovered && self.dragging_elem.is_none() {
                     action = Some(CanvasAction::SelectRung(r_idx));
                 }
@@ -1923,13 +2100,33 @@ impl CanvasViewport {
                     false,
                     palette,
                 );
+                if self.is_edit_mode && !sim_active && !is_placing {
+                    self.draw_add_slot_button(
+                        &painter,
+                        origin,
+                        pos2(cur_x + 24.0, wire_y),
+                        hover_pos,
+                        is_clicked && self.dragging_elem.is_none(),
+                        r_idx,
+                        &mut action,
+                        &mut any_interactive_hovered,
+                        palette,
+                    );
+                    painter.text(
+                        self.to_screen(pos2(cur_x + 44.0, wire_y - 12.0), origin),
+                        Align2::LEFT_CENTER,
+                        "Click + or drag / click-place an instruction",
+                        self.font_prop(10.0),
+                        palette.rung_text_dim.gamma_multiply(0.75),
+                    );
+                }
             } else {
                 let last_idx = rung.elements.len().saturating_sub(1);
                 for (elem_idx, elem) in rung.elements.iter().enumerate() {
                     // Right-align terminal elements (COIL, right-aligned output, or parallel output branch at the end of the rung)
                     let is_last = elem_idx == last_idx;
                     let is_output_branch = is_fx3u_output_branch(elem);
-                    if (is_fx3u_right_aligned(elem.element_type) || is_output_branch) && is_last {
+                    if (is_fx3u_right_aligned(elem) || is_output_branch) && is_last {
                         let elem_w = Self::element_width(elem, cell_w);
                         let right_pad = if is_output_branch { 0.0 } else { 16.0 };
                         let target_x = (margin_right - elem_w - right_pad).max(cur_x + 36.0);
@@ -1976,7 +2173,7 @@ impl CanvasViewport {
                         doc.contact_style,
                         doc.coil_style,
                         palette,
-                        dragging_source_type,
+                        dragging_placement_type,
                         elem_idx == 0,
                         is_last,
                         false,
@@ -1996,7 +2193,7 @@ impl CanvasViewport {
 
                 // If no terminal output yet, show [+] button at end of elements (only in Edit mode)
                 let has_terminal_output = rung.elements.iter().any(|e| {
-                    is_fx3u_right_aligned(e.element_type)
+                    is_fx3u_right_aligned(e)
                         || is_fx3u_output_branch(e)
                         || branch_contains_any_coil(e)
                 });
@@ -2034,8 +2231,8 @@ impl CanvasViewport {
                 }
             }
 
-            // Check if dragging over this rung's general wire area (when not hovering a specific element)
-            if is_dragging && drop_target.is_none() {
+            // Check if dragging or click-placing over this rung's general wire area (when not hovering a specific element)
+            if is_placing && drop_target.is_none() {
                 let rung_band_world =
                     Rect::from_min_max(pos2(18.0, rung_start_y), pos2(margin_right, max_y));
                 let rung_band_screen = Rect::from_min_max(
@@ -2043,12 +2240,14 @@ impl CanvasViewport {
                     self.to_screen(rung_band_world.max, origin),
                 );
                 if hover_pos.map_or(false, |hp| rung_band_screen.contains(hp)) {
-                    let append_violation = dragging_source_type
+                    let append_violation = dragging_placement_type
                         .and_then(|src_type| validate_rung_append(src_type, &doc.program.rungs[r_idx]).err());
                     let append_rule = append_violation.map(|v| v.rule_id);
                     let append_err = append_violation.map(|v| v.formatted());
                     let slot_col = if append_err.is_some() {
                         palette.accent_danger
+                    } else if self.drag_copy_mode {
+                        palette.accent_ok
                     } else {
                         palette.accent_heading
                     };
@@ -2070,9 +2269,14 @@ impl CanvasViewport {
                         .as_ref()
                         .map(|(_, l)| l.as_str())
                         .or_else(|| self.dragging_elem.as_ref().map(|(_, l)| l.as_str()))
+                        .or_else(|| armed_tool.map(|t| t.name()))
                         .unwrap_or("Element");
                     let label = if let Some(rid) = append_rule {
                         format!("Blocked {} · Network #{:02}", rid, r_idx + 1)
+                    } else if self.drag_copy_mode {
+                        format!("Copy {} · Network #{:02}", item_lbl, r_idx + 1)
+                    } else if armed_tool.is_some() {
+                        format!("Click to place {} · Network #{:02}", item_lbl, r_idx + 1)
                     } else {
                         format!("Append {} · Network #{:02}", item_lbl, r_idx + 1)
                     };
@@ -2090,7 +2294,11 @@ impl CanvasViewport {
                         rung_idx: r_idx,
                         target_elem_id: None,
                         insert_pos: InsertPosition::AppendRung,
-                        target_label: format!("Network #{:02} (Append)", r_idx + 1),
+                        target_label: if self.drag_copy_mode {
+                            format!("Copy to Network #{:02}", r_idx + 1)
+                        } else {
+                            format!("Network #{:02} (Append)", r_idx + 1)
+                        },
                         validation_rule_id: append_rule,
                         validation_error: append_err,
                         create_new_rung: false,
@@ -2102,8 +2310,8 @@ impl CanvasViewport {
             cur_y = max_y + 18.0;
         }
 
-        // --- Detect Drop onto Empty Space Below All Networks or on Empty Document ---
-        let empty_space_hovered = is_dragging && drop_target.is_none() && hover_pos.map_or(false, |hp| {
+        // --- Detect Drop or Click-to-Place onto Empty Space Below All Networks or on Empty Document ---
+        let empty_space_hovered = is_placing && drop_target.is_none() && hover_pos.map_or(false, |hp| {
             if !viewport_rect.contains(hp) {
                 return false;
             }
@@ -2124,7 +2332,11 @@ impl CanvasViewport {
 
         if empty_space_hovered {
             // Draw Ghost Preview for the New Network
-            let ghost_border = palette.accent_heading;
+            let ghost_border = if self.drag_copy_mode {
+                palette.accent_ok
+            } else {
+                palette.accent_heading
+            };
             let ghost_slot = new_rung_band_screen.shrink(2.0 * self.zoom);
             painter.rect_filled(
                 ghost_slot,
@@ -2161,7 +2373,7 @@ impl CanvasViewport {
                 Align2::CENTER_CENTER,
                 format!("+ NET\n#{:02}", new_rung_idx + 1),
                 self.font_mono(10.0),
-                palette.accent_heading,
+                ghost_border,
             );
 
             // Ghost horizontal power wire from L1 to L2
@@ -2170,7 +2382,7 @@ impl CanvasViewport {
             let pt_l2_screen = pos2(self.to_screen(pos2(margin_right, 0.0), origin).x, wire_y_screen);
             painter.line_segment(
                 [pt_l1_screen, pt_l2_screen],
-                Stroke::new(1.8 * self.zoom, palette.accent_heading.gamma_multiply(0.7)),
+                Stroke::new(1.8 * self.zoom, ghost_border.gamma_multiply(0.7)),
             );
 
             // Center Callout Banner
@@ -2179,33 +2391,42 @@ impl CanvasViewport {
                 .as_ref()
                 .map(|(_, l)| l.as_str())
                 .or_else(|| self.dragging_elem.as_ref().map(|(_, l)| l.as_str()))
+                .or_else(|| armed_tool.map(|t| t.name()))
                 .unwrap_or("Element");
-            let banner_msg = format!("+ New Network #{:02} · {}", new_rung_idx + 1, item_lbl);
+            let banner_msg = if self.drag_copy_mode {
+                format!("+ Copy to New Network #{:02} · {}", new_rung_idx + 1, item_lbl)
+            } else {
+                format!("+ New Network #{:02} · {}", new_rung_idx + 1, item_lbl)
+            };
             painter.text(
                 pos2(new_rung_band_screen.center().x, new_rung_band_screen.center().y - 12.0 * self.zoom),
                 Align2::CENTER_CENTER,
                 banner_msg,
                 self.font_prop(11.5),
-                palette.accent_heading,
+                ghost_border,
             );
 
             drop_target = Some(DropTarget {
                 rung_idx: new_rung_idx,
                 target_elem_id: None,
                 insert_pos: InsertPosition::AppendRung,
-                target_label: format!("New Network #{:02}", new_rung_idx + 1),
+                target_label: if self.drag_copy_mode {
+                    format!("Copy to New Network #{:02}", new_rung_idx + 1)
+                } else {
+                    format!("New Network #{:02}", new_rung_idx + 1)
+                },
                 validation_rule_id: None,
                 validation_error: None,
                 create_new_rung: true,
             });
-        } else if is_dragging && drop_target.is_none() {
+        } else if is_placing && drop_target.is_none() {
             // Hovering empty canvas area horizontally adjacent to an existing rung
             if let Some(hp) = hover_pos {
                 if viewport_rect.contains(hp) {
                     let world_p = self.to_world(hp, origin);
                     for &(r_idx, r_start_y, r_end_y) in &rung_y_spans {
                         if world_p.y >= r_start_y - 6.0 && world_p.y <= r_end_y + 12.0 {
-                            let append_violation = dragging_source_type.and_then(|src_type| {
+                            let append_violation = dragging_placement_type.and_then(|src_type| {
                                 doc.program
                                     .rungs
                                     .get(r_idx)
@@ -2215,7 +2436,11 @@ impl CanvasViewport {
                                 rung_idx: r_idx,
                                 target_elem_id: None,
                                 insert_pos: InsertPosition::AppendRung,
-                                target_label: format!("Network #{:02} (Append)", r_idx + 1),
+                                target_label: if self.drag_copy_mode {
+                                    format!("Copy to Network #{:02}", r_idx + 1)
+                                } else {
+                                    format!("Network #{:02} (Append)", r_idx + 1)
+                                },
                                 validation_rule_id: append_violation.map(|v| v.rule_id),
                                 validation_error: append_violation.map(|v| v.formatted()),
                                 create_new_rung: false,
@@ -2260,32 +2485,53 @@ impl CanvasViewport {
             Stroke::new(4.0 * self.zoom, palette.l2_rail),
         );
 
+        // Bus bar top L1 / L2 header badges
+        let rail_lbl_y = l1_top.y - 10.0 * self.zoom;
+        let l1_col = if sim_active { palette.wire_energized } else { palette.l1_rail };
+        let l1_pill = Rect::from_center_size(pos2(l1_top.x, rail_lbl_y), vec2(22.0 * self.zoom, 13.0 * self.zoom));
+        painter.rect_filled(l1_pill, 3.0 * self.zoom, palette.card_bg.gamma_multiply(0.92));
+        painter.rect_stroke(l1_pill, 3.0 * self.zoom, Stroke::new(1.0, l1_col.gamma_multiply(0.7)), StrokeKind::Inside);
+        painter.text(l1_pill.center(), Align2::CENTER_CENTER, "L1", self.font_mono(8.5), l1_col);
+
+        let l2_pill = Rect::from_center_size(pos2(l2_top.x, rail_lbl_y), vec2(22.0 * self.zoom, 13.0 * self.zoom));
+        painter.rect_filled(l2_pill, 3.0 * self.zoom, palette.card_bg.gamma_multiply(0.92));
+        painter.rect_stroke(l2_pill, 3.0 * self.zoom, Stroke::new(1.0, palette.l2_rail.gamma_multiply(0.7)), StrokeKind::Inside);
+        painter.text(l2_pill.center(), Align2::CENTER_CENTER, "L2", self.font_mono(8.5), palette.l2_rail);
+
         // Bus bar bottom end caps
         let cap_w = 9.0 * self.zoom;
         painter.line_segment(
             [pos2(l1_bot.x - cap_w, l1_bot.y), pos2(l1_bot.x + cap_w, l1_bot.y)],
-            Stroke::new(3.0 * self.zoom, if sim_active { palette.wire_energized } else { palette.l1_rail }),
+            Stroke::new(3.0 * self.zoom, l1_col),
         );
         painter.line_segment(
             [pos2(l2_bot.x - cap_w, l2_bot.y), pos2(l2_bot.x + cap_w, l2_bot.y)],
             Stroke::new(3.0 * self.zoom, palette.l2_rail),
         );
 
-        // Precompute bottom-left STRICT_EDITOR Validation pill hit-box so clicking it never clears selection or starts marquee drag
+        // Precompute bottom-left Validation pill hit-box so clicking it never clears selection or starts marquee drag
         let val_err_count = validation_report.error_count();
         let val_warn_count = validation_report.warning_count();
         let val_pill_label = if val_err_count == 0 && val_warn_count == 0 {
-            "✓ STRICT_EDITOR".to_string()
+            "✓ Valid".to_string()
         } else if val_err_count > 0 && val_warn_count > 0 {
             format!("✕ {} Err · ⚠ {} Warn", val_err_count, val_warn_count)
         } else if val_err_count > 0 {
-            format!("✕ {} Err", val_err_count)
+            format!(
+                "✕ {} {}",
+                val_err_count,
+                if val_err_count == 1 { "Error" } else { "Errors" }
+            )
         } else {
-            format!("⚠ {} Warn", val_warn_count)
+            format!(
+                "⚠ {} {}",
+                val_warn_count,
+                if val_warn_count == 1 { "Warn" } else { "Warns" }
+            )
         };
         let validation_pill_rect: Option<Rect> =
             if viewport_rect.width() >= 320.0 && !is_dragging && self.context_menu_elem.is_none() {
-                let pill_w = (val_pill_label.chars().count() as f32 * 7.2 + 20.0).clamp(118.0, 210.0);
+                let pill_w = (val_pill_label.chars().count() as f32 * 7.2 + 20.0).clamp(84.0, 210.0);
                 let pill_h = 24.0;
                 let offset_x = 10.0;
                 let offset_y = if show_h_bar { bar_thickness + 10.0 } else { 10.0 };
@@ -2304,10 +2550,10 @@ impl CanvasViewport {
                 None
             };
 
-        // Precompute bottom-right Zoom & Fit CAD pill hit-box so clicking it never clears selection or starts marquee drag
+        // Precompute bottom-right Zoom & Fit CAD pill hit-box ([-], 100%, [+], | [Fit] [Fit W])
         let zoom_pill_rect: Option<Rect> =
-            if viewport_rect.width() >= 260.0 && !is_dragging && self.context_menu_elem.is_none() {
-                let pill_w = 148.0;
+            if viewport_rect.width() >= 280.0 && !is_dragging && self.context_menu_elem.is_none() {
+                let pill_w = 194.0;
                 let pill_h = 24.0;
                 let offset_x = if show_v_bar { bar_thickness + 10.0 } else { 10.0 };
                 let offset_y = if show_h_bar { bar_thickness + 10.0 } else { 10.0 };
@@ -2327,7 +2573,7 @@ impl CanvasViewport {
             };
 
         // --- Start Marquee Selection or Deselect when Pressing on Empty Space ---
-        if primary_pressed && !pan_mode && !any_interactive_hovered && self.drag_candidate.is_none()
+        if primary_pressed && !pan_mode && !is_placing && !any_interactive_hovered && self.drag_candidate.is_none()
         {
             if let Some(p) = hover_pos.or(mouse_pos) {
                 if viewport_rect.contains(p) {
@@ -2400,25 +2646,40 @@ impl CanvasViewport {
             }
         }
 
-        // --- Floating Ghost Preview while Dragging an Element or Tool ---
+        // --- Floating Ghost Preview while Dragging an Element/Tool or Armed Click-to-Place ---
         let drag_info = if let Some((_, ref drag_label)) = self.dragging_elem {
-            Some(("MOVE", drag_label.clone(), palette.accent_heading))
+            if self.drag_copy_mode {
+                Some(("+ COPY", drag_label.clone(), palette.accent_ok, false))
+            } else {
+                Some(("MOVE", drag_label.clone(), palette.accent_heading, false))
+            }
         } else if let Some((_, ref tool_label)) = self.dragging_tool {
-            Some(("PLACE", tool_label.clone(), palette.accent_ok))
+            Some(("PLACE", tool_label.clone(), palette.accent_ok, false))
+        } else if let Some(tool) = armed_tool {
+            if hover_pos.is_some_and(|p| viewport_rect.contains(p)) {
+                Some(("PLACE", tool.name().to_string(), palette.accent_ok, true))
+            } else {
+                None
+            }
         } else {
             None
         };
 
-        if let Some((action_badge, label, accent_col)) = drag_info {
+        if let Some((action_badge, label, accent_col, is_armed_click)) = drag_info {
             let val_err = drop_target.as_ref().and_then(|dt| dt.validation_error.as_ref());
             ui.ctx().set_cursor_icon(if val_err.is_some() {
                 egui::CursorIcon::NoDrop
+            } else if is_armed_click {
+                egui::CursorIcon::Crosshair
+            } else if self.drag_copy_mode {
+                egui::CursorIcon::Copy
             } else {
                 egui::CursorIcon::Grabbing
             });
             if let Some(hp) = hover_pos {
+                let show_hint_row = self.dragging_elem.is_some() || is_armed_click;
                 let ghost_w = 236.0;
-                let ghost_h = 44.0;
+                let ghost_h = if show_hint_row { 56.0 } else { 44.0 };
                 let ghost_x = (hp.x + 14.0)
                     .min((viewport_rect.max.x - ghost_w - 6.0).max(viewport_rect.min.x + 6.0));
                 let ghost_y = (hp.y + 14.0)
@@ -2447,9 +2708,9 @@ impl CanvasViewport {
                     StrokeKind::Inside,
                 );
 
-                // Left 30x30 tinted icon box
+                // Left 30x30 tinted icon box (centered vertically in ghost_rect)
                 let icon_box = Rect::from_min_size(
-                    pos2(ghost_rect.min.x + 7.0, ghost_rect.min.y + 7.0),
+                    pos2(ghost_rect.min.x + 7.0, ghost_rect.center().y - 15.0),
                     vec2(30.0, 30.0),
                 );
                 painter.rect_filled(
@@ -2475,6 +2736,8 @@ impl CanvasViewport {
                     76.0
                 } else if val_err.is_some() {
                     50.0
+                } else if badge_text == "+ COPY" {
+                    48.0
                 } else {
                     38.0
                 };
@@ -2518,7 +2781,14 @@ impl CanvasViewport {
                 };
                 let sub_clip = Rect::from_min_max(
                     pos2(ghost_rect.min.x + 44.0, ghost_rect.min.y + 22.0),
-                    pos2(ghost_rect.max.x - 8.0, ghost_rect.max.y - 2.0),
+                    pos2(
+                        ghost_rect.max.x - 8.0,
+                        if show_hint_row {
+                            ghost_rect.min.y + 38.0
+                        } else {
+                            ghost_rect.max.y - 2.0
+                        },
+                    ),
                 );
                 painter.with_clip_rect(sub_clip).text(
                     pos2(ghost_rect.min.x + 44.0, ghost_rect.min.y + 31.0),
@@ -2527,6 +2797,27 @@ impl CanvasViewport {
                     FontId::proportional(10.0),
                     sub_color,
                 );
+
+                if show_hint_row {
+                    let hint_text = if is_armed_click {
+                        "Click to place · Right-click or Esc to cancel"
+                    } else if self.drag_copy_mode {
+                        "Release Ctrl to move · Esc to cancel"
+                    } else {
+                        "Hold Ctrl to copy · Esc to cancel"
+                    };
+                    let hint_clip = Rect::from_min_max(
+                        pos2(ghost_rect.min.x + 44.0, ghost_rect.min.y + 38.0),
+                        pos2(ghost_rect.max.x - 8.0, ghost_rect.max.y - 2.0),
+                    );
+                    painter.with_clip_rect(hint_clip).text(
+                        pos2(ghost_rect.min.x + 44.0, ghost_rect.min.y + 45.0),
+                        Align2::LEFT_CENTER,
+                        hint_text,
+                        FontId::proportional(9.0),
+                        palette.rung_text_dim,
+                    );
+                }
             }
         }
 
@@ -2611,7 +2902,7 @@ impl CanvasViewport {
                     .filter(|i| i.severity >= ValidationSeverity::Unknown)
                     .collect();
                 if visible_issues.is_empty() {
-                    lines.push("STRICT_EDITOR: All networks valid (0 errors, 0 warnings)".to_string());
+                    lines.push("Program Valid: 0 errors, 0 warnings".to_string());
                 } else {
                     for iss in visible_issues.iter().take(6) {
                         lines.push(format!(
@@ -2669,7 +2960,7 @@ impl CanvasViewport {
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "STRICT_EDITOR Diagnostics ({} Err · {} Warn)",
+                                            "Program Diagnostics ({} Err · {} Warn)",
                                             val_err_count, val_warn_count
                                         ))
                                         .strong()
@@ -2707,7 +2998,7 @@ impl CanvasViewport {
 
                                 if diag_issues.is_empty() {
                                     ui.label(
-                                        egui::RichText::new("✓ All STRICT_EDITOR rules passed")
+                                        egui::RichText::new("✓ All ladder validation checks passed")
                                             .size(11.5)
                                             .color(palette.accent_ok),
                                     );
@@ -2799,7 +3090,7 @@ impl CanvasViewport {
             }
         }
 
-        // --- Top-Center R30 Transactional Edit Rejection Toast ---
+        // --- Top-Center Typed Canvas Toast (Error / Warning / Info / Success) ---
         if let Some((ref msg, start_t)) = self.rejection_toast {
             let elapsed = ui.input(|i| i.time) - start_t;
             if elapsed < 3.2 {
@@ -2808,7 +3099,12 @@ impl CanvasViewport {
                 } else {
                     1.0
                 };
-                let toast_text = format!("Edit Blocked (R30): {}", msg);
+                let (toast_accent, toast_text) = match self.toast_kind {
+                    ToastKind::Error => (palette.accent_danger, format!("Edit Blocked: {}", msg)),
+                    ToastKind::Warning => (palette.accent_warn, format!("⚠ {}", msg)),
+                    ToastKind::Info => (palette.accent_heading, msg.clone()),
+                    ToastKind::Success => (palette.accent_ok, format!("✓ {}", msg)),
+                };
                 let font = FontId::proportional(11.0);
                 let text_w = painter
                     .layout_no_wrap(toast_text.clone(), font.clone(), palette.text_primary)
@@ -2837,7 +3133,7 @@ impl CanvasViewport {
                 painter.rect_stroke(
                     toast_rect,
                     CornerRadius::same(6),
-                    Stroke::new(1.3, palette.accent_danger.gamma_multiply(alpha)),
+                    Stroke::new(1.3, toast_accent.gamma_multiply(alpha)),
                     StrokeKind::Inside,
                 );
                 painter.with_clip_rect(toast_rect.shrink(4.0)).text(
@@ -2845,11 +3141,12 @@ impl CanvasViewport {
                     Align2::CENTER_CENTER,
                     toast_text,
                     font,
-                    palette.accent_danger.gamma_multiply(alpha),
+                    toast_accent.gamma_multiply(alpha),
                 );
                 ui.ctx().request_repaint();
             } else {
                 self.rejection_toast = None;
+                self.toast_kind = ToastKind::Error;
             }
         }
 
@@ -2858,7 +3155,8 @@ impl CanvasViewport {
             self.draw_validation_tooltip(&painter, viewport_rect, anchor, &lines, accent, palette);
         }
 
-        // --- Bottom-Right Floating Zoom & Fit CAD Pill ([-], 100%, [+], | [Fit]) ---
+        // --- Bottom-Right Floating Zoom & Fit CAD Pill ([-], 100%, [+], | [Fit] [Fit W]) ---
+        let mut zoom_pill_clicked = false;
         if let Some(pill_rect) = zoom_pill_rect {
             painter.rect_filled(
                 pill_rect,
@@ -2874,15 +3172,16 @@ impl CanvasViewport {
 
             let btn_y = pill_rect.min.y + 2.0;
             let btn_h = pill_rect.height() - 4.0;
-            let minus_rect = Rect::from_min_size(pos2(pill_rect.min.x + 3.0, btn_y), vec2(24.0, btn_h));
-            let pct_rect = Rect::from_min_size(pos2(minus_rect.max.x + 1.0, btn_y), vec2(48.0, btn_h));
-            let plus_rect = Rect::from_min_size(pos2(pct_rect.max.x + 1.0, btn_y), vec2(24.0, btn_h));
+            let minus_rect = Rect::from_min_size(pos2(pill_rect.min.x + 3.0, btn_y), vec2(22.0, btn_h));
+            let pct_rect = Rect::from_min_size(pos2(minus_rect.max.x + 1.0, btn_y), vec2(44.0, btn_h));
+            let plus_rect = Rect::from_min_size(pos2(pct_rect.max.x + 1.0, btn_y), vec2(22.0, btn_h));
             let div_x = plus_rect.max.x + 3.0;
             painter.line_segment(
                 [pos2(div_x, pill_rect.min.y + 5.0), pos2(div_x, pill_rect.max.y - 5.0)],
                 Stroke::new(1.0, palette.card_border.gamma_multiply(0.8)),
             );
-            let fit_rect = Rect::from_min_size(pos2(div_x + 3.0, btn_y), vec2(38.0, btn_h));
+            let fit_rect = Rect::from_min_size(pos2(div_x + 3.0, btn_y), vec2(36.0, btn_h));
+            let fit_w_rect = Rect::from_min_size(pos2(fit_rect.max.x + 2.0, btn_y), vec2(48.0, btn_h));
 
             let pct_label = format!("{:.0}%", self.zoom * 100.0);
             for (btn_r, lbl, kind) in [
@@ -2890,6 +3189,7 @@ impl CanvasViewport {
                 (pct_rect, pct_label.as_str(), 0i8),
                 (plus_rect, "+", 1i8),
                 (fit_rect, "Fit", 2i8),
+                (fit_w_rect, "Fit W", 3i8),
             ] {
                 let is_hov = hover_pos.map_or(false, |hp| btn_r.contains(hp));
                 if is_hov {
@@ -2900,7 +3200,7 @@ impl CanvasViewport {
                     btn_r.center(),
                     Align2::CENTER_CENTER,
                     lbl,
-                    FontId::monospace(10.5),
+                    FontId::monospace(10.0),
                     if is_hov {
                         if palette.is_light() { palette.text_primary } else { Color32::WHITE }
                     } else if kind == 0 {
@@ -2910,6 +3210,7 @@ impl CanvasViewport {
                     },
                 );
                 if is_clicked && is_hov {
+                    zoom_pill_clicked = true;
                     match kind {
                         -1 => self.set_target_zoom(
                             self.target_zoom / 1.15,
@@ -2920,20 +3221,55 @@ impl CanvasViewport {
                             self.target_zoom * 1.15,
                             Some(viewport_rect.center()),
                         ),
-                        _ => self.fit_to_viewport(doc, viewport_rect.size()),
+                        2 => self.fit_to_viewport(doc, viewport_rect.size()),
+                        _ => self.fit_width_to_viewport(doc, viewport_rect.size()),
                     }
                     action = None;
                 }
             }
         }
 
+        // --- Single-Click Placement for Armed ActiveTool ---
+        let mut armed_click_handled = false;
+        let val_pill_clicked = validation_pill_rect
+            .is_some_and(|r| is_clicked && hover_pos.is_some_and(|hp| r.contains(hp)));
+        if let Some(tool) = armed_tool {
+            if is_clicked && !zoom_pill_clicked && !val_pill_clicked {
+                if let Some(dt) = drop_target.take() {
+                    if let Some(err) = dt.validation_error {
+                        self.show_toast(ToastKind::Error, err, ui.input(|i| i.time));
+                    } else {
+                        let next_id = doc.program.alloc_id();
+                        if let Some(elem) = tool.create_default_element(next_id) {
+                            if dt.create_new_rung {
+                                doc.insert_element_to_new_rung(elem, Some(dt.rung_idx));
+                            } else {
+                                doc.selected_rung_idx = Some(dt.rung_idx);
+                                doc.selected_element_id = dt.target_elem_id;
+                                doc.insert_element(elem, dt.insert_pos);
+                            }
+                        }
+                    }
+                    action = None;
+                    armed_click_handled = true;
+                }
+            }
+        }
+
         // --- Finalize Drag & Drop or Marquee Box Selection on Mouse Release ---
-        if primary_released {
+        if primary_released && !armed_click_handled {
+            let is_copy = self.drag_copy_mode;
             if let Some((drag_id, _)) = self.dragging_elem.take() {
                 if let Some(dt) = drop_target {
                     if dt.validation_error.is_none() {
                         if dt.create_new_rung {
-                            doc.move_element_to_new_rung(drag_id, Some(dt.rung_idx));
+                            if is_copy {
+                                doc.copy_element_to_new_rung(drag_id, Some(dt.rung_idx));
+                            } else {
+                                doc.move_element_to_new_rung(drag_id, Some(dt.rung_idx));
+                            }
+                        } else if is_copy {
+                            doc.copy_element(drag_id, dt.rung_idx, dt.target_elem_id, dt.insert_pos);
                         } else {
                             doc.move_element(drag_id, dt.rung_idx, dt.target_elem_id, dt.insert_pos);
                         }
@@ -2942,7 +3278,11 @@ impl CanvasViewport {
                     if viewport_rect.contains(hp) {
                         let world_p = self.to_world(hp, origin);
                         if doc.program.rungs.is_empty() || world_p.y >= cur_y - 8.0 {
-                            doc.move_element_to_new_rung(drag_id, None);
+                            if is_copy {
+                                doc.copy_element_to_new_rung(drag_id, None);
+                            } else {
+                                doc.move_element_to_new_rung(drag_id, None);
+                            }
                         } else {
                             // Find closest rung by Y
                             let mut best_r = 0;
@@ -2960,11 +3300,15 @@ impl CanvasViewport {
                                 .rungs
                                 .get(best_r)
                                 .map_or(true, |r| {
-                                    dragging_source_type
+                                    dragging_placement_type
                                         .map_or(true, |st| validate_rung_append(st, r).is_ok())
                                 });
                             if allowed {
-                                doc.move_element(drag_id, best_r, None, InsertPosition::AppendRung);
+                                if is_copy {
+                                    doc.copy_element(drag_id, best_r, None, InsertPosition::AppendRung);
+                                } else {
+                                    doc.move_element(drag_id, best_r, None, InsertPosition::AppendRung);
+                                }
                             }
                         }
                     }
@@ -3009,7 +3353,7 @@ impl CanvasViewport {
                                 .rungs
                                 .get(best_r)
                                 .map_or(true, |r| {
-                                    tool.element_type()
+                                    placement_tag_for_tool(tool)
                                         .map_or(true, |st| validate_rung_append(st, r).is_ok())
                                 });
                             if allowed {
@@ -3043,10 +3387,12 @@ impl CanvasViewport {
             }
             self.drag_candidate = None;
             self.dragging_tool = None;
+            self.drag_copy_mode = false;
         } else if !primary_down {
             self.drag_candidate = None;
             self.dragging_elem = None;
             self.dragging_tool = None;
+            self.drag_copy_mode = false;
             self.marquee_start = None;
         }
 
@@ -3324,7 +3670,7 @@ impl CanvasViewport {
                                         close_menu = true;
                                     }
                                     ctx_menu_sep(ui, palette);
-                                    let cand_tag = active_tool.element_type().unwrap_or(TypeTag::Contact);
+                                    let cand_tag = placement_tag_for_tool(*active_tool).unwrap_or(TypeTag::Contact);
                                     let (par_err, after_err, before_err) = if let Some(target_el) = doc.element_by_id(el_id) {
                                         let pctx = doc
                                             .program
@@ -3345,7 +3691,7 @@ impl CanvasViewport {
                                     } else if ctx_menu_item(
                                         ui,
                                         "Add Parallel (Below)",
-                                        "",
+                                        "P",
                                         palette.text_primary,
                                         palette,
                                     ) {
@@ -3358,7 +3704,7 @@ impl CanvasViewport {
                                     } else if ctx_menu_item(
                                         ui,
                                         "Add Series (After)",
-                                        "",
+                                        "S",
                                         palette.text_primary,
                                         palette,
                                     ) {
@@ -3383,7 +3729,7 @@ impl CanvasViewport {
                                     if ctx_menu_item(
                                         ui,
                                         "Invert Mode",
-                                        "Space",
+                                        "I",
                                         palette.text_primary,
                                         palette,
                                     ) {
@@ -4023,8 +4369,14 @@ impl CanvasViewport {
                 *any_interactive_hovered = true;
             }
 
-            // Record drag candidate when pressing primary mouse button on an element
-            if primary_pressed && is_hovered && self.is_edit_mode && !sim_active {
+            let armed_insert = self.is_edit_mode
+                && !sim_active
+                && self.dragging_tool.is_none()
+                && self.dragging_elem.is_none()
+                && placement_tag_for_tool(*active_tool).is_some();
+
+            // Record drag candidate when pressing primary mouse button on an element (only in Select mode)
+            if primary_pressed && is_hovered && self.is_edit_mode && !sim_active && !armed_insert {
                 self.drag_candidate = Some((
                     elem.id,
                     format!("{} ({})", elem.name, elem.element_type.display_name()),
@@ -4036,11 +4388,11 @@ impl CanvasViewport {
                 .dragging_elem
                 .as_ref()
                 .map_or(false, |(drag_id, _)| *drag_id == elem.id);
-            let is_dragging_other = self
-                .dragging_elem
-                .as_ref()
-                .map_or(false, |(drag_id, _)| *drag_id != elem.id)
-                || self.dragging_tool.is_some();
+            let can_accept_drop = armed_insert
+                || self.dragging_tool.is_some()
+                || self.dragging_elem.as_ref().map_or(false, |(drag_id, _)| {
+                    self.drag_copy_mode || *drag_id != elem.id
+                });
 
             // Detect directional insertion zone when an insert tool OR element drag is active
             let mut hovered_zone: Option<InsertPosition> = None;
@@ -4048,7 +4400,7 @@ impl CanvasViewport {
                 Ok(InsertPosition::Right);
 
             if let Some(hp) = hover_pos {
-                if is_hovered && is_dragging_other {
+                if is_hovered && can_accept_drop {
                     let rel_x = (hp.x - rect_screen.min.x) / rect_screen.width();
                     let rel_y = (hp.y - rect_screen.min.y) / rect_screen.height();
                     let raw_zone = if rel_x < 0.25 {
@@ -4076,7 +4428,7 @@ impl CanvasViewport {
                 }
             }
 
-            if is_dragging_other && is_hovered {
+            if can_accept_drop && is_hovered {
                 if let Some(zone) = hovered_zone {
                     let (effective_zone, val_rule, val_err) = match validation_result {
                         Ok(adjusted_zone) => (adjusted_zone, None, None),
@@ -4107,7 +4459,7 @@ impl CanvasViewport {
                 }
             }
 
-            if is_clicked && is_hovered {
+            if is_clicked && is_hovered && !armed_insert {
                 *action = Some(CanvasAction::SelectElement {
                     rung_idx,
                     elem_id: elem.id,
@@ -4131,7 +4483,7 @@ impl CanvasViewport {
                 .filter(|i| i.severity >= ValidationSeverity::Unknown)
                 .map(|i| (i.severity, i.rule_id));
 
-            if is_hovered && !is_dragging_other && !is_being_dragged && !elem_issues.is_empty() {
+            if is_hovered && !can_accept_drop && !is_being_dragged && !elem_issues.is_empty() {
                 if let Some((top_sev, _)) = elem_validation {
                     let accent = match top_sev {
                         ValidationSeverity::Error => palette.accent_danger,
@@ -4170,18 +4522,28 @@ impl CanvasViewport {
             );
 
             if is_being_dragged {
-                painter.rect_filled(
-                    rect_screen.shrink(2.0 * self.zoom),
-                    CornerRadius::same(5),
-                    palette.canvas_bg.gamma_multiply(0.58),
-                );
-                draw_dashed_rect(
-                    painter,
-                    rect_screen.shrink(2.5 * self.zoom),
-                    Stroke::new(1.4 * self.zoom, palette.accent_heading.gamma_multiply(0.85)),
-                    5.0 * self.zoom,
-                    3.5 * self.zoom,
-                );
+                if self.drag_copy_mode {
+                    draw_dashed_rect(
+                        painter,
+                        rect_screen.shrink(2.5 * self.zoom),
+                        Stroke::new(1.4 * self.zoom, palette.accent_ok.gamma_multiply(0.90)),
+                        5.0 * self.zoom,
+                        3.5 * self.zoom,
+                    );
+                } else {
+                    painter.rect_filled(
+                        rect_screen.shrink(2.0 * self.zoom),
+                        CornerRadius::same(5),
+                        palette.canvas_bg.gamma_multiply(0.58),
+                    );
+                    draw_dashed_rect(
+                        painter,
+                        rect_screen.shrink(2.5 * self.zoom),
+                        Stroke::new(1.4 * self.zoom, palette.accent_heading.gamma_multiply(0.85)),
+                        5.0 * self.zoom,
+                        3.5 * self.zoom,
+                    );
+                }
             }
 
             (start_world.x + elem_w, start_world.y + cell_h)
@@ -4329,12 +4691,54 @@ impl CanvasViewport {
             );
         }
 
+        // Forced-Bit Visual Indicator on Contacts & Coils during Sim/Online
+        if sim_active && matches!(elem.element_type, TypeTag::Contact | TypeTag::Coil) {
+            if let Some(f_val) = forced_bit_state(sim, &elem.name) {
+                let f_box = rect_screen.shrink(2.5 * self.zoom);
+                let f_col = Color32::from_rgb(211, 84, 0);
+                if !is_selected && !is_cross_ref {
+                    painter.rect_filled(
+                        f_box,
+                        6.0 * self.zoom,
+                        palette.accent_warn.gamma_multiply(0.11),
+                    );
+                    painter.rect_stroke(
+                        f_box,
+                        6.0 * self.zoom,
+                        Stroke::new(1.8 * self.zoom, palette.accent_warn),
+                        StrokeKind::Inside,
+                    );
+                }
+                let badge_w = 24.0 * self.zoom;
+                let badge_h = 13.0 * self.zoom;
+                let badge_rect = Rect::from_min_size(
+                    pos2(
+                        f_box.max.x - badge_w - 2.0 * self.zoom,
+                        f_box.min.y + 2.0 * self.zoom,
+                    ),
+                    vec2(badge_w, badge_h),
+                );
+                painter.rect_filled(badge_rect, 3.0 * self.zoom, f_col);
+                painter.text(
+                    badge_rect.center(),
+                    Align2::CENTER_CENTER,
+                    if f_val { "F:1" } else { "F:0" },
+                    FontId::monospace((8.0 * self.zoom).max(6.0)),
+                    Color32::WHITE,
+                );
+            }
+        }
+
         // Precision CAD Insertion Snap Guides
         if let Some((zone, blocked_rule)) = hovered_zone {
             let is_valid = blocked_rule.is_none();
             let z = self.zoom;
             let guide_col = if is_valid {
-                palette.accent_heading
+                if self.drag_copy_mode {
+                    palette.accent_ok
+                } else {
+                    palette.accent_heading
+                }
             } else {
                 palette.accent_danger
             };
@@ -4825,11 +5229,13 @@ impl CanvasViewport {
                         ContactMode::FallingEdge => "Falling (LDF ↓)",
                     }
                 };
-                painter.text(
+                self.draw_fitted_card_text(
+                    painter,
+                    rect_screen,
                     pos2(center.x, y0 + h - 12.0 * self.zoom),
-                    Align2::CENTER_CENTER,
                     bottom_text,
-                    self.font_prop(10.5),
+                    10.0,
+                    (w - 8.0 * self.zoom).max(20.0),
                     palette.symbol_subtext,
                 );
 
@@ -5065,7 +5471,7 @@ impl CanvasViewport {
                         }
                         painter.circle_stroke(center, lamp_r, Stroke::new(2.4 * self.zoom, coil_color));
 
-                        let d = lamp_r * 0.7071;
+                        let d = lamp_r * std::f32::consts::FRAC_1_SQRT_2;
                         let x_stroke = Stroke::new(2.0 * self.zoom, if is_on { Color32::WHITE } else { coil_color });
                         painter.line_segment([pos2(center.x - d, mid_y - d), pos2(center.x + d, mid_y + d)], x_stroke);
                         painter.line_segment([pos2(center.x - d, mid_y + d), pos2(center.x + d, mid_y - d)], x_stroke);
@@ -5123,11 +5529,13 @@ impl CanvasViewport {
                         CoilStyle::PilotLight => "Pilot Lamp",
                     }
                 };
-                painter.text(
+                self.draw_fitted_card_text(
+                    painter,
+                    rect_screen,
                     pos2(center.x, y0 + h - 12.0 * self.zoom),
-                    Align2::CENTER_CENTER,
                     bottom_text,
-                    self.font_prop(10.5),
+                    10.0,
+                    (w - 8.0 * self.zoom).max(20.0),
                     palette.symbol_subtext,
                 );
 
@@ -5359,12 +5767,21 @@ impl CanvasViewport {
                 // Card Body
                 painter.rect_filled(card_rect, 6.0 * self.zoom, palette.card_bg);
 
-                // Header Band
+                // Header Band (theme-aligned for both Light and Dark palettes)
                 let hdr_rect = Rect::from_min_max(
                     card_rect.min,
                     pos2(card_rect.max.x, card_rect.min.y + 18.0 * self.zoom),
                 );
-                let hdr_bg = Color32::from_rgb(55, 50, 115);
+                let (hdr_bg, hdr_fg) = if is_done {
+                    (
+                        palette.accent_ok.gamma_multiply(if palette.is_light() { 0.85 } else { 0.30 }),
+                        if palette.is_light() { Color32::WHITE } else { palette.accent_ok },
+                    )
+                } else if palette.is_light() {
+                    (palette.accent_heading, Color32::WHITE)
+                } else {
+                    (palette.accent_heading.gamma_multiply(0.28), palette.text_primary)
+                };
                 painter.rect_filled(
                     hdr_rect,
                     CornerRadius {
@@ -5375,13 +5792,20 @@ impl CanvasViewport {
                     },
                     hdr_bg,
                 );
+                painter.line_segment(
+                    [hdr_rect.left_bottom(), hdr_rect.right_bottom()],
+                    Stroke::new((1.0 * self.zoom).max(0.8), border_c.gamma_multiply(0.55)),
+                );
 
-                painter.text(
+                let hdr_title = format!("CTU : {}", elem.name);
+                self.draw_fitted_card_text(
+                    painter,
+                    hdr_rect,
                     hdr_rect.center(),
-                    Align2::CENTER_CENTER,
-                    format!("CTU : {}", elem.name),
-                    self.font_mono(10.5),
-                    Color32::WHITE,
+                    &hdr_title,
+                    10.0,
+                    (hdr_rect.width() - 8.0 * self.zoom).max(16.0),
+                    hdr_fg,
                 );
 
                 let pv_text = format!("PV: K{}", elem.preset_value);
@@ -5584,7 +6008,11 @@ impl CanvasViewport {
                 let max_text_w = (box_w - brk * 2.0 - 6.0 * self.zoom).max(20.0);
                 let tokens: Vec<(&str, Color32)> = if let Some(ref fx) = elem.fx_func {
                     let mut v = Vec::with_capacity(1 + fx.active_args().len());
-                    v.push((fx.op.mnemonic(), palette.accent_heading));
+                    let op_label = fx
+                        .op
+                        .inline_compare_symbol()
+                        .unwrap_or_else(|| fx.op.mnemonic());
+                    v.push((op_label, palette.accent_heading));
                     for arg in fx.active_args() {
                         let t = arg.trim();
                         if !t.is_empty() {
@@ -6086,6 +6514,66 @@ mod tests {
     }
 
     #[test]
+    fn test_inline_compare_placement_and_alignment() {
+        let contact = LadderElement::new_contact(1, "X0", "X0", ContactMode::NormallyOpen);
+        let coil = LadderElement::new_coil(2, "Y0", "Y0", CoilMode::Normal);
+        let cmp_eq_elem = LadderElement::new_fx_func(3, fxladder_core::FxFuncOp::CmpEq);
+        let mov_elem = LadderElement::new_fx_func(4, fxladder_core::FxFuncOp::Mov);
+
+        let ctx_first = PlacementContext {
+            target_is_first: true,
+            target_is_last: false,
+            in_branch: false,
+            has_downstream_after_branch: false,
+        };
+        let ctx_last = PlacementContext {
+            target_is_first: false,
+            target_is_last: true,
+            in_branch: false,
+            has_downstream_after_branch: false,
+        };
+
+        let cmp_tag = placement_tag_for_tool(ActiveTool::FxFunc(fxladder_core::FxFuncOp::CmpEq));
+        assert_eq!(cmp_tag, Some(TypeTag::Contact));
+        assert_eq!(placement_tag_for_element(&cmp_eq_elem), TypeTag::Contact);
+        let cmp_tag = cmp_tag.unwrap();
+
+        // Placing inline compare Left, Right, TopParallel, BottomParallel of a Contact (LD=, AND=, OR=)
+        assert!(validate_placement(cmp_tag, &contact, InsertPosition::Left, ctx_first).is_ok());
+        assert!(validate_placement(cmp_tag, &contact, InsertPosition::Right, ctx_first).is_ok());
+        assert!(validate_placement(cmp_tag, &contact, InsertPosition::TopParallel, ctx_first).is_ok());
+        assert!(validate_placement(cmp_tag, &contact, InsertPosition::BottomParallel, ctx_first).is_ok());
+
+        // Placing a Contact or Coil Right of inline compare
+        assert!(validate_placement(TypeTag::Contact, &cmp_eq_elem, InsertPosition::Right, ctx_last).is_ok());
+        assert!(validate_placement(TypeTag::Coil, &cmp_eq_elem, InsertPosition::Right, ctx_last).is_ok());
+
+        // Placing inline compare Right (R09) or Parallel (R07) of a Coil is blocked
+        assert_eq!(
+            validate_placement(cmp_tag, &coil, InsertPosition::Right, ctx_last)
+                .unwrap_err()
+                .rule_id,
+            "R09"
+        );
+        assert_eq!(
+            validate_placement(cmp_tag, &coil, InsertPosition::TopParallel, ctx_last)
+                .unwrap_err()
+                .rule_id,
+            "R07"
+        );
+        assert_eq!(
+            validate_placement(cmp_tag, &coil, InsertPosition::BottomParallel, ctx_last)
+                .unwrap_err()
+                .rule_id,
+            "R07"
+        );
+
+        // Layout right-rail alignment: inline compare flows on condition rail; MOV stays right-aligned
+        assert!(!is_fx3u_right_aligned(&cmp_eq_elem));
+        assert!(is_fx3u_right_aligned(&mov_elem));
+    }
+
+    #[test]
     fn test_validate_rung_append_rules() {
         let mut rung = Rung::new(0);
         // Empty rung accepts Coil
@@ -6440,5 +6928,676 @@ mod tests {
             "Cad plain wheel should zoom in, got target_zoom = {}",
             vp_cad.target_zoom
         );
+    }
+
+    fn make_two_contact_doc() -> Document {
+        let mut doc = Document::new_empty();
+        let id_x0 = doc.program.alloc_id();
+        let id_x1 = doc.program.alloc_id();
+        let id_y0 = doc.program.alloc_id();
+        doc.program.rungs[0].elements.push(LadderElement::new_contact(
+            id_x0,
+            "X0",
+            "START",
+            ContactMode::NormallyOpen,
+        ));
+        doc.program.rungs[0].elements.push(LadderElement::new_contact(
+            id_x1,
+            "X1",
+            "RUN",
+            ContactMode::NormallyOpen,
+        ));
+        doc.program.rungs[0].elements.push(LadderElement::new_coil(
+            id_y0,
+            "Y0",
+            "MOTOR",
+            CoilMode::Normal,
+        ));
+        doc
+    }
+
+    fn step_canvas_frame(
+        ctx: &egui::Context,
+        canvas: &mut CanvasViewport,
+        doc: &mut Document,
+        time: f64,
+        events: Vec<egui::Event>,
+    ) -> Option<u64> {
+        use crate::theme::AppTheme;
+        let screen_rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 500.0));
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(screen_rect);
+        raw.time = Some(time);
+        raw.events = events;
+        let mut tool = ActiveTool::Select;
+        let palette = AppTheme::Industrial.palette();
+        let mut modal_id = None;
+        let mut out = ctx.run_ui(raw, |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    modal_id = canvas.show(ui, doc, &mut tool, InsertPosition::AppendRung, palette);
+                });
+        });
+        out.textures_delta.clear();
+        modal_id
+    }
+
+    #[test]
+    fn test_ctrl_drag_copies_element_preserving_original() {
+        let ctx = egui::Context::default();
+        let mut canvas = CanvasViewport::default();
+        let mut doc = make_two_contact_doc();
+        let x0_id = doc.program.rungs[0].elements[0].id;
+        let x1_id = doc.program.rungs[0].elements[1].id;
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+
+        // Screen coords for 900x500 viewport (pan=(14,16), zoom=1, margin_left=90, lead_in=24, header=28, cell_w=108, cell_h=88):
+        // X0 screen rect: [128..236] x [68..156], X1 screen rect: [236..344] x [68..156]
+        let x0_press = pos2(160.0, 112.0);
+        let x1_right = pos2(330.0, 112.0);
+
+        // 1. Ctrl+Drag X0 onto Right of X1
+        step_canvas_frame(&ctx, &mut canvas, &mut doc, 0.0, vec![egui::Event::PointerMoved(x0_press)]);
+        step_canvas_frame(
+            &ctx,
+            &mut canvas,
+            &mut doc,
+            0.016,
+            vec![
+                egui::Event::ModifiersChanged(ctrl),
+                egui::Event::PointerMoved(x0_press),
+                egui::Event::PointerButton {
+                    pos: x0_press,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: ctrl,
+                },
+            ],
+        );
+        step_canvas_frame(
+            &ctx,
+            &mut canvas,
+            &mut doc,
+            0.032,
+            vec![
+                egui::Event::ModifiersChanged(ctrl),
+                egui::Event::PointerMoved(x1_right),
+            ],
+        );
+        assert!(canvas.dragging_elem.is_some(), "drag should have started");
+        assert!(canvas.drag_copy_mode, "drag_copy_mode should be active while holding Ctrl");
+
+        step_canvas_frame(
+            &ctx,
+            &mut canvas,
+            &mut doc,
+            0.048,
+            vec![
+                egui::Event::ModifiersChanged(ctrl),
+                egui::Event::PointerMoved(x1_right),
+                egui::Event::PointerButton {
+                    pos: x1_right,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: ctrl,
+                },
+            ],
+        );
+        assert!(!canvas.drag_copy_mode, "drag_copy_mode must reset after drop");
+        assert!(canvas.dragging_elem.is_none());
+        assert_eq!(doc.program.rungs[0].elements.len(), 4, "copy should add 1 element");
+        assert_eq!(doc.program.rungs[0].elements[0].id, x0_id, "original X0 stays intact");
+        assert_eq!(doc.program.rungs[0].elements[1].id, x1_id);
+        let copy_el = &doc.program.rungs[0].elements[2];
+        assert_ne!(copy_el.id, x0_id);
+        assert_eq!(copy_el.name, "X0");
+
+        // 2. Self-drop: Ctrl+Drag X0 onto the Right zone of X0 itself
+        let x0_right = pos2(224.0, 112.0);
+        step_canvas_frame(
+            &ctx,
+            &mut canvas,
+            &mut doc,
+            0.100,
+            vec![
+                egui::Event::ModifiersChanged(ctrl),
+                egui::Event::PointerMoved(x0_press),
+                egui::Event::PointerButton {
+                    pos: x0_press,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: ctrl,
+                },
+            ],
+        );
+        step_canvas_frame(
+            &ctx,
+            &mut canvas,
+            &mut doc,
+            0.116,
+            vec![
+                egui::Event::ModifiersChanged(ctrl),
+                egui::Event::PointerMoved(x0_right),
+            ],
+        );
+        assert!(canvas.drag_copy_mode);
+        step_canvas_frame(
+            &ctx,
+            &mut canvas,
+            &mut doc,
+            0.132,
+            vec![
+                egui::Event::ModifiersChanged(ctrl),
+                egui::Event::PointerMoved(x0_right),
+                egui::Event::PointerButton {
+                    pos: x0_right,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: ctrl,
+                },
+            ],
+        );
+        assert!(!canvas.drag_copy_mode);
+        assert_eq!(doc.program.rungs[0].elements.len(), 5, "self-drop copy should add 1 element");
+        assert_eq!(doc.program.rungs[0].elements[0].id, x0_id);
+        assert_eq!(doc.program.rungs[0].elements[1].name, "X0");
+        assert_ne!(doc.program.rungs[0].elements[1].id, x0_id);
+    }
+
+    #[test]
+    fn test_mid_drag_ctrl_toggle_switches_move_and_copy() {
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let x0_press = pos2(160.0, 112.0);
+        let x1_right = pos2(330.0, 112.0);
+
+        // Case A: Start drag WITHOUT Ctrl, then hold Ctrl before release -> Copy
+        {
+            let ctx = egui::Context::default();
+            let mut canvas = CanvasViewport::default();
+            let mut doc = make_two_contact_doc();
+            let x0_id = doc.program.rungs[0].elements[0].id;
+
+            step_canvas_frame(&ctx, &mut canvas, &mut doc, 0.0, vec![egui::Event::PointerMoved(x0_press)]);
+            step_canvas_frame(
+                &ctx,
+                &mut canvas,
+                &mut doc,
+                0.016,
+                vec![
+                    egui::Event::PointerMoved(x0_press),
+                    egui::Event::PointerButton {
+                        pos: x0_press,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            step_canvas_frame(&ctx, &mut canvas, &mut doc, 0.032, vec![egui::Event::PointerMoved(x1_right)]);
+            assert!(canvas.dragging_elem.is_some());
+            assert!(!canvas.drag_copy_mode, "initially in Move mode");
+
+            // Press Ctrl mid-drag
+            step_canvas_frame(
+                &ctx,
+                &mut canvas,
+                &mut doc,
+                0.048,
+                vec![
+                    egui::Event::ModifiersChanged(ctrl),
+                    egui::Event::PointerMoved(x1_right),
+                ],
+            );
+            assert!(canvas.drag_copy_mode, "holding Ctrl mid-drag switches to Copy mode");
+
+            // Release while still holding Ctrl
+            step_canvas_frame(
+                &ctx,
+                &mut canvas,
+                &mut doc,
+                0.064,
+                vec![
+                    egui::Event::ModifiersChanged(ctrl),
+                    egui::Event::PointerMoved(x1_right),
+                    egui::Event::PointerButton {
+                        pos: x1_right,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: ctrl,
+                    },
+                ],
+            );
+            assert!(!canvas.drag_copy_mode);
+            assert_eq!(doc.program.rungs[0].elements.len(), 4, "mid-drag Ctrl hold must copy");
+            assert_eq!(doc.program.rungs[0].elements[0].id, x0_id);
+        }
+
+        // Case B: Start drag WITH Ctrl, then release Ctrl before drop -> Move
+        {
+            let ctx = egui::Context::default();
+            let mut canvas = CanvasViewport::default();
+            let mut doc = make_two_contact_doc();
+            let x0_id = doc.program.rungs[0].elements[0].id;
+            let x1_id = doc.program.rungs[0].elements[1].id;
+
+            step_canvas_frame(&ctx, &mut canvas, &mut doc, 0.0, vec![egui::Event::PointerMoved(x0_press)]);
+            step_canvas_frame(
+                &ctx,
+                &mut canvas,
+                &mut doc,
+                0.016,
+                vec![
+                    egui::Event::ModifiersChanged(ctrl),
+                    egui::Event::PointerMoved(x0_press),
+                    egui::Event::PointerButton {
+                        pos: x0_press,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: ctrl,
+                    },
+                ],
+            );
+            step_canvas_frame(
+                &ctx,
+                &mut canvas,
+                &mut doc,
+                0.032,
+                vec![
+                    egui::Event::ModifiersChanged(ctrl),
+                    egui::Event::PointerMoved(x1_right),
+                ],
+            );
+            assert!(canvas.drag_copy_mode, "initially in Copy mode");
+
+            // Release Ctrl before dropping
+            step_canvas_frame(
+                &ctx,
+                &mut canvas,
+                &mut doc,
+                0.048,
+                vec![
+                    egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                    egui::Event::PointerMoved(x1_right),
+                ],
+            );
+            assert!(!canvas.drag_copy_mode, "releasing Ctrl switches back to Move mode");
+
+            step_canvas_frame(
+                &ctx,
+                &mut canvas,
+                &mut doc,
+                0.064,
+                vec![
+                    egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                    egui::Event::PointerMoved(x1_right),
+                    egui::Event::PointerButton {
+                        pos: x1_right,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            assert!(!canvas.drag_copy_mode);
+            assert_eq!(doc.program.rungs[0].elements.len(), 3, "releasing Ctrl before drop must move, not copy");
+            assert_eq!(doc.program.rungs[0].elements[0].id, x1_id);
+            assert_eq!(doc.program.rungs[0].elements[1].id, x0_id);
+        }
+    }
+
+    #[test]
+    fn test_ctrl_click_without_drag_keeps_multiselect() {
+        let ctx = egui::Context::default();
+        let mut canvas = CanvasViewport::default();
+        let mut doc = make_two_contact_doc();
+        let x0_id = doc.program.rungs[0].elements[0].id;
+        let x1_id = doc.program.rungs[0].elements[1].id;
+        doc.set_single_selection(Some(0), x0_id);
+
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let x1_center = pos2(290.0, 112.0);
+
+        // Hover X1
+        step_canvas_frame(&ctx, &mut canvas, &mut doc, 0.0, vec![egui::Event::PointerMoved(x1_center)]);
+        // Press Ctrl+Click on X1 (no movement > 6px)
+        step_canvas_frame(
+            &ctx,
+            &mut canvas,
+            &mut doc,
+            0.016,
+            vec![
+                egui::Event::ModifiersChanged(ctrl),
+                egui::Event::PointerMoved(x1_center),
+                egui::Event::PointerButton {
+                    pos: x1_center,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: ctrl,
+                },
+            ],
+        );
+        assert!(canvas.dragging_elem.is_none());
+        assert!(!canvas.drag_copy_mode);
+
+        // Release at same spot (slight 2px jitter < 6px threshold)
+        let x1_release = pos2(292.0, 112.0);
+        step_canvas_frame(
+            &ctx,
+            &mut canvas,
+            &mut doc,
+            0.032,
+            vec![
+                egui::Event::ModifiersChanged(ctrl),
+                egui::Event::PointerMoved(x1_release),
+                egui::Event::PointerButton {
+                    pos: x1_release,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: ctrl,
+                },
+            ],
+        );
+
+        assert_eq!(doc.program.rungs[0].elements.len(), 3, "Ctrl+Click without drag must not duplicate elements");
+        assert!(!canvas.drag_copy_mode);
+        assert!(
+            doc.selected_element_ids.contains(&x0_id) && doc.selected_element_ids.contains(&x1_id),
+            "Ctrl+Click without drag must toggle multi-selection, got {:?}",
+            doc.selected_element_ids
+        );
+    }
+
+    #[test]
+    fn test_view_fit_l2_rail_reaches_viewport_right_edge() {
+        // 1. Tall document (12 rungs) on vec2(1000.0, 600.0) after fit_to_viewport
+        {
+            let mut doc = Document::new_empty();
+            while doc.program.rungs.len() < 12 {
+                doc.add_rung();
+            }
+            let vp_size = vec2(1000.0, 600.0);
+            let mut vp = CanvasViewport::default();
+            vp.fit_to_viewport(&doc, vp_size);
+
+            assert!(vp.zoom < 1.0, "tall document should zoom out, got {}", vp.zoom);
+            assert_eq!(vp.pan_offset.x, CANVAS_PAN_MARGIN_X);
+            let layout = CanvasViewport::compute_world_layout(&doc, vp_size.x);
+            let mr = vp.effective_margin_right(layout.content_margin_right, vp_size.x);
+            let l2_screen_x = vp.to_screen(pos2(mr, 0.0), Pos2::ZERO).x;
+            let expected_x = vp_size.x - RAIL_RIGHT_EDGE_PAD;
+            assert!(
+                (l2_screen_x - expected_x).abs() < 1e-2,
+                "tall doc L2 rail screen_x {} != expected {}",
+                l2_screen_x,
+                expected_x
+            );
+        }
+
+        // 2. Wide rung document (12 contacts + 1 coil on rung 0) on vec2(1000.0, 600.0) after fit_width_to_viewport
+        {
+            let mut doc = Document::new_empty();
+            for i in 0..12 {
+                let id = doc.program.alloc_id();
+                doc.program.rungs[0].elements.push(LadderElement::new_contact(
+                    id,
+                    &format!("X{}", i),
+                    &format!("IN{}", i),
+                    ContactMode::NormallyOpen,
+                ));
+            }
+            let coil_id = doc.program.alloc_id();
+            doc.program.rungs[0].elements.push(LadderElement::new_coil(
+                coil_id,
+                "Y0",
+                "OUT0",
+                CoilMode::Normal,
+            ));
+
+            let vp_size = vec2(1000.0, 600.0);
+            let mut vp = CanvasViewport::default();
+            vp.fit_width_to_viewport(&doc, vp_size);
+
+            assert!(vp.zoom < 1.0, "wide rung should zoom out, got {}", vp.zoom);
+            assert_eq!(vp.pan_offset.x, CANVAS_PAN_MARGIN_X);
+            let layout = CanvasViewport::compute_world_layout(&doc, vp_size.x);
+            let mr = vp.effective_margin_right(layout.content_margin_right, vp_size.x);
+            let l2_screen_x = vp.to_screen(pos2(mr, 0.0), Pos2::ZERO).x;
+            let expected_x = vp_size.x - RAIL_RIGHT_EDGE_PAD;
+            assert!(
+                (l2_screen_x - expected_x).abs() < 1e-2,
+                "wide doc L2 rail screen_x {} != expected {}",
+                l2_screen_x,
+                expected_x
+            );
+            assert!(
+                layout.world_size.x * vp.zoom <= vp_size.x - CANVAS_PAN_MARGIN_X + 1e-2,
+                "wide doc horizontal overflow: world_size.x * zoom = {} > {}",
+                layout.world_size.x * vp.zoom,
+                vp_size.x - CANVAS_PAN_MARGIN_X
+            );
+        }
+
+        // 3. Short document (2 rungs) on vec2(1200.0, 700.0) after both fit_to_viewport and fit_width_to_viewport
+        {
+            let mut doc = Document::new_empty();
+            while doc.program.rungs.len() < 2 {
+                doc.add_rung();
+            }
+            let vp_size = vec2(1200.0, 700.0);
+            let expected_x = vp_size.x - RAIL_RIGHT_EDGE_PAD;
+
+            for use_fit_width in [false, true] {
+                let mut vp = CanvasViewport::default();
+                if use_fit_width {
+                    vp.fit_width_to_viewport(&doc, vp_size);
+                } else {
+                    vp.fit_to_viewport(&doc, vp_size);
+                }
+                let layout = CanvasViewport::compute_world_layout(&doc, vp_size.x);
+                let mr = vp.effective_margin_right(layout.content_margin_right, vp_size.x);
+                let l2_screen_x = vp.to_screen(pos2(mr, 0.0), Pos2::ZERO).x;
+                assert!(
+                    (l2_screen_x - expected_x).abs() < 1e-2,
+                    "short doc (fit_width={}) L2 rail screen_x {} != expected {}",
+                    use_fit_width,
+                    l2_screen_x,
+                    expected_x
+                );
+                assert!(
+                    layout.world_size.x * vp.zoom <= vp_size.x - CANVAS_PAN_MARGIN_X + 1e-2,
+                    "short doc (fit_width={}) horizontal overflow: world_size.x * zoom = {} > {}",
+                    use_fit_width,
+                    layout.world_size.x * vp.zoom,
+                    vp_size.x - CANVAS_PAN_MARGIN_X
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_typed_toast_show_toast() {
+        let mut vp = CanvasViewport::default();
+        assert_eq!(vp.toast_kind, ToastKind::Error);
+        vp.show_toast(ToastKind::Success, "Exported SVG", 12.5);
+        assert_eq!(vp.toast_kind, ToastKind::Success);
+        assert_eq!(
+            vp.rejection_toast,
+            Some(("Exported SVG".to_string(), 12.5))
+        );
+    }
+
+    #[test]
+    fn test_armed_tool_click_to_place_and_right_click_cancel() {
+        use crate::theme::AppTheme;
+        let ctx = egui::Context::default();
+        let mut canvas = CanvasViewport::default();
+        let mut doc = make_two_contact_doc();
+        let mut tool = ActiveTool::ContactNo;
+        let palette = AppTheme::Industrial.palette();
+        let screen_rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 500.0));
+        // Hover right edge of X1 (screen rect [236..344] x [68..156])
+        let x1_right = pos2(332.0, 112.0);
+
+        let run = |time: f64, events: Vec<egui::Event>, canvas: &mut CanvasViewport, doc: &mut Document, tool: &mut ActiveTool| {
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(screen_rect);
+            raw.time = Some(time);
+            raw.events = events;
+            let mut out = ctx.run_ui(raw, |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        let _ = canvas.show(ui, doc, tool, InsertPosition::AppendRung, palette);
+                    });
+            });
+            out.textures_delta.clear();
+        };
+
+        run(0.0, vec![egui::Event::PointerMoved(x1_right)], &mut canvas, &mut doc, &mut tool);
+        run(
+            0.016,
+            vec![
+                egui::Event::PointerMoved(x1_right),
+                egui::Event::PointerButton {
+                    pos: x1_right,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut canvas,
+            &mut doc,
+            &mut tool,
+        );
+        run(
+            0.032,
+            vec![
+                egui::Event::PointerMoved(x1_right),
+                egui::Event::PointerButton {
+                    pos: x1_right,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut canvas,
+            &mut doc,
+            &mut tool,
+        );
+        assert_eq!(doc.program.rungs[0].elements.len(), 4, "armed click-to-place should insert 1 element");
+        assert_eq!(tool, ActiveTool::ContactNo, "tool stays armed for rapid placement");
+
+        // Right-click cancels armed tool back to Select
+        run(
+            0.048,
+            vec![
+                egui::Event::PointerMoved(x1_right),
+                egui::Event::PointerButton {
+                    pos: x1_right,
+                    button: egui::PointerButton::Secondary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut canvas,
+            &mut doc,
+            &mut tool,
+        );
+        run(
+            0.064,
+            vec![
+                egui::Event::PointerMoved(x1_right),
+                egui::Event::PointerButton {
+                    pos: x1_right,
+                    button: egui::PointerButton::Secondary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut canvas,
+            &mut doc,
+            &mut tool,
+        );
+        assert_eq!(tool, ActiveTool::Select, "right-click should cancel armed tool");
+    }
+
+    #[test]
+    fn test_network_header_permanent_and_inline_actions_clear_coil_name() {
+        let mut doc = make_two_contact_doc();
+        doc.selected_rung_idx = Some(0);
+
+        // 1. Permanent header height even with empty comment, growing per extra comment line
+        doc.program.rungs[0].comment.clear();
+        assert_eq!(
+            CanvasViewport::rung_header_offset(&doc.program.rungs[0]),
+            NETWORK_HEADER_BASE_H
+        );
+        doc.program.rungs[0].comment = "Single line comment".to_string();
+        assert_eq!(
+            CanvasViewport::rung_header_offset(&doc.program.rungs[0]),
+            NETWORK_HEADER_BASE_H
+        );
+        doc.program.rungs[0].comment = "Line 1\nLine 2\nLine 3".to_string();
+        assert_eq!(
+            CanvasViewport::rung_header_offset(&doc.program.rungs[0]),
+            NETWORK_HEADER_BASE_H + 2.0 * NETWORK_HEADER_EXTRA_LINE_H
+        );
+
+        // 2. For zoom in [0.45, 0.6, 1.0, 1.5] (both default pan and scrolled up past viewport top)
+        //    on a selected rung with NO comment, network_inline_actions_rect stays strictly above
+        //    the Coil cell & address pill
+        doc.program.rungs[0].comment.clear();
+        let viewport_rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 500.0));
+        let origin = viewport_rect.min;
+        let layout = CanvasViewport::compute_world_layout(&doc, viewport_rect.width());
+        let cur_y = CanvasViewport::rung_world_top(&doc, 0);
+        let comment_offset = CanvasViewport::rung_header_offset(&doc.program.rungs[0]);
+        let rung_start_y = cur_y + comment_offset;
+
+        for pan_y in [CANVAS_PAN_MARGIN_Y, -30.0_f32] {
+            for zoom in [0.45_f32, 0.6_f32, 1.0_f32, 1.5_f32] {
+                let mut vp = CanvasViewport::default();
+                vp.pan_offset.y = pan_y;
+                vp.zoom = zoom;
+                vp.target_zoom = zoom;
+                let margin_right =
+                    vp.effective_margin_right(layout.content_margin_right, viewport_rect.width());
+                let c_min = vp.to_screen(pos2(layout.margin_left + 6.0, cur_y + 1.0), origin);
+                let c_max =
+                    vp.to_screen(pos2(margin_right - 6.0, cur_y + comment_offset - 3.0), origin);
+                let c_rect = Rect::from_two_pos(c_min, c_max);
+
+                let bar_rect =
+                    CanvasViewport::network_inline_actions_rect(c_rect, viewport_rect, zoom, 5);
+                let coil_cell_top_screen_y = vp.to_screen(pos2(0.0, rung_start_y), origin).y;
+
+                assert!(
+                    bar_rect.max.y <= coil_cell_top_screen_y,
+                    "at zoom={}, pan_y={}, inline actions bottom ({}) overlaps Coil cell top ({})",
+                    zoom,
+                    pan_y,
+                    bar_rect.max.y,
+                    coil_cell_top_screen_y
+                );
+                assert!(
+                    bar_rect.max.y <= c_rect.max.y + 1e-3,
+                    "at zoom={}, pan_y={}, inline actions bottom ({}) extends past header strip bottom ({})",
+                    zoom,
+                    pan_y,
+                    bar_rect.max.y,
+                    c_rect.max.y
+                );
+            }
+        }
     }
 }

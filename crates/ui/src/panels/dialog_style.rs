@@ -33,10 +33,10 @@ impl DialogAccent {
 
     pub fn button_fill(self, _palette: ThemePalette) -> Color32 {
         match self {
-            DialogAccent::Blue => Color32::from_rgb(2, 132, 199),
-            DialogAccent::Orange => Color32::from_rgb(234, 88, 12),
-            DialogAccent::Green => Color32::from_rgb(21, 128, 61),
-            DialogAccent::Red => Color32::from_rgb(185, 28, 28),
+            DialogAccent::Blue => Color32::from_rgb(3, 105, 161),    // #0369A1 (>= 5.9:1 vs white)
+            DialogAccent::Orange => Color32::from_rgb(194, 65, 12),  // #C2410C (>= 5.1:1 vs white)
+            DialogAccent::Green => Color32::from_rgb(21, 128, 61),   // #15803D (>= 5.0:1 vs white)
+            DialogAccent::Red => Color32::from_rgb(185, 28, 28),     // #B91C1C (>= 6.4:1 vs white)
         }
     }
 }
@@ -71,14 +71,40 @@ pub fn draw_dialog_header(
     title: &str,
     subtitle: Option<&str>,
 ) {
+    let _ = draw_dialog_header_inner(ui, palette, accent, badge, title, subtitle, false);
+}
+
+/// Compact industrial HMI header strip with an inline right-aligned `✕` close button,
+/// designed for frameless `.title_bar(false)` modals. Returns `true` when `✕` is clicked.
+pub fn draw_dialog_header_closable(
+    ui: &mut Ui,
+    palette: ThemePalette,
+    accent: DialogAccent,
+    badge: &str,
+    title: &str,
+    subtitle: Option<&str>,
+) -> bool {
+    draw_dialog_header_inner(ui, palette, accent, badge, title, subtitle, true)
+}
+
+fn draw_dialog_header_inner(
+    ui: &mut Ui,
+    palette: ThemePalette,
+    accent: DialogAccent,
+    badge: &str,
+    title: &str,
+    subtitle: Option<&str>,
+    closable: bool,
+) -> bool {
     let accent_col = accent.color(palette);
+    let mut close_clicked = false;
     let resp = egui::Frame::NONE
         .fill(palette.pill_bg)
         .stroke(Stroke::new(1.0, palette.card_border))
         .corner_radius(CornerRadius::same(5))
         .inner_margin(Margin {
             left: 13,
-            right: 12,
+            right: if closable { 8 } else { 12 },
             top: 8,
             bottom: 8,
         })
@@ -108,6 +134,27 @@ pub fn draw_dialog_header(
                             .size(13.0)
                             .color(palette.text_primary),
                     );
+                    if closable {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let close_btn = egui::Button::new(
+                                RichText::new("✕")
+                                    .size(12.5)
+                                    .color(palette.rung_text_dim),
+                            )
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(4))
+                            .min_size(egui::vec2(24.0, 24.0));
+                            if ui
+                                .add(close_btn)
+                                .on_hover_text("Close (Esc)")
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                close_clicked = true;
+                            }
+                        });
+                    }
                 });
                 if let Some(sub) = subtitle {
                     ui.label(
@@ -131,6 +178,63 @@ pub fn draw_dialog_header(
         },
         accent_col,
     );
+    close_clicked
+}
+
+/// Framed full-width segmented tab bar for multi-tab dialogs.
+/// Each tab entry is `(tab_id, label, optional_text_color_override)`.
+/// Returns `true` if the active tab changed.
+pub fn segmented_tabs(
+    ui: &mut Ui,
+    palette: ThemePalette,
+    tabs: &[(u8, &str, Option<Color32>)],
+    active: &mut u8,
+) -> bool {
+    if tabs.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    egui::Frame::NONE
+        .fill(palette.pill_bg)
+        .stroke(Stroke::new(1.0, palette.card_border))
+        .corner_radius(CornerRadius::same(5))
+        .inner_margin(Margin::symmetric(4, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.columns(tabs.len(), |cols| {
+                for (col_idx, &(tab_id, label, color_override)) in tabs.iter().enumerate() {
+                    let selected = *active == tab_id;
+                    let text_col = color_override.unwrap_or(if selected {
+                        palette.text_primary
+                    } else {
+                        palette.rung_text_dim
+                    });
+                    let btn = egui::Button::new(
+                        RichText::new(label)
+                            .strong()
+                            .size(11.0)
+                            .color(text_col),
+                    )
+                    .fill(if selected {
+                        palette.tab_selected_bg
+                    } else {
+                        Color32::TRANSPARENT
+                    })
+                    .stroke(if selected {
+                        Stroke::new(1.1, palette.accent_heading)
+                    } else {
+                        Stroke::NONE
+                    })
+                    .corner_radius(CornerRadius::same(4))
+                    .min_size(egui::vec2(cols[col_idx].available_width(), 26.0));
+                    if cols[col_idx].add(btn).clicked() && !selected {
+                        *active = tab_id;
+                        changed = true;
+                    }
+                }
+            });
+        });
+    changed
 }
 
 /// Recessed industrial section card with optional crisp heading.
@@ -290,4 +394,52 @@ pub fn draw_modal_backdrop(ctx: &egui::Context, palette: ThemePalette) {
             let (_, painter) = ui.allocate_painter(screen_rect.size(), Sense::click_and_drag());
             painter.rect_filled(screen_rect, 0.0, dim_color);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::AppTheme;
+
+    fn linearize(c: u8) -> f64 {
+        let s = f64::from(c) / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn contrast_ratio(a: Color32, b: Color32) -> f64 {
+        let lum = |c: Color32| {
+            0.2126 * linearize(c.r()) + 0.7152 * linearize(c.g()) + 0.0722 * linearize(c.b())
+        };
+        let (la, lb) = (lum(a), lum(b));
+        let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn primary_cta_buttons_meet_wcag_aa_contrast() {
+        let accents = [
+            DialogAccent::Blue,
+            DialogAccent::Orange,
+            DialogAccent::Green,
+            DialogAccent::Red,
+        ];
+        for theme in AppTheme::ALL {
+            let palette = theme.palette();
+            for accent in accents {
+                let bg = accent.button_fill(palette);
+                let ratio = contrast_ratio(Color32::WHITE, bg);
+                assert!(
+                    ratio >= 4.5,
+                    "Theme {:?} CTA {:?} white-on-fill contrast {:.2} < 4.5 WCAG AA",
+                    theme,
+                    accent,
+                    ratio
+                );
+            }
+        }
+    }
 }

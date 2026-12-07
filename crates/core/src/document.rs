@@ -308,6 +308,12 @@ impl Document {
         self.simulator.reset(&mut self.program);
     }
 
+    /// Cold reset: stops simulation and wipes both volatile and retentive memory
+    /// (`M64..M95`, `D96..D127`), timers, counters, edge states, and element accumulators.
+    pub fn reset_simulation_cold(&mut self) {
+        self.simulator.reset_including_retain(&mut self.program);
+    }
+
     pub fn single_step_simulation(&mut self, dt_ms: u32) {
         self.simulator.step(&mut self.program, dt_ms);
     }
@@ -415,17 +421,23 @@ impl Document {
     }
 
     pub fn element_by_id(&self, target_id: u64) -> Option<&LadderElement> {
+        fn find_in_element(el: &LadderElement, target_id: u64) -> Option<&LadderElement> {
+            if el.id == target_id {
+                return Some(el);
+            }
+            for path in &el.branch_paths {
+                for sub in path {
+                    if let Some(found) = find_in_element(sub, target_id) {
+                        return Some(found);
+                    }
+                }
+            }
+            None
+        }
         for rung in &self.program.rungs {
             for el in &rung.elements {
-                if el.id == target_id {
-                    return Some(el);
-                }
-                for path in &el.branch_paths {
-                    for sub in path {
-                        if sub.id == target_id {
-                            return Some(sub);
-                        }
-                    }
+                if let Some(found) = find_in_element(el, target_id) {
+                    return Some(found);
                 }
             }
         }
@@ -856,6 +868,82 @@ impl Document {
         true
     }
 
+    /// Drag & Drop (Ctrl+Drag): Copy an existing element `source_id` to `target_rung_idx`
+    /// (relative to `target_elem_id` or appended to rung), keeping the original intact.
+    pub fn copy_element(
+        &mut self,
+        source_id: u64,
+        target_rung_idx: usize,
+        target_elem_id: Option<u64>,
+        pos: InsertPosition,
+    ) -> Option<u64> {
+        if target_rung_idx >= self.program.rungs.len() {
+            return self.copy_element_to_new_rung(source_id, None);
+        }
+        let mut cloned = self.element_by_id(source_id)?.clone();
+
+        let before_errs = crate::validator::validate_program(&self.program)
+            .structural_errors()
+            .len();
+        let prev_program = self.program.clone();
+        let prev_rung = self.selected_rung_idx;
+        let prev_sel_id = self.selected_element_id;
+        let prev_sel_ids = self.selected_element_ids.clone();
+        let prev_dirty = self.is_dirty;
+        let pushed_undo = self.undo_stack.last() != Some(&self.program);
+
+        self.push_undo_snapshot();
+        self.sync_next_element_id();
+        self.assign_fresh_ids(&mut cloned);
+        let new_id = cloned.id;
+
+        self.selected_rung_idx = Some(target_rung_idx.min(self.program.rungs.len().saturating_sub(1)));
+        self.selected_element_id = target_elem_id;
+        self.selected_element_ids = target_elem_id.into_iter().collect();
+        self.insert_existing_element(cloned, pos);
+        self.selected_element_id = Some(new_id);
+        self.selected_element_ids = vec![new_id];
+        self.is_dirty = true;
+
+        if self.rollback_if_structural_regression(
+            before_errs,
+            prev_program,
+            pushed_undo,
+            prev_rung,
+            prev_sel_id,
+            prev_sel_ids,
+            prev_dirty,
+        ) {
+            return None;
+        }
+        Some(new_id)
+    }
+
+    /// Copy an existing element to a newly created rung (either at `insert_at_rung_idx` or appended).
+    pub fn copy_element_to_new_rung(
+        &mut self,
+        source_id: u64,
+        insert_at_rung_idx: Option<usize>,
+    ) -> Option<u64> {
+        let mut cloned = self.element_by_id(source_id)?.clone();
+        self.push_undo_snapshot();
+        self.sync_next_element_id();
+        self.assign_fresh_ids(&mut cloned);
+        let new_id = cloned.id;
+        let new_idx = match insert_at_rung_idx {
+            Some(idx) => self.program.insert_rung(idx),
+            None => self.program.add_rung(),
+        };
+        self.selected_rung_idx = Some(new_idx);
+        self.selected_element_id = None;
+        self.selected_element_ids.clear();
+        self.insert_existing_element(cloned, InsertPosition::AppendRung);
+        self.selected_element_id = Some(new_id);
+        self.selected_element_ids = vec![new_id];
+        self.is_dirty = true;
+        Some(new_id)
+    }
+
     /// Insert a new element into a newly created rung (either at `insert_at_rung_idx` or appended).
     pub fn insert_element_to_new_rung(&mut self, mut elem: LadderElement, insert_at_rung_idx: Option<usize>) -> usize {
         self.push_undo_snapshot();
@@ -1151,13 +1239,13 @@ impl Document {
         }
 
         // Default: insert on selected rung (before right-aligned coil if not right-aligned itself)
-        let is_right = elem.element_type.is_right_aligned();
+        let is_right = elem.is_right_aligned();
         if let Some(rung) = self.selected_rung_mut() {
             if !is_right {
                 if let Some(coil_pos) = rung
                     .elements
                     .iter()
-                    .position(|e| e.element_type.is_right_aligned())
+                    .position(|e| e.is_right_aligned())
                 {
                     rung.elements.insert(coil_pos, elem);
                 } else {
@@ -1190,8 +1278,140 @@ impl Document {
         Ok(())
     }
 
+    pub fn load_from_gxw_bytes(
+        &mut self,
+        data: &[u8],
+    ) -> Result<crate::GxwImportReport, String> {
+        let (prog, report) = crate::parse_gxw_bytes(data)?;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.program = prog;
+        self.simulator = PlcSimulator::default();
+        self.selected_rung_idx = Some(0);
+        self.selected_element_id = None;
+        self.selected_element_ids.clear();
+        self.is_dirty = false;
+        Ok(report)
+    }
+
+    pub fn load_from_gxw_file(
+        &mut self,
+        path: &std::path::Path,
+    ) -> Result<crate::GxwImportReport, String> {
+        let bytes = std::fs::read(path)
+            .map_err(|e| format!("Failed to read GXW file '{}': {}", path.display(), e))?;
+        self.load_from_gxw_bytes(&bytes)
+    }
+
     pub fn export_to_il_str(&self) -> String {
         IlParser::export_il(&self.program)
+    }
+
+    pub fn export_gx_works2_steps(&self) -> Result<(Vec<crate::IlStepLine>, usize), String> {
+        IlParser::export_gx_works2_steps(&self.program)
+    }
+
+    pub fn export_gx_works2_il(&self, include_steps: bool) -> Result<String, String> {
+        IlParser::export_gx_works2_il(&self.program, include_steps)
+    }
+
+    /// Apply edited Instruction List (Full IEC IL or Pure GX Works2 IL, with or without step
+    /// numbers) onto the active Ladder document as a single undoable operation.
+    pub fn apply_il_str(&mut self, content: &str) -> Result<(), String> {
+        let mut prog = IlParser::parse(content)?;
+
+        let has_var_section = content.lines().any(|l| {
+            let t = l.trim();
+            t == "VAR"
+                || t.starts_with("VAR ")
+                || t.starts_with("VAR\t")
+                || t == "VAR_INPUT"
+                || t == "VAR_OUTPUT"
+                || t == "VAR_GLOBAL"
+        });
+        let has_hw_header = content
+            .lines()
+            .any(|l| l.contains("Target Hardware:") || l.contains("HARDWARE:"));
+
+        if !has_var_section {
+            prog.io_mappings = self.program.io_mappings.clone();
+            prog.symbols = self.program.symbols.clone();
+            if prog.io_config_counts.is_none() {
+                prog.io_config_counts = self.program.io_config_counts;
+            }
+
+            fn enrich_from_existing(
+                elements: &mut [LadderElement],
+                symbols: &crate::ladder::GlobalSymbolTable,
+                io_mappings: &[crate::ladder::IOPortMapping],
+            ) {
+                for el in elements {
+                    if el.element_type == TypeTag::Branch {
+                        for path in &mut el.branch_paths {
+                            enrich_from_existing(path, symbols, io_mappings);
+                        }
+                    } else if el.element_type != TypeTag::FxFunc {
+                        if let Some(rec) = symbols.get_record(&el.name) {
+                            if !rec.symbol.is_empty() {
+                                el.symbol = rec.symbol.clone();
+                            }
+                            if !rec.comment.is_empty() {
+                                el.comment = rec.comment.clone();
+                            }
+                        } else {
+                            let canon = LadderProgram::canonical_address(&el.name);
+                            if let Some(io) = io_mappings.iter().find(|io| {
+                                io.plc_address.eq_ignore_ascii_case(&el.name)
+                                    || io.iec_address.eq_ignore_ascii_case(&el.name)
+                                    || io.plc_address.eq_ignore_ascii_case(&canon)
+                                    || io.iec_address.eq_ignore_ascii_case(&canon)
+                            }) {
+                                if !io.symbol.is_empty() {
+                                    el.symbol = io.symbol.clone();
+                                }
+                                if !io.description.is_empty() {
+                                    el.comment = io.description.clone();
+                                }
+                            } else {
+                                el.symbol = el.name.clone();
+                                el.comment.clear();
+                            }
+                        }
+                    }
+                }
+            }
+
+            for rung in &mut prog.rungs {
+                enrich_from_existing(
+                    &mut rung.elements,
+                    &self.program.symbols,
+                    &self.program.io_mappings,
+                );
+            }
+        }
+
+        if !has_hw_header {
+            prog.hardware = self.program.hardware.clone();
+        }
+        prog.fx_parameter_header = self.program.fx_parameter_header.clone();
+        if !self.program.title.is_empty() {
+            prog.title = self.program.title.clone();
+        }
+        prog.sync_symbols_from_elements_and_io();
+
+        self.push_undo_snapshot();
+        self.program = prog;
+        self.sync_next_element_id();
+        if self.program.rungs.is_empty() {
+            self.selected_rung_idx = None;
+        } else {
+            let idx = self.selected_rung_idx.unwrap_or(0);
+            self.selected_rung_idx = Some(idx.min(self.program.rungs.len() - 1));
+        }
+        self.selected_element_id = None;
+        self.selected_element_ids.clear();
+        self.is_dirty = true;
+        Ok(())
     }
 
     pub fn load_from_ld_str(&mut self, content: &str) -> Result<(), String> {
@@ -1393,26 +1613,75 @@ impl Document {
     // Find / Replace
     // ------------------------------------------------------------------
 
-    /// Search all elements' `name / symbol / comment / target_reg / fb.in1 / fb.in2`.
+    /// Search all networks' comments and elements' `name / symbol / comment / target_reg / fb.in1 / fb.in2 / fx_func.args`.
     pub fn find_text(&self, query: &str, opts: FindOptions) -> Vec<FindHit> {
         fn walk(el: &LadderElement, r_idx: usize, query: &str, opts: FindOptions, out: &mut Vec<FindHit>) {
             if el.element_type != TypeTag::Branch {
-                for (field, text) in [
-                    (FindField::Name, &el.name),
-                    (FindField::Symbol, &el.symbol),
-                    (FindField::Comment, &el.comment),
-                    (FindField::TargetReg, &el.target_reg),
-                    (FindField::FbIn1, &el.fb.in1),
-                    (FindField::FbIn2, &el.fb.in2),
-                ] {
-                    if !find_matches(text, query, opts).is_empty() {
-                        out.push(FindHit {
-                            rung_idx: r_idx,
-                            elem_id: el.id,
-                            element_type: el.element_type,
-                            field,
-                            text: text.clone(),
-                        });
+                if el.element_type == TypeTag::FxFunc {
+                    if let Some(ref fx) = el.fx_func {
+                        for (field, text) in [
+                            (FindField::Symbol, &el.symbol),
+                            (FindField::Comment, &el.comment),
+                        ] {
+                            if !find_matches(text, query, opts).is_empty() {
+                                out.push(FindHit {
+                                    rung_idx: r_idx,
+                                    elem_id: el.id,
+                                    element_type: el.element_type,
+                                    field,
+                                    text: text.clone(),
+                                });
+                            }
+                        }
+                        let arity = fx.op.arity().min(fx.args.len());
+                        for idx in 0..arity {
+                            let arg = &fx.args[idx];
+                            if !find_matches(arg, query, opts).is_empty() {
+                                out.push(FindHit {
+                                    rung_idx: r_idx,
+                                    elem_id: el.id,
+                                    element_type: el.element_type,
+                                    field: FindField::FxArg(idx),
+                                    text: arg.clone(),
+                                });
+                            }
+                        }
+                    } else {
+                        for (field, text) in [
+                            (FindField::Name, &el.name),
+                            (FindField::Symbol, &el.symbol),
+                            (FindField::Comment, &el.comment),
+                            (FindField::TargetReg, &el.target_reg),
+                        ] {
+                            if !find_matches(text, query, opts).is_empty() {
+                                out.push(FindHit {
+                                    rung_idx: r_idx,
+                                    elem_id: el.id,
+                                    element_type: el.element_type,
+                                    field,
+                                    text: text.clone(),
+                                });
+                            }
+                        }
+                    }
+                } else {
+                    for (field, text) in [
+                        (FindField::Name, &el.name),
+                        (FindField::Symbol, &el.symbol),
+                        (FindField::Comment, &el.comment),
+                        (FindField::TargetReg, &el.target_reg),
+                        (FindField::FbIn1, &el.fb.in1),
+                        (FindField::FbIn2, &el.fb.in2),
+                    ] {
+                        if !find_matches(text, query, opts).is_empty() {
+                            out.push(FindHit {
+                                rung_idx: r_idx,
+                                elem_id: el.id,
+                                element_type: el.element_type,
+                                field,
+                                text: text.clone(),
+                            });
+                        }
                     }
                 }
             }
@@ -1427,6 +1696,15 @@ impl Document {
             return out;
         }
         for (r_idx, rung) in self.program.rungs.iter().enumerate() {
+            if !rung.comment.is_empty() && !find_matches(&rung.comment, query, opts).is_empty() {
+                out.push(FindHit {
+                    rung_idx: r_idx,
+                    elem_id: 0,
+                    element_type: TypeTag::Comment,
+                    field: FindField::RungComment,
+                    text: rung.comment.clone(),
+                });
+            }
             for el in &rung.elements {
                 walk(el, r_idx, query, opts, &mut out);
             }
@@ -1434,7 +1712,8 @@ impl Document {
         out
     }
 
-    /// Replace every occurrence of `query` with `replacement` in the searchable fields.
+    /// Replace every occurrence of `query` with `replacement` in the searchable fields
+    /// (including `FxFunc` operands and network `rung.comment`).
     /// Pushes a single undo snapshot (only if something changed). Returns the number of replacements.
     pub fn replace_all(&mut self, query: &str, replacement: &str, opts: FindOptions) -> usize {
         fn replace_in(text: &mut String, query: &str, replacement: &str, opts: FindOptions) -> usize {
@@ -1456,12 +1735,39 @@ impl Document {
         fn walk(el: &mut LadderElement, query: &str, replacement: &str, opts: FindOptions) -> usize {
             let mut n = 0;
             if el.element_type != TypeTag::Branch {
-                n += replace_in(&mut el.name, query, replacement, opts);
-                n += replace_in(&mut el.symbol, query, replacement, opts);
-                n += replace_in(&mut el.comment, query, replacement, opts);
-                n += replace_in(&mut el.target_reg, query, replacement, opts);
-                n += replace_in(&mut el.fb.in1, query, replacement, opts);
-                n += replace_in(&mut el.fb.in2, query, replacement, opts);
+                if el.element_type == TypeTag::FxFunc {
+                    if let Some(ref mut fx) = el.fx_func {
+                        n += replace_in(&mut el.symbol, query, replacement, opts);
+                        n += replace_in(&mut el.comment, query, replacement, opts);
+                        let arity = fx.op.arity().min(fx.args.len());
+                        let primary_idx = fx.op.primary_dest_arg_index();
+                        let mut primary_changed = false;
+                        for idx in 0..arity {
+                            let replaced = replace_in(&mut fx.args[idx], query, replacement, opts);
+                            if replaced > 0 && idx == primary_idx {
+                                primary_changed = true;
+                            }
+                            n += replaced;
+                        }
+                        if primary_changed {
+                            let dest = fx.primary_dest().to_string();
+                            el.name = dest.clone();
+                            el.target_reg = dest;
+                        }
+                    } else {
+                        n += replace_in(&mut el.name, query, replacement, opts);
+                        n += replace_in(&mut el.symbol, query, replacement, opts);
+                        n += replace_in(&mut el.comment, query, replacement, opts);
+                        n += replace_in(&mut el.target_reg, query, replacement, opts);
+                    }
+                } else {
+                    n += replace_in(&mut el.name, query, replacement, opts);
+                    n += replace_in(&mut el.symbol, query, replacement, opts);
+                    n += replace_in(&mut el.comment, query, replacement, opts);
+                    n += replace_in(&mut el.target_reg, query, replacement, opts);
+                    n += replace_in(&mut el.fb.in1, query, replacement, opts);
+                    n += replace_in(&mut el.fb.in2, query, replacement, opts);
+                }
             }
             for path in &mut el.branch_paths {
                 for sub in path {
@@ -1476,6 +1782,7 @@ impl Document {
         self.push_undo_snapshot();
         let mut total = 0;
         for rung in &mut self.program.rungs {
+            total += replace_in(&mut rung.comment, query, replacement, opts);
             for el in &mut rung.elements {
                 total += walk(el, query, replacement, opts);
             }
@@ -1485,6 +1792,935 @@ impl Document {
         }
         total
     }
+
+    // ------------------------------------------------------------------
+    // Smart Unused-Address Suggestion & Reusable Circuit Snippets
+    // ------------------------------------------------------------------
+
+    fn collect_used_addresses(&self) -> std::collections::HashSet<String> {
+        let mut used = std::collections::HashSet::new();
+        let report = crate::cross_ref::build_cross_reference(&self.program);
+        for entry in &report.entries {
+            used.insert(canonical_fx_address(&entry.address));
+        }
+        for rec in &self.program.symbols.records {
+            if !rec.address.trim().is_empty() && !rec.symbol.trim().is_empty() {
+                used.insert(canonical_fx_address(&rec.address));
+            }
+        }
+        used
+    }
+
+    /// Suggest the lowest unused valid FX device address for `prefix` (case-insensitive),
+    /// consulting both the program cross-reference and the Global Symbol Table.
+    ///
+    /// Respects Mitsubishi FX octal addressing for `X` and `Y` (`X0..X7, X10..X17, ...`,
+    /// never returning `X8`/`X9`) and decimal addressing for `M`, `S`, `T`, `C`, `D`, `P`.
+    pub fn suggest_next_unused_address(&self, prefix: &str) -> String {
+        let used = self.collect_used_addresses();
+        next_unused_address_from_set(&used, self.program.fx_series(), prefix)
+    }
+
+    /// Insert a reusable, well-commented Mitsubishi FX circuit snippet as a single undoable
+    /// operation, automatically picking unused addresses to avoid collisions with existing logic.
+    ///
+    /// Returns the index of the first inserted rung.
+    pub fn insert_circuit_snippet(&mut self, snippet: CircuitSnippet) -> Result<usize, String> {
+        let series = self.program.fx_series();
+        if snippet.requires_fx3u() && series != crate::ladder::FxSeries::Fx3u {
+            return Err(format!(
+                "Snippet '{}' requires FX3U series PLC (not supported on {}).",
+                snippet.title(),
+                series.short_name()
+            ));
+        }
+
+        let mut used = self.collect_used_addresses();
+        let mut alloc_addr = |prefix: &str| -> String {
+            let addr = next_unused_address_from_set(&used, series, prefix);
+            used.insert(canonical_fx_address(&addr));
+            addr
+        };
+
+        self.push_undo_snapshot();
+        self.sync_next_element_id();
+
+        let new_rungs = match snippet {
+            CircuitSnippet::StartStopSealIn => {
+                let x_start = alloc_addr("X");
+                let x_stop = alloc_addr("X");
+                let y_out = alloc_addr("Y");
+
+                let b_id = self.program.alloc_id();
+                let c_start_id = self.program.alloc_id();
+                let c_seal_id = self.program.alloc_id();
+                let c_stop_id = self.program.alloc_id();
+                let q_out_id = self.program.alloc_id();
+
+                let seal_branch = LadderElement::new_branch(
+                    b_id,
+                    vec![
+                        vec![LadderElement::new_contact(
+                            c_start_id,
+                            &x_start,
+                            "START",
+                            ContactMode::NormallyOpen,
+                        )],
+                        vec![LadderElement::new_contact(
+                            c_seal_id,
+                            &y_out,
+                            "SEAL",
+                            ContactMode::NormallyOpen,
+                        )],
+                    ],
+                );
+                let mut r0 = Rung::with_elements(
+                    0,
+                    vec![
+                        seal_branch,
+                        LadderElement::new_contact(
+                            c_stop_id,
+                            &x_stop,
+                            "STOP",
+                            ContactMode::NormallyClosed,
+                        ),
+                        LadderElement::new_coil(q_out_id, &y_out, "MOTOR", CoilMode::Normal),
+                    ],
+                );
+                r0.comment = format!(
+                    "Start/Stop Seal-In: {} Start, {} Stop -> {}",
+                    x_start, x_stop, y_out
+                );
+                vec![r0]
+            }
+
+            CircuitSnippet::BlinkerTimer => {
+                let x_en = alloc_addr("X");
+                let t_off = alloc_addr("T");
+                let t_on = alloc_addr("T");
+                let y_lamp = alloc_addr("Y");
+
+                let mut r0 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &x_en,
+                            "BLINK_EN",
+                            ContactMode::NormallyOpen,
+                        ),
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &t_on,
+                            "T_ON",
+                            ContactMode::NormallyClosed,
+                        ),
+                        LadderElement::new_ton(self.program.alloc_id(), &t_off, "T_OFF", 1000),
+                    ],
+                );
+                r0.comment = format!("Blinker OFF-Delay Timer ({} = 1.0s)", t_off);
+
+                let mut r1 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &t_off,
+                            "T_OFF",
+                            ContactMode::NormallyOpen,
+                        ),
+                        LadderElement::new_ton(self.program.alloc_id(), &t_on, "T_ON", 1000),
+                    ],
+                );
+                r1.comment = format!("Blinker ON-Delay Timer ({} = 1.0s)", t_on);
+
+                let mut r2 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &t_off,
+                            "T_OFF",
+                            ContactMode::NormallyOpen,
+                        ),
+                        LadderElement::new_coil(
+                            self.program.alloc_id(),
+                            &y_lamp,
+                            "LAMP",
+                            CoilMode::Normal,
+                        ),
+                    ],
+                );
+                r2.comment = format!("Blinker Lamp Output ({} toggles 1s ON / 1s OFF)", y_lamp);
+
+                vec![r0, r1, r2]
+            }
+
+            CircuitSnippet::EdgeToggle => {
+                let x_btn = alloc_addr("X");
+                let m_tog = alloc_addr("M");
+                let y_out = alloc_addr("Y");
+
+                let altp = make_fx_func_elem(
+                    self.program.alloc_id(),
+                    crate::ladder::FxFuncOp::Altp,
+                    &[&m_tog],
+                );
+                let mut r0 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &x_btn,
+                            "TOGGLE_PB",
+                            ContactMode::NormallyOpen,
+                        ),
+                        altp,
+                    ],
+                );
+                r0.comment = format!("Edge Toggle (ALTP): {} toggles {} on rising edge", x_btn, m_tog);
+
+                let mut r1 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &m_tog,
+                            "TOGGLE_BIT",
+                            ContactMode::NormallyOpen,
+                        ),
+                        LadderElement::new_coil(
+                            self.program.alloc_id(),
+                            &y_out,
+                            "TOGGLE_OUT",
+                            CoilMode::Normal,
+                        ),
+                    ],
+                );
+                r1.comment = format!("Edge Toggle Output: {} drives {}", m_tog, y_out);
+
+                vec![r0, r1]
+            }
+
+            CircuitSnippet::InputDebounce => {
+                let x_raw = alloc_addr("X");
+                let t_on = alloc_addr("T");
+                let t_off = alloc_addr("T");
+                let m_clean = alloc_addr("M");
+
+                let mut r0 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &x_raw,
+                            "RAW_IN",
+                            ContactMode::NormallyOpen,
+                        ),
+                        LadderElement::new_ton(self.program.alloc_id(), &t_on, "DB_ON", 100),
+                    ],
+                );
+                r0.comment = format!("Debounce ON-Filter: {} stable ON for 100ms -> {}", x_raw, t_on);
+
+                let mut r1 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &x_raw,
+                            "RAW_IN",
+                            ContactMode::NormallyClosed,
+                        ),
+                        LadderElement::new_ton(self.program.alloc_id(), &t_off, "DB_OFF", 100),
+                    ],
+                );
+                r1.comment = format!("Debounce OFF-Filter: {} stable OFF for 100ms -> {}", x_raw, t_off);
+
+                let b_id = self.program.alloc_id();
+                let c_ton_id = self.program.alloc_id();
+                let c_seal_id = self.program.alloc_id();
+                let c_toff_id = self.program.alloc_id();
+                let q_clean_id = self.program.alloc_id();
+
+                let latch_branch = LadderElement::new_branch(
+                    b_id,
+                    vec![
+                        vec![LadderElement::new_contact(
+                            c_ton_id,
+                            &t_on,
+                            "DB_ON",
+                            ContactMode::NormallyOpen,
+                        )],
+                        vec![LadderElement::new_contact(
+                            c_seal_id,
+                            &m_clean,
+                            "CLEAN_IN",
+                            ContactMode::NormallyOpen,
+                        )],
+                    ],
+                );
+                let mut r2 = Rung::with_elements(
+                    0,
+                    vec![
+                        latch_branch,
+                        LadderElement::new_contact(
+                            c_toff_id,
+                            &t_off,
+                            "DB_OFF",
+                            ContactMode::NormallyClosed,
+                        ),
+                        LadderElement::new_coil(q_clean_id, &m_clean, "CLEAN_IN", CoilMode::Normal),
+                    ],
+                );
+                r2.comment = format!(
+                    "Debounced Signal Latch: {} sets, {} clears -> {}",
+                    t_on, t_off, m_clean
+                );
+
+                vec![r0, r1, r2]
+            }
+
+            CircuitSnippet::StarDeltaStarter => {
+                let x_start = alloc_addr("X");
+                let x_stop = alloc_addr("X");
+                let y_main = alloc_addr("Y");
+                let y_star = alloc_addr("Y");
+                let y_delta = alloc_addr("Y");
+                let t_change = alloc_addr("T");
+
+                let b_id = self.program.alloc_id();
+                let c_start_id = self.program.alloc_id();
+                let c_seal_id = self.program.alloc_id();
+                let c_stop_id = self.program.alloc_id();
+                let q_main_id = self.program.alloc_id();
+
+                let main_branch = LadderElement::new_branch(
+                    b_id,
+                    vec![
+                        vec![LadderElement::new_contact(
+                            c_start_id,
+                            &x_start,
+                            "START",
+                            ContactMode::NormallyOpen,
+                        )],
+                        vec![LadderElement::new_contact(
+                            c_seal_id,
+                            &y_main,
+                            "MAIN_K",
+                            ContactMode::NormallyOpen,
+                        )],
+                    ],
+                );
+                let mut r0 = Rung::with_elements(
+                    0,
+                    vec![
+                        main_branch,
+                        LadderElement::new_contact(
+                            c_stop_id,
+                            &x_stop,
+                            "STOP",
+                            ContactMode::NormallyClosed,
+                        ),
+                        LadderElement::new_coil(q_main_id, &y_main, "MAIN_K", CoilMode::Normal),
+                    ],
+                );
+                r0.comment = format!("Star-Delta Main Contactor ({}) Start/Stop Latch", y_main);
+
+                let mut r1 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &y_main,
+                            "MAIN_K",
+                            ContactMode::NormallyOpen,
+                        ),
+                        LadderElement::new_ton(self.program.alloc_id(), &t_change, "T_SD", 5000),
+                    ],
+                );
+                r1.comment = format!("Star-Delta Changeover Timer ({} = 5.0s)", t_change);
+
+                let mut r2 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &y_main,
+                            "MAIN_K",
+                            ContactMode::NormallyOpen,
+                        ),
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &t_change,
+                            "T_SD",
+                            ContactMode::NormallyClosed,
+                        ),
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &y_delta,
+                            "DELTA_K",
+                            ContactMode::NormallyClosed,
+                        ),
+                        LadderElement::new_coil(
+                            self.program.alloc_id(),
+                            &y_star,
+                            "STAR_K",
+                            CoilMode::Normal,
+                        ),
+                    ],
+                );
+                r2.comment = format!("Star Contactor ({}) interlocked with {}", y_star, y_delta);
+
+                let mut r3 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &y_main,
+                            "MAIN_K",
+                            ContactMode::NormallyOpen,
+                        ),
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &t_change,
+                            "T_SD",
+                            ContactMode::NormallyOpen,
+                        ),
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &y_star,
+                            "STAR_K",
+                            ContactMode::NormallyClosed,
+                        ),
+                        LadderElement::new_coil(
+                            self.program.alloc_id(),
+                            &y_delta,
+                            "DELTA_K",
+                            CoilMode::Normal,
+                        ),
+                    ],
+                );
+                r3.comment = format!("Delta Contactor ({}) interlocked with {}", y_delta, y_star);
+
+                vec![r0, r1, r2, r3]
+            }
+
+            CircuitSnippet::StlStepSequence => {
+                let x_start = alloc_addr("X");
+                let x_done = alloc_addr("X");
+                let s0 = alloc_addr("S");
+                let s1 = alloc_addr("S");
+                let s2 = alloc_addr("S");
+                let t_step = alloc_addr("T");
+                let y1 = alloc_addr("Y");
+                let y2 = alloc_addr("Y");
+
+                // Rung 0: First-scan M8002 initializes S0 (Idle)
+                let mut r0 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            "M8002",
+                            "INIT",
+                            ContactMode::NormallyOpen,
+                        ),
+                        LadderElement::new_coil(
+                            self.program.alloc_id(),
+                            &s0,
+                            "S_IDLE",
+                            CoilMode::SetLatch,
+                        ),
+                    ],
+                );
+                r0.comment = format!("STL Sequence Init: Latch {} on first scan (M8002)", s0);
+
+                // Rung 1: STL s0
+                let mut r1 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            "M8000",
+                            "RUN",
+                            ContactMode::NormallyOpen,
+                        ),
+                        make_fx_func_elem(
+                            self.program.alloc_id(),
+                            crate::ladder::FxFuncOp::Stl,
+                            &[&s0],
+                        ),
+                    ],
+                );
+                r1.comment = format!("STL State {} (Idle)", s0);
+
+                // Rung 2: Transition s0 -> s1 on x_start
+                let b_t01 = LadderElement::new_branch(
+                    self.program.alloc_id(),
+                    vec![
+                        vec![LadderElement::new_coil(
+                            self.program.alloc_id(),
+                            &s1,
+                            "S_STEP1",
+                            CoilMode::SetLatch,
+                        )],
+                        vec![LadderElement::new_coil(
+                            self.program.alloc_id(),
+                            &s0,
+                            "S_IDLE",
+                            CoilMode::ResetUnlatch,
+                        )],
+                    ],
+                );
+                let mut r2 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &x_start,
+                            "SEQ_START",
+                            ContactMode::NormallyOpen,
+                        ),
+                        b_t01,
+                    ],
+                );
+                r2.comment = format!("Transition {} -> {} when {} pressed", s0, s1, x_start);
+
+                // Rung 3: STL s1
+                let mut r3 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            "M8000",
+                            "RUN",
+                            ContactMode::NormallyOpen,
+                        ),
+                        make_fx_func_elem(
+                            self.program.alloc_id(),
+                            crate::ladder::FxFuncOp::Stl,
+                            &[&s1],
+                        ),
+                    ],
+                );
+                r3.comment = format!("STL State {} (Step 1)", s1);
+
+                // Rung 4: Step 1 action: OUT y1 + TON t_step (2.0s)
+                let b_act1 = LadderElement::new_branch(
+                    self.program.alloc_id(),
+                    vec![
+                        vec![LadderElement::new_coil(
+                            self.program.alloc_id(),
+                            &y1,
+                            "STEP1_OUT",
+                            CoilMode::Normal,
+                        )],
+                        vec![LadderElement::new_ton(
+                            self.program.alloc_id(),
+                            &t_step,
+                            "T_STEP1",
+                            2000,
+                        )],
+                    ],
+                );
+                let mut r4 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            "M8000",
+                            "RUN",
+                            ContactMode::NormallyOpen,
+                        ),
+                        b_act1,
+                    ],
+                );
+                r4.comment = format!("Step 1 Action: Energize {} & run 2.0s timer {}", y1, t_step);
+
+                // Rung 5: Transition s1 -> s2 when t_step done
+                let b_t12 = LadderElement::new_branch(
+                    self.program.alloc_id(),
+                    vec![
+                        vec![LadderElement::new_coil(
+                            self.program.alloc_id(),
+                            &s2,
+                            "S_STEP2",
+                            CoilMode::SetLatch,
+                        )],
+                        vec![LadderElement::new_coil(
+                            self.program.alloc_id(),
+                            &s1,
+                            "S_STEP1",
+                            CoilMode::ResetUnlatch,
+                        )],
+                    ],
+                );
+                let mut r5 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &t_step,
+                            "T_STEP1",
+                            ContactMode::NormallyOpen,
+                        ),
+                        b_t12,
+                    ],
+                );
+                r5.comment = format!("Transition {} -> {} when {} completes", s1, s2, t_step);
+
+                // Rung 6: STL s2
+                let mut r6 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            "M8000",
+                            "RUN",
+                            ContactMode::NormallyOpen,
+                        ),
+                        make_fx_func_elem(
+                            self.program.alloc_id(),
+                            crate::ladder::FxFuncOp::Stl,
+                            &[&s2],
+                        ),
+                    ],
+                );
+                r6.comment = format!("STL State {} (Step 2)", s2);
+
+                // Rung 7: Step 2 action: OUT y2
+                let mut r7 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            "M8000",
+                            "RUN",
+                            ContactMode::NormallyOpen,
+                        ),
+                        LadderElement::new_coil(
+                            self.program.alloc_id(),
+                            &y2,
+                            "STEP2_OUT",
+                            CoilMode::Normal,
+                        ),
+                    ],
+                );
+                r7.comment = format!("Step 2 Action: Energize {}", y2);
+
+                // Rung 8: Transition s2 -> s0 on x_done
+                let b_t20 = LadderElement::new_branch(
+                    self.program.alloc_id(),
+                    vec![
+                        vec![LadderElement::new_coil(
+                            self.program.alloc_id(),
+                            &s0,
+                            "S_IDLE",
+                            CoilMode::SetLatch,
+                        )],
+                        vec![LadderElement::new_coil(
+                            self.program.alloc_id(),
+                            &s2,
+                            "S_STEP2",
+                            CoilMode::ResetUnlatch,
+                        )],
+                    ],
+                );
+                let mut r8 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &x_done,
+                            "SEQ_DONE",
+                            ContactMode::NormallyOpen,
+                        ),
+                        b_t20,
+                    ],
+                );
+                r8.comment = format!("Transition {} -> {} when {} triggered", s2, s0, x_done);
+
+                // Rung 9: RET
+                let mut r9 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            "M8000",
+                            "RUN",
+                            ContactMode::NormallyOpen,
+                        ),
+                        make_fx_func_elem(
+                            self.program.alloc_id(),
+                            crate::ladder::FxFuncOp::Ret,
+                            &[],
+                        ),
+                    ],
+                );
+                r9.comment = "RET: Exit STL Step Ladder Block".to_string();
+
+                vec![r0, r1, r2, r3, r4, r5, r6, r7, r8, r9]
+            }
+
+            CircuitSnippet::ModbusAdprwRead => {
+                let x_en = alloc_addr("X");
+                // Reserve two contiguous D registers for K2 words read by ADPRW
+                let d_dest = next_unused_contiguous_d_pair(&used, series);
+                used.insert(canonical_fx_address(&d_dest));
+
+                let adprw = make_fx_func_elem(
+                    self.program.alloc_id(),
+                    crate::ladder::FxFuncOp::Adprw,
+                    &["K1", "H03", "K0", "K2", &d_dest],
+                );
+                let mut r0 = Rung::with_elements(
+                    0,
+                    vec![
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            &x_en,
+                            "MB_POLL_EN",
+                            ContactMode::NormallyOpen,
+                        ),
+                        LadderElement::new_contact(
+                            self.program.alloc_id(),
+                            "M8013",
+                            "CLK_1S",
+                            ContactMode::RisingEdge,
+                        ),
+                        adprw,
+                    ],
+                );
+                r0.comment = format!(
+                    "FX3U Modbus RTU Master Read: Slave 1, FC03, Reg 0, 2 Words -> {}",
+                    d_dest
+                );
+                vec![r0]
+            }
+        };
+
+        let replace_initial_blank = self.program.rungs.len() == 1
+            && self.program.rungs[0].elements.is_empty()
+            && self.program.rungs[0].comment.trim().is_empty();
+
+        let first_idx = if replace_initial_blank {
+            self.program.rungs = new_rungs;
+            0
+        } else {
+            let idx = self.program.rungs.len();
+            self.program.rungs.extend(new_rungs);
+            idx
+        };
+
+        self.program.reindex_rungs();
+        self.selected_rung_idx = Some(first_idx);
+        self.clear_element_selection();
+        self.is_dirty = true;
+        Ok(first_idx)
+    }
+}
+
+/// Reusable industrial ladder circuit templates insertable via [`Document::insert_circuit_snippet`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CircuitSnippet {
+    StartStopSealIn,
+    BlinkerTimer,
+    EdgeToggle,
+    InputDebounce,
+    StarDeltaStarter,
+    StlStepSequence,
+    ModbusAdprwRead,
+}
+
+impl CircuitSnippet {
+    pub fn all() -> &'static [Self] {
+        &[
+            Self::StartStopSealIn,
+            Self::BlinkerTimer,
+            Self::EdgeToggle,
+            Self::InputDebounce,
+            Self::StarDeltaStarter,
+            Self::StlStepSequence,
+            Self::ModbusAdprwRead,
+        ]
+    }
+
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::StartStopSealIn => "Start / Stop Seal-In",
+            Self::BlinkerTimer => "Dual-Timer Blinker",
+            Self::EdgeToggle => "Pushbutton Toggle (ALTP)",
+            Self::InputDebounce => "Input Debounce Filter",
+            Self::StarDeltaStarter => "Star-Delta Starter",
+            Self::StlStepSequence => "STL 3-Step Sequence",
+            Self::ModbusAdprwRead => "Modbus RTU Read (ADPRW)",
+        }
+    }
+
+    pub fn description(&self) -> &'static str {
+        match self {
+            Self::StartStopSealIn => "3-wire latching motor starter with NO start & NC stop.",
+            Self::BlinkerTimer => "Self-resetting 1s ON / 1s OFF cyclic flasher (2 TONs).",
+            Self::EdgeToggle => "Single-button ON/OFF flip-flop using FX ALTP pulse.",
+            Self::InputDebounce => "100ms ON/OFF delay filter to reject switch bounce.",
+            Self::StarDeltaStarter => "Main, Star, Delta contactors with interlock & 5s timer.",
+            Self::StlStepSequence => "3-state SFC step ladder (S0->S1->S2) with STL / RET.",
+            Self::ModbusAdprwRead => "FX3U Modbus RTU FC03 polling every 1s via M8013.",
+        }
+    }
+
+    pub fn requires_fx3u(&self) -> bool {
+        matches!(self, Self::ModbusAdprwRead)
+    }
+}
+
+fn canonical_fx_address(addr: &str) -> String {
+    let canon = LadderProgram::canonical_address(addr);
+    if let Some(rest) = canon.strip_prefix('S') {
+        if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(n) = rest.parse::<usize>() {
+                return format!("S{}", n);
+            }
+        }
+    }
+    if let Some(rest) = canon.strip_prefix('P') {
+        if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(n) = rest.parse::<usize>() {
+                return format!("P{}", n);
+            }
+        }
+    }
+    canon
+}
+
+fn next_unused_address_from_set(
+    used: &std::collections::HashSet<String>,
+    series: crate::ladder::FxSeries,
+    prefix: &str,
+) -> String {
+    let pfx: String = prefix
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    let pfx = if pfx.is_empty() { "M" } else { pfx.as_str() };
+
+    match pfx {
+        "X" | "Y" => {
+            let max_idx = if pfx == "X" {
+                usize::from(series.max_x_index())
+            } else {
+                usize::from(series.max_y_index())
+            };
+            for idx in 0..=max_idx {
+                let candidate = format!("{}{:o}", pfx, idx);
+                if !used.contains(&candidate) {
+                    return candidate;
+                }
+            }
+            format!("{}0", pfx)
+        }
+        "M" => {
+            let max_idx = usize::from(series.max_m_index());
+            for idx in 0..=max_idx {
+                let candidate = format!("M{}", idx);
+                if !used.contains(&candidate) {
+                    return candidate;
+                }
+            }
+            "M0".to_string()
+        }
+        "S" => {
+            let max_idx = usize::from(series.max_s_index());
+            for idx in 0..=max_idx {
+                let candidate = format!("S{}", idx);
+                if !used.contains(&candidate) {
+                    return candidate;
+                }
+            }
+            "S0".to_string()
+        }
+        "T" => {
+            let max_idx = usize::from(series.max_t_index());
+            for idx in 0..=max_idx {
+                let candidate = format!("T{}", idx);
+                if !used.contains(&candidate) {
+                    return candidate;
+                }
+            }
+            "T0".to_string()
+        }
+        "C" => {
+            let max_idx = usize::from(series.max_c_index());
+            for idx in 0..=max_idx {
+                let candidate = format!("C{}", idx);
+                if !used.contains(&candidate) {
+                    return candidate;
+                }
+            }
+            "C0".to_string()
+        }
+        "D" => {
+            let max_idx = usize::from(series.max_d_index());
+            for idx in 0..=max_idx {
+                let candidate = format!("D{}", idx);
+                if !used.contains(&candidate) {
+                    return candidate;
+                }
+            }
+            "D0".to_string()
+        }
+        "P" => {
+            let max_idx = usize::from(series.max_p_index());
+            for idx in 0..=max_idx {
+                let candidate = format!("P{}", idx);
+                if !used.contains(&candidate) {
+                    return candidate;
+                }
+            }
+            "P0".to_string()
+        }
+        other => {
+            for idx in 0..=9999usize {
+                let candidate = format!("{}{}", other, idx);
+                if !used.contains(&candidate) {
+                    return candidate;
+                }
+            }
+            format!("{}0", other)
+        }
+    }
+}
+
+fn next_unused_contiguous_d_pair(
+    used: &std::collections::HashSet<String>,
+    series: crate::ladder::FxSeries,
+) -> String {
+    let max_idx = usize::from(series.max_d_index());
+    for idx in 0..max_idx {
+        let d0 = format!("D{}", idx);
+        let d1 = format!("D{}", idx + 1);
+        if !used.contains(&d0) && !used.contains(&d1) {
+            return d0;
+        }
+    }
+    next_unused_address_from_set(used, series, "D")
+}
+
+fn make_fx_func_elem(id: u64, op: crate::ladder::FxFuncOp, args: &[&str]) -> LadderElement {
+    let mut el = LadderElement::new_fx_func(id, op);
+    let mut params = crate::ladder::FxFuncParams::new(op);
+    for (i, a) in args.iter().enumerate().take(5) {
+        params.args[i] = (*a).to_string();
+    }
+    let primary = params.primary_dest().to_string();
+    if !primary.is_empty() {
+        el.name = primary.clone();
+        el.target_reg = primary;
+    }
+    el.fx_func = Some(params);
+    el
 }
 
 /// Options for [`Document::find_text`] / [`Document::replace_all`].
@@ -1494,7 +2730,7 @@ pub struct FindOptions {
     pub whole_word: bool,
 }
 
-/// Which element field a [`FindHit`] matched in.
+/// Which element or network field a [`FindHit`] matched in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindField {
     Name,
@@ -1503,6 +2739,8 @@ pub enum FindField {
     TargetReg,
     FbIn1,
     FbIn2,
+    FxArg(usize),
+    RungComment,
 }
 
 impl FindField {
@@ -1514,6 +2752,13 @@ impl FindField {
             FindField::TargetReg => "target_reg",
             FindField::FbIn1 => "fb.in1",
             FindField::FbIn2 => "fb.in2",
+            FindField::FxArg(0) => "arg1",
+            FindField::FxArg(1) => "arg2",
+            FindField::FxArg(2) => "arg3",
+            FindField::FxArg(3) => "arg4",
+            FindField::FxArg(4) => "arg5",
+            FindField::FxArg(_) => "arg",
+            FindField::RungComment => "rung.comment",
         }
     }
 }
@@ -1725,6 +2970,524 @@ mod clipboard_find_tests {
         doc.set_single_selection(Some(0), 99);
         doc.delete_selected_element();
         assert!(doc.element_by_id(99).is_none());
+    }
+
+    #[test]
+    fn copy_element_series_and_self_drop_unique_ids_and_undo() {
+        let mut doc = sample_doc();
+        let x0_id = doc.program.rungs[0].elements[0].id;
+        let y0_id = doc.program.rungs[0].elements[1].id;
+
+        // 1. Copy X0 to the Left of Y0 (another element)
+        let undo_before = doc.undo_stack.len();
+        let copy1 = doc
+            .copy_element(x0_id, 0, Some(y0_id), InsertPosition::Left)
+            .expect("copy next to another element should succeed");
+        assert_ne!(copy1, x0_id);
+        assert_eq!(doc.undo_stack.len(), undo_before + 1);
+        assert_eq!(doc.program.rungs[0].elements.len(), 3);
+        assert_eq!(doc.program.rungs[0].elements[0].id, x0_id);
+        assert_eq!(doc.program.rungs[0].elements[1].id, copy1);
+        assert_eq!(doc.program.rungs[0].elements[1].name, "X0");
+        assert_eq!(doc.program.rungs[0].elements[1].symbol, "START");
+        assert_eq!(doc.program.rungs[0].elements[2].id, y0_id);
+        assert_eq!(doc.selected_element_id, Some(copy1));
+
+        // 2. Self-drop: copy X0 directly to the Right of itself
+        let copy2 = doc
+            .copy_element(x0_id, 0, Some(x0_id), InsertPosition::Right)
+            .expect("self-drop Right should succeed");
+        assert_ne!(copy2, x0_id);
+        assert_ne!(copy2, copy1);
+        assert_eq!(doc.program.rungs[0].elements.len(), 4);
+        assert_eq!(doc.program.rungs[0].elements[0].id, x0_id);
+        assert_eq!(doc.program.rungs[0].elements[1].id, copy2);
+
+        // 3. Self-drop: copy X0 directly to the Left of itself
+        let copy3 = doc
+            .copy_element(x0_id, 0, Some(x0_id), InsertPosition::Left)
+            .expect("self-drop Left should succeed");
+        assert_eq!(doc.program.rungs[0].elements.len(), 5);
+        assert_eq!(doc.program.rungs[0].elements[0].id, copy3);
+        assert_eq!(doc.program.rungs[0].elements[1].id, x0_id);
+
+        // All IDs across document must be unique
+        let ids = all_ids(&doc);
+        let mut dedup = ids.clone();
+        dedup.sort();
+        dedup.dedup();
+        assert_eq!(ids.len(), dedup.len(), "all ids must be unique: {:?}", ids);
+
+        // Single undo reverts copy3 cleanly
+        assert!(doc.undo());
+        assert_eq!(doc.program.rungs[0].elements.len(), 4);
+        assert!(doc.element_by_id(copy3).is_none());
+        assert!(doc.element_by_id(x0_id).is_some());
+    }
+
+    #[test]
+    fn copy_element_parallel_self_and_coil() {
+        let mut doc = sample_doc();
+        let x0_id = doc.program.rungs[0].elements[0].id;
+        let y0_id = doc.program.rungs[0].elements[1].id;
+
+        // TopParallel self-drop on Contact X0
+        let x0_copy = doc
+            .copy_element(x0_id, 0, Some(x0_id), InsertPosition::TopParallel)
+            .expect("TopParallel self-drop on contact should succeed");
+        assert_ne!(x0_copy, x0_id);
+        assert_eq!(doc.program.rungs[0].elements[0].element_type, TypeTag::Branch);
+        assert_eq!(doc.program.rungs[0].elements[0].branch_paths.len(), 2);
+        assert_eq!(doc.program.rungs[0].elements[0].branch_paths[0][0].id, x0_copy);
+        assert_eq!(doc.program.rungs[0].elements[0].branch_paths[1][0].id, x0_id);
+        assert!(doc.element_by_id(x0_id).is_some());
+        assert!(doc.element_by_id(x0_copy).is_some());
+
+        // BottomParallel self-drop on Coil Y0 -> valid parallel output branch
+        let y0_copy = doc
+            .copy_element(y0_id, 0, Some(y0_id), InsertPosition::BottomParallel)
+            .expect("BottomParallel self-drop on coil should succeed");
+        assert_ne!(y0_copy, y0_id);
+        let tail = doc.program.rungs[0].elements.last().unwrap();
+        assert_eq!(tail.element_type, TypeTag::Branch);
+        assert_eq!(tail.branch_paths.len(), 2);
+        assert_eq!(tail.branch_paths[0][0].id, y0_id);
+        assert_eq!(tail.branch_paths[1][0].id, y0_copy);
+        assert!(doc.last_edit_rejection.is_none());
+    }
+
+    #[test]
+    fn copy_element_to_new_rung_and_undo() {
+        let mut doc = sample_doc();
+        let x0_id = doc.program.rungs[0].elements[0].id;
+        assert_eq!(doc.program.rungs.len(), 1);
+
+        // Append copy to new rung at end
+        let copy_end = doc
+            .copy_element_to_new_rung(x0_id, None)
+            .expect("copy_element_to_new_rung append should succeed");
+        assert_eq!(doc.program.rungs.len(), 2);
+        assert_eq!(doc.program.rungs[0].elements[0].id, x0_id);
+        assert_eq!(doc.program.rungs[1].elements.len(), 1);
+        assert_eq!(doc.program.rungs[1].elements[0].id, copy_end);
+        assert_eq!(doc.program.rungs[1].elements[0].name, "X0");
+        assert_eq!(doc.selected_rung_idx, Some(1));
+        assert_eq!(doc.selected_element_id, Some(copy_end));
+
+        // Insert copy at specific index 0
+        let copy_idx0 = doc
+            .copy_element_to_new_rung(x0_id, Some(0))
+            .expect("copy_element_to_new_rung insert at 0 should succeed");
+        assert_eq!(doc.program.rungs.len(), 3);
+        assert_eq!(doc.program.rungs[0].elements[0].id, copy_idx0);
+        assert_eq!(doc.program.rungs[1].elements[0].id, x0_id);
+        assert_eq!(doc.selected_rung_idx, Some(0));
+        assert_eq!(doc.selected_element_id, Some(copy_idx0));
+
+        // Single undo reverts insertion at index 0 cleanly
+        assert!(doc.undo());
+        assert_eq!(doc.program.rungs.len(), 2);
+        assert!(doc.element_by_id(copy_idx0).is_none());
+        assert!(doc.element_by_id(x0_id).is_some());
+    }
+
+    #[test]
+    fn copy_element_rolls_back_on_structural_regression() {
+        let mut doc = sample_doc();
+        let y0_id = doc.program.rungs[0].elements[1].id;
+        let snapshot_before = doc.program.clone();
+        let undo_len_before = doc.undo_stack.len();
+
+        // Series Coil (Right of Y0) violates R08 and must be rolled back
+        let res = doc.copy_element(y0_id, 0, Some(y0_id), InsertPosition::Right);
+        assert!(res.is_none(), "series coil copy must return None");
+        assert_eq!(doc.program, snapshot_before);
+        assert_eq!(doc.undo_stack.len(), undo_len_before);
+        assert!(doc
+            .last_edit_rejection
+            .as_deref()
+            .unwrap_or("")
+            .contains("[R08]"));
+    }
+
+    #[test]
+    fn copy_element_resets_runtime_state() {
+        let mut doc = sample_doc();
+        let x0_id = doc.program.rungs[0].elements[0].id;
+        {
+            let src = doc.element_by_id_mut(x0_id).unwrap();
+            src.is_energized = true;
+            src.current_accum = 42;
+            src.is_done = true;
+        }
+
+        let copy_id = doc
+            .copy_element(x0_id, 0, Some(x0_id), InsertPosition::Right)
+            .expect("copy should succeed");
+        let copied = doc.element_by_id(copy_id).expect("copied element must exist");
+        assert!(!copied.is_energized);
+        assert_eq!(copied.current_accum, 0);
+        assert!(!copied.is_done);
+
+        // Source element keeps its runtime state untouched
+        let src = doc.element_by_id(x0_id).expect("source element must remain");
+        assert!(src.is_energized);
+        assert_eq!(src.current_accum, 42);
+        assert!(src.is_done);
+    }
+
+    #[test]
+    fn apply_il_str_preserves_symbols_and_supports_single_undo() {
+        let mut doc = sample_doc();
+        doc.program.hardware = crate::FX1N_HARDWARE_NAME.to_string();
+        doc.program.title = "Conveyor Line A".to_string();
+        doc.set_global_symbol("X0", "ปุ่มเริ่ม", Some("Start button"));
+        doc.set_global_symbol("Y10", "สายพาน", Some("Main conveyor motor"));
+        doc.is_dirty = false;
+
+        let original_program = doc.program.clone();
+        let undo_before = doc.undo_stack.len();
+
+        // Apply edited Pure GX Works2 IL (no VAR section, no Target Hardware header, with step numbers)
+        let edited_gx_il = "   0  LD   X0\n   1  OUT  Y10\n   2  LD   X1\n   3  OUT  Y0\n   4  END\n";
+        doc.apply_il_str(edited_gx_il)
+            .expect("apply_il_str should accept pure GX Works2 IL");
+
+        assert!(doc.is_dirty);
+        assert_eq!(doc.undo_stack.len(), undo_before + 1);
+        assert_eq!(doc.program.rungs.len(), 2);
+        assert_eq!(doc.program.hardware, crate::FX1N_HARDWARE_NAME);
+        assert_eq!(doc.program.title, "Conveyor Line A");
+
+        // Verify custom symbols were preserved and re-enriched onto the new elements
+        assert_eq!(doc.program.symbols.get_symbol("Y10"), Some("สายพาน"));
+        assert_eq!(doc.program.symbols.get_symbol("X0"), Some("ปุ่มเริ่ม"));
+        assert_eq!(doc.program.rungs[0].elements[0].name, "X0");
+        assert_eq!(doc.program.rungs[0].elements[0].symbol, "ปุ่มเริ่ม");
+        assert_eq!(doc.program.rungs[0].elements[1].name, "Y10");
+        assert_eq!(doc.program.rungs[0].elements[1].symbol, "สายพาน");
+        assert_eq!(doc.program.rungs[0].elements[1].comment, "Main conveyor motor");
+
+        // Single undo restores the original program completely
+        assert!(doc.undo());
+        assert_eq!(doc.program, original_program);
+    }
+
+    #[test]
+    fn find_and_replace_fx_func_operands_and_syncs_dest() {
+        let mut doc = Document::new_empty();
+        let x0_id = doc.program.alloc_id();
+        let mov_id = doc.program.alloc_id();
+        let add_id = doc.program.alloc_id();
+
+        let mut mov = LadderElement::new_fx_func(mov_id, crate::ladder::FxFuncOp::Mov);
+        if let Some(ref mut fx) = mov.fx_func {
+            fx.args[0] = "K100".to_string();
+            fx.args[1] = "D10".to_string();
+        }
+        mov.name = "D10".to_string();
+        mov.target_reg = "D10".to_string();
+
+        let mut add = LadderElement::new_fx_func(add_id, crate::ladder::FxFuncOp::Add);
+        if let Some(ref mut fx) = add.fx_func {
+            fx.args[0] = "D10".to_string();
+            fx.args[1] = "D100".to_string();
+            fx.args[2] = "D20".to_string();
+        }
+        add.name = "D20".to_string();
+        add.target_reg = "D20".to_string();
+
+        doc.program.rungs[0].elements.push(LadderElement::new_contact(
+            x0_id,
+            "X0",
+            "TRIG",
+            ContactMode::NormallyOpen,
+        ));
+        doc.program.rungs[0].elements.push(mov);
+        doc.add_rung();
+        doc.program.rungs[1].elements.push(add);
+
+        // Whole-word search for D10 hits MOV arg2 and ADD arg1, skipping D100
+        let ww = FindOptions {
+            match_case: false,
+            whole_word: true,
+        };
+        let hits = doc.find_text("d10", ww);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].elem_id, mov_id);
+        assert_eq!(hits[0].field, FindField::FxArg(1));
+        assert_eq!(hits[0].field.label(), "arg2");
+        assert_eq!(hits[1].elem_id, add_id);
+        assert_eq!(hits[1].field, FindField::FxArg(0));
+        assert_eq!(hits[1].field.label(), "arg1");
+
+        // Replace D10 -> D50 updates both FxFunc args AND keeps MOV's name/target_reg in sync
+        let undo_before = doc.undo_stack.len();
+        let replaced = doc.replace_all("D10", "D50", ww);
+        assert_eq!(replaced, 2);
+        assert_eq!(doc.undo_stack.len(), undo_before + 1);
+
+        let mov_el = doc.element_by_id(mov_id).unwrap();
+        assert_eq!(mov_el.fx_func.as_ref().unwrap().args[1], "D50");
+        assert_eq!(mov_el.name, "D50");
+        assert_eq!(mov_el.target_reg, "D50");
+
+        let add_el = doc.element_by_id(add_id).unwrap();
+        assert_eq!(add_el.fx_func.as_ref().unwrap().args[0], "D50");
+        assert_eq!(add_el.fx_func.as_ref().unwrap().args[1], "D100");
+        assert_eq!(add_el.fx_func.as_ref().unwrap().args[2], "D20");
+
+        // Single undo reverts all operand replacements cleanly
+        assert!(doc.undo());
+        assert_eq!(doc.element_by_id(mov_id).unwrap().fx_func.as_ref().unwrap().args[1], "D10");
+        assert_eq!(doc.element_by_id(mov_id).unwrap().name, "D10");
+        assert_eq!(doc.element_by_id(add_id).unwrap().fx_func.as_ref().unwrap().args[0], "D10");
+    }
+
+    #[test]
+    fn find_and_replace_rung_comments_and_undo() {
+        let mut doc = sample_doc();
+        doc.program.rungs[0].comment = "Pump A Start Interlock".to_string();
+        doc.add_rung();
+        doc.program.rungs[1].comment = "pump a Alarm Reset".to_string();
+
+        // Case-insensitive search finds both rung comments
+        let ci_hits = doc.find_text("pump a", FindOptions::default());
+        assert_eq!(ci_hits.len(), 2);
+        assert_eq!(ci_hits[0].rung_idx, 0);
+        assert_eq!(ci_hits[0].elem_id, 0);
+        assert_eq!(ci_hits[0].field, FindField::RungComment);
+        assert_eq!(ci_hits[0].field.label(), "rung.comment");
+        assert_eq!(ci_hits[1].rung_idx, 1);
+        assert_eq!(ci_hits[1].field, FindField::RungComment);
+
+        // Case-sensitive search finds only rung 0
+        let cs = FindOptions {
+            match_case: true,
+            whole_word: false,
+        };
+        let cs_hits = doc.find_text("Pump A", cs);
+        assert_eq!(cs_hits.len(), 1);
+        assert_eq!(cs_hits[0].rung_idx, 0);
+
+        // Replace All updates both comments in one undo step
+        let undo_before = doc.undo_stack.len();
+        let n = doc.replace_all("Pump A", "Pump B", FindOptions::default());
+        assert_eq!(n, 2);
+        assert_eq!(doc.undo_stack.len(), undo_before + 1);
+        assert_eq!(doc.program.rungs[0].comment, "Pump B Start Interlock");
+        assert_eq!(doc.program.rungs[1].comment, "Pump B Alarm Reset");
+
+        assert!(doc.undo());
+        assert_eq!(doc.program.rungs[0].comment, "Pump A Start Interlock");
+        assert_eq!(doc.program.rungs[1].comment, "pump a Alarm Reset");
+    }
+
+    #[test]
+    fn reset_simulation_cold_clears_retain_memory_while_warm_reset_preserves_it() {
+        let mut doc = sample_doc();
+        doc.start_simulation();
+        // Write to both volatile and retentive memory (M64..M95, D96..D127)
+        doc.simulator.set_var_value("M0", true);
+        doc.simulator.set_var_value("M64", true);
+        doc.simulator.set_var_value("M95", true);
+        doc.simulator.write_word("D0", 123);
+        doc.simulator.write_word("D96", 4567);
+        doc.simulator.write_word("D127", -890);
+        doc.step_simulation(50);
+
+        // Warm reset preserves RETAIN area, wipes volatile
+        doc.reset_simulation();
+        assert!(doc.simulator.is_stopped());
+        assert_eq!(doc.simulator.scan_count, 0);
+        assert!(!doc.simulator.get_var_value("M0"));
+        assert_eq!(doc.simulator.read_word("D0"), 0);
+        assert!(doc.simulator.get_var_value("M64"));
+        assert!(doc.simulator.get_var_value("M95"));
+        assert_eq!(doc.simulator.read_word("D96"), 4567);
+        assert_eq!(doc.simulator.read_word("D127"), -890);
+
+        // Cold reset wipes BOTH volatile AND RETAIN memory cleanly
+        doc.start_simulation();
+        doc.step_simulation(50);
+        doc.reset_simulation_cold();
+        assert!(doc.simulator.is_stopped());
+        assert_eq!(doc.simulator.scan_count, 0);
+        assert_eq!(doc.simulator.simulation_time_ms, 0);
+        assert!(!doc.simulator.get_var_value("M64"));
+        assert!(!doc.simulator.get_var_value("M95"));
+        assert_eq!(doc.simulator.read_word("D96"), 0);
+        assert_eq!(doc.simulator.read_word("D127"), 0);
+        assert!(doc.simulator.get_var_value("M8000"));
+        assert_eq!(doc.simulator.read_word("D8000"), 100);
+    }
+
+    #[test]
+    fn suggest_next_unused_address_respects_octal_and_symbol_table() {
+        let mut doc = Document::new_empty();
+        assert_eq!(doc.suggest_next_unused_address("x"), "X0");
+        assert_eq!(doc.suggest_next_unused_address("Y"), "Y0");
+        assert_eq!(doc.suggest_next_unused_address("m"), "M0");
+        assert_eq!(doc.suggest_next_unused_address("s"), "S0");
+        assert_eq!(doc.suggest_next_unused_address("t"), "T0");
+        assert_eq!(doc.suggest_next_unused_address("c"), "C0");
+        assert_eq!(doc.suggest_next_unused_address("d"), "D0");
+
+        // Occupy X0..X7 in ladder + symbol table -> must jump to X10 (never X8/X9!)
+        for oct in 0..8 {
+            let addr = format!("X{:o}", oct);
+            if oct < 4 {
+                let id = doc.program.alloc_id();
+                doc.program.rungs[0].elements.push(LadderElement::new_contact(
+                    id,
+                    &addr,
+                    &format!("IN_{}", oct),
+                    ContactMode::NormallyOpen,
+                ));
+            } else {
+                doc.program
+                    .symbols
+                    .set_symbol(&addr, &format!("SYM_X{}", oct), None);
+            }
+        }
+        assert_eq!(doc.suggest_next_unused_address("X"), "X10");
+        assert_eq!(doc.suggest_next_unused_address("x"), "X10");
+
+        // Occupy X10..X17 -> must jump to X20
+        for oct in 8..16 {
+            doc.program
+                .symbols
+                .set_symbol(&format!("X{:o}", oct), &format!("SYM_X{:o}", oct), None);
+        }
+        assert_eq!(doc.suggest_next_unused_address("X"), "X20");
+
+        // Octal check on Y as well: Y0..Y7 -> Y10
+        for oct in 0..8 {
+            doc.program
+                .symbols
+                .set_symbol(&format!("Y{:o}", oct), &format!("OUT_{}", oct), None);
+        }
+        assert_eq!(doc.suggest_next_unused_address("y"), "Y10");
+
+        // Decimal addressing for M, S, T, C, D: M0..M7 -> M8 (decimal!)
+        for dec in 0..8 {
+            doc.program
+                .symbols
+                .set_symbol(&format!("M{}", dec), &format!("FLAG_{}", dec), None);
+        }
+        assert_eq!(doc.suggest_next_unused_address("M"), "M8");
+        doc.program.symbols.set_symbol("M8", "FLAG_8", None);
+        doc.program.symbols.set_symbol("M9", "FLAG_9", None);
+        assert_eq!(doc.suggest_next_unused_address("m"), "M10");
+
+        // Symbol-table-only reservation on T0, C0, D0, S0
+        doc.program.symbols.set_symbol("T0", "TIMER_0", None);
+        doc.program.symbols.set_symbol("C0", "CNT_0", None);
+        doc.program.symbols.set_symbol("D0", "REG_0", None);
+        doc.program.symbols.set_symbol("S0", "STATE_0", None);
+        assert_eq!(doc.suggest_next_unused_address("T"), "T1");
+        assert_eq!(doc.suggest_next_unused_address("C"), "C1");
+        assert_eq!(doc.suggest_next_unused_address("D"), "D1");
+        assert_eq!(doc.suggest_next_unused_address("S"), "S1");
+    }
+
+    #[test]
+    fn all_circuit_snippets_validate_compile_avoid_collisions_and_undo() {
+        assert_eq!(CircuitSnippet::all().len(), 7);
+        assert!(CircuitSnippet::ModbusAdprwRead.requires_fx3u());
+
+        for &snippet in CircuitSnippet::all() {
+            assert!(!snippet.title().is_empty());
+            assert!(!snippet.description().is_empty());
+
+            // 1. Insert into empty FX3U document
+            let mut doc = Document::new_empty();
+            doc.program.set_fx_series(crate::ladder::FxSeries::Fx3u);
+            let before = doc.program.clone();
+            let undo_before = doc.undo_stack.len();
+
+            let first_idx = doc
+                .insert_circuit_snippet(snippet)
+                .unwrap_or_else(|e| panic!("Snippet {:?} failed on FX3U: {}", snippet, e));
+            assert_eq!(first_idx, 0);
+            assert_eq!(doc.selected_rung_idx, Some(0));
+            assert_eq!(doc.undo_stack.len(), undo_before + 1);
+            assert!(doc.is_dirty);
+
+            // Must validate with zero errors and compile cleanly to FX3U bytecode
+            let report = crate::validator::validate_program(&doc.program);
+            assert!(
+                report.can_compile(),
+                "Snippet {:?} failed validation: {:?}",
+                snippet,
+                report.issues
+            );
+            assert_eq!(
+                report.warning_count(),
+                0,
+                "Snippet {:?} produced warnings: {:?}",
+                snippet,
+                report.issues
+            );
+            crate::fx_compiler::compile_ladder_to_fx(&doc.program)
+                .unwrap_or_else(|e| panic!("Snippet {:?} failed FX3U compile: {}", snippet, e));
+
+            // Every element ID must be unique
+            let ids = all_ids(&doc);
+            let mut dedup = ids.clone();
+            dedup.sort();
+            dedup.dedup();
+            assert_eq!(ids.len(), dedup.len(), "Duplicate IDs in {:?}", snippet);
+
+            // 2. Inserting the SAME snippet a second time must avoid address collisions (no double-coil!)
+            let rungs_after_first = doc.program.rungs.len();
+            let second_idx = doc
+                .insert_circuit_snippet(snippet)
+                .unwrap_or_else(|e| panic!("Second insert of {:?} failed: {}", snippet, e));
+            assert_eq!(second_idx, rungs_after_first);
+            let report2 = crate::validator::validate_program(&doc.program);
+            assert!(
+                report2.can_compile(),
+                "Second insert of {:?} failed validation: {:?}",
+                snippet,
+                report2.issues
+            );
+            let xref = crate::cross_ref::build_cross_reference(&doc.program);
+            assert_eq!(
+                xref.double_coil_count, 0,
+                "Second insert of {:?} caused double-coil collision!",
+                snippet
+            );
+            crate::fx_compiler::compile_ladder_to_fx(&doc.program).unwrap_or_else(|e| {
+                panic!("Second insert of {:?} failed FX3U compile: {}", snippet, e)
+            });
+
+            // 3. Single undo removes the second insert; second undo restores the empty program
+            assert!(doc.undo());
+            assert_eq!(doc.program.rungs.len(), rungs_after_first);
+            assert!(doc.undo());
+            assert_eq!(doc.program, before);
+
+            // 4. Verify FX1N gating
+            let mut fx1n_doc = Document::new_empty();
+            fx1n_doc.program.set_fx_series(crate::ladder::FxSeries::Fx1n);
+            let res = fx1n_doc.insert_circuit_snippet(snippet);
+            if snippet.requires_fx3u() {
+                assert!(res.is_err(), "FX3U-only snippet {:?} must fail on FX1N", snippet);
+            } else {
+                res.unwrap_or_else(|e| panic!("Snippet {:?} should work on FX1N: {}", snippet, e));
+                let r1n = crate::validator::validate_program(&fx1n_doc.program);
+                assert!(
+                    r1n.can_compile(),
+                    "Snippet {:?} failed FX1N validation: {:?}",
+                    snippet,
+                    r1n.issues
+                );
+                crate::fx_compiler::compile_ladder_to_fx(&fx1n_doc.program).unwrap_or_else(|e| {
+                    panic!("Snippet {:?} failed FX1N compile: {}", snippet, e)
+                });
+            }
+        }
     }
 }
 

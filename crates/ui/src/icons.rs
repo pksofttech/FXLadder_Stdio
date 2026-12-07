@@ -57,6 +57,7 @@ pub enum VectorIcon {
     MonitorSim,
     PlugLink,
     CpuChip,
+    DownloadToPlc,
     UploadFromPlc,
     SyncAlert,
     // Debug / Force HUD Icons
@@ -896,6 +897,33 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: VectorIcon, color: Color3
                     pin_stroke,
                 );
             }
+        }
+        VectorIcon::DownloadToPlc => {
+            // Downward arrow entering a continuous U-shaped tray/base (mirror of UploadFromPlc)
+            let ty = c.y + r * 0.72;
+            let tl = c.x - r * 0.78;
+            let tr = c.x + r * 0.78;
+            painter.add(egui::epaint::PathShape::line(
+                vec![
+                    pos2(tl, c.y + r * 0.32),
+                    pos2(tl, ty),
+                    pos2(tr, ty),
+                    pos2(tr, c.y + r * 0.32),
+                ],
+                Stroke::new(1.5, color),
+            ));
+
+            let arrow_stroke = Stroke::new(1.6, color);
+            let tip = pos2(c.x, c.y + r * 0.36);
+            painter.line_segment([pos2(c.x, c.y - r * 0.76), tip], arrow_stroke);
+            painter.add(egui::epaint::PathShape::line(
+                vec![
+                    pos2(c.x - r * 0.44, tip.y - r * 0.44),
+                    tip,
+                    pos2(c.x + r * 0.44, tip.y - r * 0.44),
+                ],
+                arrow_stroke,
+            ));
         }
         VectorIcon::UploadFromPlc => {
             // Upward arrow exiting a continuous U-shaped tray/base

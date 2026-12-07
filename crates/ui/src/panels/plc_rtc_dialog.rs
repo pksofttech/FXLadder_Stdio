@@ -117,7 +117,6 @@ pub fn render_plc_rtc_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
 
     let palette = app.theme.palette();
     let pc_now = pc_local_rtc_now();
-    let mut open = app.show_plc_rtc_dialog;
     let mut trigger_sync_pc = false;
     let mut trigger_read = false;
     let mut trigger_load_pc = false;
@@ -131,8 +130,8 @@ pub fn render_plc_rtc_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
     let target_w = 540.0_f32.min(max_w);
 
     Window::new("PLC Real-Time Clock (RTC) — D8013–D8019")
+        .title_bar(false)
         .order(egui::Order::Foreground)
-        .open(&mut open)
         .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Blue))
         .min_width(target_w)
         .default_width(target_w)
@@ -143,14 +142,16 @@ pub fn render_plc_rtc_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
 
-            dialog_style::draw_dialog_header(
+            if dialog_style::draw_dialog_header_closable(
                 ui,
                 palette,
                 DialogAccent::Blue,
                 "RTC CLOCK",
                 "PLC Real-Time Clock (RTC)",
                 Some("Mitsubishi FX1N / FX3U Special Data Registers D8013–D8019"),
-            );
+            ) {
+                close_clicked = true;
+            }
 
             // 1. Live Clock Comparison Card + Sync from PC Quick Action
             dialog_style::dialog_section_card(ui, palette, Some("Clock Comparison"), |ui| {
@@ -454,7 +455,7 @@ pub fn render_plc_rtc_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
             });
         });
 
-    if close_clicked || !open {
+    if close_clicked {
         app.show_plc_rtc_dialog = false;
     }
 

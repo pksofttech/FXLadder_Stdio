@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
-use egui::{Color32, CornerRadius, RichText, Stroke, Window};
+use egui::{CornerRadius, RichText, Stroke, Window};
 use serde::{Deserialize, Serialize};
 use crate::app::CanvasApp;
 use crate::panels::dialog_style::{self, DialogAccent};
@@ -415,7 +415,6 @@ pub fn render_update_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
 
     let palette = app.theme.palette();
     let is_light = palette.is_light();
-    let mut open_win = app.updater.show_window;
     let mut close_win = false;
     let mut trigger_check = false;
     let mut trigger_install: Option<(String, Option<String>)> = None;
@@ -424,19 +423,17 @@ pub fn render_update_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
 
     let sim_active = app.doc.simulator.is_active();
     let block_reason = AppUpdater::safety_block_reason(app.online_mode, sim_active, app.doc.is_dirty);
-
-    let input_bg = if is_light {
-        Color32::from_rgb(241, 245, 249)
-    } else {
-        Color32::from_rgb(24, 26, 30)
-    };
+    let is_busy_now = matches!(
+        app.updater.status,
+        UpdateStatus::Checking | UpdateStatus::Downloading { .. }
+    );
 
     let max_w = (ctx.content_rect().width() - 32.0).max(460.0);
     let target_w = 500.0_f32.min(max_w);
 
     Window::new("Software Update")
+        .title_bar(false)
         .order(egui::Order::Foreground)
-        .open(&mut open_win)
         .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Blue))
         .min_width(target_w)
         .default_width(target_w)
@@ -445,79 +442,53 @@ pub fn render_update_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
         .resizable(true)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .show(ctx, |ui| {
-            dialog_style::draw_dialog_header(
+            if dialog_style::draw_dialog_header_closable(
                 ui,
                 palette,
                 DialogAccent::Blue,
                 "UPDATER",
                 "Software Update",
                 Some("Release Manager & Safety-Checked Installer"),
-            );
+            ) && !is_busy_now
+            {
+                close_win = true;
+            }
             ui.add_space(6.0);
 
             // 1. Compact 1-Line Version / Target Strip
-            let header_bg = if is_light {
-                Color32::from_rgb(235, 242, 252)
-            } else {
-                palette.pill_bg
-            };
-            let header_border = if is_light {
-                Color32::from_rgb(165, 190, 222)
-            } else {
-                palette.card_border
-            };
-
-            egui::Frame::NONE
-                .fill(header_bg)
-                .stroke(Stroke::new(1.0, header_border))
-                .corner_radius(CornerRadius::same(5))
-                .inner_margin(egui::Margin::symmetric(12, 8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("FXLadder Studio")
-                                .size(13.5)
-                                .strong()
-                                .color(palette.accent_heading),
-                        );
-                        let (ver_bg, ver_border, ver_fg) = if is_light {
-                            (
-                                Color32::from_rgb(220, 252, 231),
-                                Color32::from_rgb(110, 215, 150),
-                                Color32::from_rgb(21, 128, 61),
-                            )
-                        } else {
-                            (
-                                Color32::from_rgba_unmultiplied(39, 174, 96, 42),
-                                Color32::from_rgba_unmultiplied(70, 210, 120, 120),
-                                palette.accent_ok,
-                            )
-                        };
-                        egui::Frame::new()
-                            .fill(ver_bg)
-                            .stroke(Stroke::new(1.0, ver_border))
-                            .corner_radius(CornerRadius::same(4))
-                            .inner_margin(egui::Margin::symmetric(6, 1))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(format!("v{}", AppUpdater::current_version()))
-                                        .size(11.0)
-                                        .strong()
-                                        .color(ver_fg),
-                                );
-                            });
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            dialog_style::dialog_section_card(ui, palette, None, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("FXLadder Studio")
+                            .size(13.0)
+                            .strong()
+                            .color(palette.accent_heading),
+                    );
+                    egui::Frame::NONE
+                        .fill(palette.accent_ok.gamma_multiply(0.16))
+                        .stroke(Stroke::new(1.0, palette.accent_ok.gamma_multiply(0.45)))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(egui::Margin::symmetric(6, 1))
+                        .show(ui, |ui| {
                             ui.label(
-                                RichText::new(AppUpdater::current_target())
+                                RichText::new(format!("v{}", AppUpdater::current_version()))
                                     .monospace()
-                                    .size(10.5)
-                                    .color(palette.rung_text_dim),
+                                    .size(11.0)
+                                    .strong()
+                                    .color(palette.accent_ok),
                             );
                         });
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(AppUpdater::current_target())
+                                .monospace()
+                                .size(10.5)
+                                .color(palette.rung_text_dim),
+                        );
                     });
                 });
+            });
 
             ui.add_space(6.0);
 
@@ -537,160 +508,94 @@ pub fn render_update_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
             .id_salt("updater_source_cfg_collapse")
             .default_open(false)
             .show(ui, |ui| {
-                egui::Frame::new()
-                    .fill(palette.card_bg)
-                    .stroke(Stroke::new(1.0, palette.card_border))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(egui::Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal_wrapped(|ui| {
-                            for (is_custom, label) in [
-                                (false, "GitHub Releases"),
-                                (true, "Private Server (JSON)"),
-                            ] {
-                                let selected = app.updater.use_custom_server == is_custom;
-                                let (btn_bg, btn_border, btn_fg) = if selected {
-                                    if is_light {
-                                        (
-                                            Color32::from_rgb(24, 100, 196),
-                                            Color32::from_rgb(18, 78, 160),
-                                            Color32::WHITE,
-                                        )
-                                    } else {
-                                        (
-                                            Color32::from_rgb(45, 105, 175),
-                                            Color32::from_rgb(100, 165, 235),
-                                            Color32::WHITE,
-                                        )
-                                    }
-                                } else if is_light {
-                                    (
-                                        Color32::from_rgb(241, 245, 249),
-                                        Color32::from_rgb(190, 203, 220),
-                                        palette.text_primary,
-                                    )
-                                } else {
-                                    (
-                                        palette.pill_bg,
-                                        palette.card_border,
-                                        palette.text_primary,
-                                    )
-                                };
+                dialog_style::dialog_section_card(ui, palette, None, |ui| {
+                    let mut source_tab: u8 = if app.updater.use_custom_server { 1 } else { 0 };
+                    let tabs = [
+                        (0u8, "GitHub Releases", None),
+                        (1u8, "Private Server (JSON)", None),
+                    ];
+                    if dialog_style::segmented_tabs(ui, palette, &tabs, &mut source_tab) {
+                        app.updater.use_custom_server = source_tab == 1;
+                        settings_changed = true;
+                    }
 
-                                let tab_btn = egui::Button::new(
-                                    RichText::new(label)
+                    ui.add_space(6.0);
+
+                    if !app.updater.use_custom_server {
+                        egui::Grid::new("updater_github_cfg_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("Repository Owner:")
                                         .size(11.5)
-                                        .strong()
-                                        .color(btn_fg),
-                                )
-                                .fill(btn_bg)
-                                .stroke(Stroke::new(1.0, btn_border))
-                                .corner_radius(CornerRadius::same(5))
-                                .min_size(egui::vec2(130.0, 24.0));
-
-                                if ui.add(tab_btn).clicked() && !selected {
-                                    app.updater.use_custom_server = is_custom;
+                                        .color(palette.text_primary),
+                                );
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut app.updater.repo_owner)
+                                            .hint_text(DEFAULT_REPO_OWNER)
+                                            .desired_width(240.0),
+                                    )
+                                    .changed()
+                                {
                                     settings_changed = true;
                                 }
-                            }
-                        });
+                                ui.end_row();
 
-                        ui.add_space(4.0);
-                        ui.separator();
-                        ui.add_space(4.0);
-
-                        if !app.updater.use_custom_server {
-                            egui::Grid::new("updater_github_cfg_grid")
-                                .num_columns(2)
-                                .spacing([10.0, 6.0])
-                                .show(ui, |ui| {
-                                    ui.label(
-                                        RichText::new("Repository Owner:")
-                                            .size(11.5)
-                                            .color(palette.text_primary),
-                                    );
-                                    if ui
-                                        .add(
-                                            egui::TextEdit::singleline(&mut app.updater.repo_owner)
-                                                .background_color(input_bg)
-                                                .text_color(palette.text_primary)
-                                                .hint_text(DEFAULT_REPO_OWNER)
-                                                .desired_width(240.0),
-                                        )
-                                        .changed()
-                                    {
-                                        settings_changed = true;
-                                    }
-                                    ui.end_row();
-
-                                    ui.label(
-                                        RichText::new("Repository Name:")
-                                            .size(11.5)
-                                            .color(palette.text_primary),
-                                    );
-                                    if ui
-                                        .add(
-                                            egui::TextEdit::singleline(&mut app.updater.repo_name)
-                                                .background_color(input_bg)
-                                                .text_color(palette.text_primary)
-                                                .hint_text(DEFAULT_REPO_NAME)
-                                                .desired_width(240.0),
-                                        )
-                                        .changed()
-                                    {
-                                        settings_changed = true;
-                                    }
-                                    ui.end_row();
-                                });
-                        } else {
-                            ui.label(
-                                RichText::new("Manifest URL (latest.json):")
-                                    .size(11.5)
-                                    .color(palette.symbol_subtext),
-                            );
-                            ui.add_space(2.0);
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut app.updater.custom_manifest_url)
-                                        .background_color(input_bg)
-                                        .text_color(palette.text_primary)
-                                        .hint_text("https://updates.example.com/fxladder-studio/latest.json")
-                                        .desired_width(ui.available_width()),
-                                )
-                                .changed()
-                            {
-                                settings_changed = true;
-                            }
+                                ui.label(
+                                    RichText::new("Repository Name:")
+                                        .size(11.5)
+                                        .color(palette.text_primary),
+                                );
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut app.updater.repo_name)
+                                            .hint_text(DEFAULT_REPO_NAME)
+                                            .desired_width(240.0),
+                                    )
+                                    .changed()
+                                {
+                                    settings_changed = true;
+                                }
+                                ui.end_row();
+                            });
+                    } else {
+                        ui.label(
+                            RichText::new("Manifest URL (latest.json):")
+                                .size(11.5)
+                                .color(palette.rung_text_dim),
+                        );
+                        ui.add_space(2.0);
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut app.updater.custom_manifest_url)
+                                    .hint_text("https://updates.example.com/fxladder-studio/latest.json")
+                                    .desired_width(ui.available_width()),
+                            )
+                            .changed()
+                        {
+                            settings_changed = true;
                         }
-                    });
+                    }
+                });
             });
 
             ui.add_space(6.0);
 
             // 3. Industrial Safety Guard Banner
             if let Some(reason) = block_reason {
-                let (warn_bg, warn_border, warn_title_fg, warn_body_fg) = if is_light {
-                    (
-                        Color32::from_rgb(254, 243, 199),
-                        Color32::from_rgb(217, 119, 6),
-                        Color32::from_rgb(180, 83, 9),
-                        Color32::from_rgb(120, 53, 15),
-                    )
-                } else {
-                    (
-                        Color32::from_rgba_unmultiplied(230, 126, 34, 32),
-                        palette.accent_warn,
-                        palette.accent_warn,
-                        palette.text_primary,
-                    )
-                };
-
-                egui::Frame::new()
-                    .fill(warn_bg)
-                    .stroke(Stroke::new(1.0, warn_border))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(egui::Margin::symmetric(12, 8))
+                let warn_col = DialogAccent::Orange.color(palette);
+                let resp = egui::Frame::NONE
+                    .fill(warn_col.gamma_multiply(0.12))
+                    .stroke(Stroke::new(1.0, warn_col.gamma_multiply(0.55)))
+                    .corner_radius(CornerRadius::same(5))
+                    .inner_margin(egui::Margin {
+                        left: 13,
+                        right: 12,
+                        top: 8,
+                        bottom: 8,
+                    })
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.vertical(|ui| {
@@ -699,23 +604,19 @@ pub fn render_update_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                                     RichText::new("Safety Lock Active")
                                         .size(11.5)
                                         .strong()
-                                        .color(warn_title_fg),
+                                        .color(warn_col),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    let action_btn_bg = if is_light {
-                                        Color32::from_rgb(255, 251, 235)
-                                    } else {
-                                        Color32::from_rgb(55, 42, 24)
-                                    };
                                     if app.online_mode {
                                         let btn = egui::Button::new(
                                             RichText::new("Stop Online")
                                                 .size(11.0)
                                                 .strong()
-                                                .color(warn_title_fg),
+                                                .color(warn_col),
                                         )
-                                        .fill(action_btn_bg)
-                                        .stroke(Stroke::new(1.0, warn_border));
+                                        .fill(palette.card_bg)
+                                        .stroke(Stroke::new(1.0, warn_col.gamma_multiply(0.65)))
+                                        .corner_radius(CornerRadius::same(4));
                                         if ui.add(btn).clicked() {
                                             app.stop_online_monitoring();
                                         }
@@ -724,10 +625,11 @@ pub fn render_update_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                                             RichText::new("Stop Sim")
                                                 .size(11.0)
                                                 .strong()
-                                                .color(warn_title_fg),
+                                                .color(warn_col),
                                         )
-                                        .fill(action_btn_bg)
-                                        .stroke(Stroke::new(1.0, warn_border));
+                                        .fill(palette.card_bg)
+                                        .stroke(Stroke::new(1.0, warn_col.gamma_multiply(0.65)))
+                                        .corner_radius(CornerRadius::same(4));
                                         if ui.add(btn).clicked() {
                                             app.reset_run_mode();
                                         }
@@ -736,10 +638,11 @@ pub fn render_update_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                                             RichText::new("Save Project")
                                                 .size(11.0)
                                                 .strong()
-                                                .color(warn_title_fg),
+                                                .color(warn_col),
                                         )
-                                        .fill(action_btn_bg)
-                                        .stroke(Stroke::new(1.0, warn_border));
+                                        .fill(palette.card_bg)
+                                        .stroke(Stroke::new(1.0, warn_col.gamma_multiply(0.65)))
+                                        .corner_radius(CornerRadius::same(4));
                                         if ui.add(btn).clicked() {
                                             app.save_or_save_as();
                                         }
@@ -751,65 +654,44 @@ pub fn render_update_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                                 egui::Label::new(
                                     RichText::new(reason)
                                         .size(11.0)
-                                        .color(warn_body_fg),
+                                        .color(palette.text_primary),
                                 )
                                 .wrap(),
                             );
                         });
                     });
+                let r = resp.response.rect;
+                let stripe_rect = egui::Rect::from_min_max(r.min, egui::pos2(r.min.x + 3.0, r.max.y));
+                ui.painter().rect_filled(
+                    stripe_rect,
+                    CornerRadius { nw: 5, sw: 5, ne: 0, se: 0 },
+                    warn_col,
+                );
                 ui.add_space(6.0);
             }
 
             // 4. Status & Release Notes Area
             let status_snapshot = app.updater.status.clone();
             let (status_bg, status_border) = match &status_snapshot {
-                UpdateStatus::Error(_) => {
-                    if is_light {
-                        (
-                            Color32::from_rgb(254, 242, 242),
-                            Color32::from_rgb(248, 113, 113),
-                        )
-                    } else {
-                        (
-                            Color32::from_rgba_unmultiplied(220, 53, 69, 28),
-                            palette.accent_danger,
-                        )
-                    }
-                }
+                UpdateStatus::Error(_) => (
+                    palette.accent_danger.gamma_multiply(0.12),
+                    palette.accent_danger.gamma_multiply(0.55),
+                ),
                 UpdateStatus::UpToDate { .. }
                 | UpdateStatus::UpdateAvailable { .. }
-                | UpdateStatus::ReadyToRestart { .. } => {
-                    if is_light {
-                        (
-                            Color32::from_rgb(240, 253, 244),
-                            Color32::from_rgb(110, 215, 150),
-                        )
-                    } else {
-                        (
-                            palette.pill_bg,
-                            palette.accent_ok,
-                        )
-                    }
-                }
+                | UpdateStatus::ReadyToRestart { .. } => (
+                    palette.accent_ok.gamma_multiply(if is_light { 0.08 } else { 0.10 }),
+                    palette.accent_ok.gamma_multiply(0.55),
+                ),
                 UpdateStatus::Idle | UpdateStatus::Checking | UpdateStatus::Downloading { .. } => {
-                    if is_light {
-                        (
-                            Color32::from_rgb(241, 245, 249),
-                            Color32::from_rgb(186, 201, 222),
-                        )
-                    } else {
-                        (
-                            palette.pill_bg,
-                            palette.card_border,
-                        )
-                    }
+                    (palette.pill_bg, palette.card_border)
                 }
             };
 
-            egui::Frame::new()
+            egui::Frame::NONE
                 .fill(status_bg)
                 .stroke(Stroke::new(1.0, status_border))
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(CornerRadius::same(5))
                 .inner_margin(egui::Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -882,21 +764,10 @@ pub fn render_update_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                                         .color(palette.text_primary),
                                 );
                                 ui.add_space(2.0);
-                                egui::Frame::new()
-                                    .fill(if is_light {
-                                        Color32::from_rgb(255, 255, 255)
-                                    } else {
-                                        Color32::from_rgb(20, 22, 26)
-                                    })
-                                    .stroke(Stroke::new(
-                                        1.0,
-                                        if is_light {
-                                            Color32::from_rgb(190, 205, 225)
-                                        } else {
-                                            palette.card_border
-                                        },
-                                    ))
-                                    .corner_radius(CornerRadius::same(6))
+                                egui::Frame::NONE
+                                    .fill(palette.canvas_bg)
+                                    .stroke(Stroke::new(1.0, palette.card_border))
+                                    .corner_radius(CornerRadius::same(5))
                                     .inner_margin(egui::Margin::symmetric(10, 8))
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
@@ -1062,7 +933,7 @@ pub fn render_update_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
-    if !open_win || close_win {
+    if close_win {
         app.updater.show_window = false;
     }
 }

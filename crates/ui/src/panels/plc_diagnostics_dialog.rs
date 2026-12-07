@@ -15,9 +15,9 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
     }
 
     let palette = app.theme.palette();
-    let mut open = app.show_plc_diagnostics;
     let mut trigger_refresh = false;
     let mut close_clicked = false;
+    let target_mcu = app.plc_target().mcu_name();
 
     let has_error = app
         .plc_diagnostics
@@ -33,8 +33,8 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
     let target_w = 560.0_f32.min(max_w);
 
     Window::new("PLC Diagnostics — D8004 / D8060–D8067")
+        .title_bar(false)
         .order(egui::Order::Foreground)
-        .open(&mut open)
         .frame(dialog_style::dialog_window_frame(palette, accent))
         .min_width(target_w)
         .default_width(target_w)
@@ -48,7 +48,7 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
             let connected_info = app.plc_conn.state().connected_info().cloned();
             let model_title = match &connected_info {
                 Some(info) => format!("{} PLC Diagnostics & Error Codes", info.identity.series_name),
-                None => format!("{} PLC Diagnostics & Error Codes", app.plc_target().mcu_name()),
+                None => format!("{} PLC Diagnostics & Error Codes", target_mcu),
             };
             let header_sub = match &connected_info {
                 Some(info) => {
@@ -69,14 +69,16 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
                 }
             };
 
-            dialog_style::draw_dialog_header(
+            if dialog_style::draw_dialog_header_closable(
                 ui,
                 palette,
                 accent,
                 "DIAGNOSTICS",
                 &model_title,
                 Some(&header_sub),
-            );
+            ) {
+                close_clicked = true;
+            }
 
             if let Some(info) = &connected_info {
                 let wdt_str = info
@@ -126,12 +128,16 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
                     );
                 }
                 None => {
+                    let hint = format!(
+                        "Click Refresh from PLC to read D8004 and D8060–D8067 from the {} PLC.",
+                        target_mcu
+                    );
                     dialog_style::dialog_status_banner(
                         ui,
                         palette,
                         DialogAccent::Blue,
                         "Not Read Yet",
-                        Some("Click Refresh to read D8004 and D8060–D8067 from the FX3U PLC."),
+                        Some(&hint),
                     );
                 }
             }
@@ -317,24 +323,27 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
                 );
             }
 
-            // 5. Action Row
+            // 5. Action Row (standardized: [Close] [Primary CTA] right-aligned)
             ui.separator();
             ui.horizontal(|ui| {
-                let refresh_btn = dialog_style::primary_button(
-                    "Refresh from PLC",
-                    palette,
-                    DialogAccent::Blue,
-                    148.0,
-                );
-                if ui
-                    .add(refresh_btn)
-                    .on_hover_text("Read D8004 and D8060–D8067 from the connected FX3U PLC")
-                    .clicked()
-                {
-                    trigger_refresh = true;
-                }
-
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let refresh_btn = dialog_style::primary_button(
+                        "Refresh from PLC",
+                        palette,
+                        DialogAccent::Blue,
+                        148.0,
+                    );
+                    if ui
+                        .add(refresh_btn)
+                        .on_hover_text(format!(
+                            "Read D8004 and D8060–D8067 from the connected {} PLC",
+                            target_mcu
+                        ))
+                        .clicked()
+                    {
+                        trigger_refresh = true;
+                    }
+
                     if ui
                         .add(dialog_style::secondary_button("Close", palette, 76.0))
                         .clicked()
@@ -345,7 +354,7 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
             });
         });
 
-    if close_clicked || !open {
+    if close_clicked {
         app.show_plc_diagnostics = false;
     }
 

@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 
 use fxladder_core::{
     fx_force_bit_address, FxClient, FxDiagnostics, FxError, FxParameterHeader, FxPlcIdentity,
-    FxRtcDateTime, FxStatus, FxTransport, PlcStatusSnapshot, FX_MAX_PROGRAM_BYTES,
+    FxProgramBackup, FxRtcDateTime, FxStatus, FxTransport, PlcStatusSnapshot, FX_MAX_PROGRAM_BYTES,
 };
 
 use crate::serial::{self, FxProbeResult, SerialFxTransport};
+use crate::target::PlcTarget;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlcConnectionConfig {
@@ -134,6 +135,53 @@ pub enum WriteParamOutcome {
         status_suffix: String,
         remote_running: bool,
     },
+}
+
+/// Raw program bytes uploaded from the PLC for Verify / Compare inspection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyReadResult {
+    pub bytes: Vec<u8>,
+    pub port: String,
+    pub baud: u32,
+}
+
+/// Outcome of an asynchronous pre-write backup restore write to the PLC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreBackupOutcome {
+    NeedsStopConfirm(String),
+    Restored {
+        bytes_written: usize,
+        port: String,
+        baud: u32,
+        status_label: String,
+        remote_running: bool,
+        warnings: Vec<String>,
+    },
+}
+
+/// Trim a raw PLC program snapshot (e.g. from [`FxProgramBackup`] or raw flash read)
+/// to end cleanly at the first 16-bit aligned `END` (`0F 00`) instruction.
+pub fn normalize_fx_backup_bytes(raw: &[u8]) -> Result<Vec<u8>, String> {
+    if raw.is_empty() {
+        return Err("PLC program backup is empty".to_string());
+    }
+    if raw.len() % 2 != 0 {
+        return Err(format!(
+            "PLC program backup length ({} bytes) must be even",
+            raw.len()
+        ));
+    }
+    let mut idx = 0usize;
+    while idx + 1 < raw.len() {
+        if raw[idx] == 0x0F && raw[idx + 1] == 0x00 {
+            return Ok(raw[..idx + 2].to_vec());
+        }
+        idx += 2;
+    }
+    Err(
+        "PLC program snapshot does not contain an END (0F 00) instruction; cannot safely restore or compare incomplete bytes"
+            .to_string(),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -324,6 +372,15 @@ enum ConnCmd {
         max_bytes: usize,
         fallback: PlcConnectionConfig,
     },
+    VerifyReadAsync {
+        max_bytes: usize,
+        fallback: PlcConnectionConfig,
+    },
+    RestoreBackupAsync {
+        program_bytes: Vec<u8>,
+        force_stop: bool,
+        fallback: PlcConnectionConfig,
+    },
     #[allow(dead_code)]
     ReadStatus {
         fallback: PlcConnectionConfig,
@@ -375,6 +432,11 @@ enum ConnCmd {
 struct WorkerHandle {
     cmd_tx: Sender<ConnCmd>,
     evt_rx: Receiver<PlcConnectionEvent>,
+    backup_rx: Receiver<FxProgramBackup>,
+    verify_rx: Receiver<Result<VerifyReadResult, String>>,
+    verify_progress_rx: Receiver<(String, f32)>,
+    restore_rx: Receiver<Result<RestoreBackupOutcome, String>>,
+    restore_progress_rx: Receiver<(String, f32)>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -386,6 +448,12 @@ pub struct PlcConnectionManager {
     state: PlcConnectionState,
     worker: Option<WorkerHandle>,
     pending_poll_plan: DynamicPollPlan,
+    last_config: PlcConnectionConfig,
+    last_backup: Option<FxProgramBackup>,
+    verify_in_progress: bool,
+    verify_progress: Option<(String, f32)>,
+    restore_in_progress: bool,
+    restore_progress: Option<(String, f32)>,
 }
 
 impl Default for PlcConnectionManager {
@@ -400,6 +468,12 @@ impl PlcConnectionManager {
             state: PlcConnectionState::Disconnected,
             worker: None,
             pending_poll_plan: DynamicPollPlan::default(),
+            last_config: PlcConnectionConfig::default(),
+            last_backup: None,
+            verify_in_progress: false,
+            verify_progress: None,
+            restore_in_progress: false,
+            restore_progress: None,
         }
     }
 
@@ -411,17 +485,99 @@ impl PlcConnectionManager {
         self.state.is_connected()
     }
 
+    /// Most recent pre-write PLC program backup captured automatically before a checked write.
+    pub fn last_backup(&self) -> Option<&FxProgramBackup> {
+        self.last_backup.as_ref()
+    }
+
+    /// Returns `true` if a pre-write PLC program backup is cached in memory.
+    pub fn has_backup(&self) -> bool {
+        self.last_backup.is_some()
+    }
+
+    /// Replace or clear the cached pre-write PLC program backup.
+    pub fn set_last_backup(&mut self, backup: Option<FxProgramBackup>) {
+        self.last_backup = backup;
+    }
+
+    /// Clear the cached pre-write PLC program backup.
+    pub fn clear_last_backup(&mut self) {
+        self.last_backup = None;
+    }
+
+    /// Returns `true` while an asynchronous Verify / Compare read is in flight.
+    pub fn is_verify_in_progress(&self) -> bool {
+        self.verify_in_progress
+    }
+
+    /// Latest stage text and progress fraction (`0.0..=1.0`) for an active Verify read.
+    pub fn verify_progress(&self) -> Option<(&str, f32)> {
+        self.verify_progress
+            .as_ref()
+            .map(|(stage, frac)| (stage.as_str(), *frac))
+    }
+
+    /// Returns `true` while an asynchronous Restore Last Backup write is in flight.
+    pub fn is_restore_in_progress(&self) -> bool {
+        self.restore_in_progress
+    }
+
+    /// Latest stage text and progress fraction (`0.0..=1.0`) for an active Restore Backup write.
+    pub fn restore_progress(&self) -> Option<(&str, f32)> {
+        self.restore_progress
+            .as_ref()
+            .map(|(stage, frac)| (stage.as_str(), *frac))
+    }
+
+    fn drain_internal_channels(&mut self) {
+        if let Some(ref w) = self.worker {
+            while let Ok(backup) = w.backup_rx.try_recv() {
+                self.last_backup = Some(backup);
+            }
+            while let Ok(prog) = w.verify_progress_rx.try_recv() {
+                if self.verify_in_progress {
+                    self.verify_progress = Some(prog);
+                }
+            }
+            while let Ok(prog) = w.restore_progress_rx.try_recv() {
+                if self.restore_in_progress {
+                    self.restore_progress = Some(prog);
+                }
+            }
+        }
+    }
+
     fn ensure_worker(&mut self) -> &Sender<ConnCmd> {
         if self.worker.is_none() {
             let (cmd_tx, cmd_rx) = mpsc::channel::<ConnCmd>();
             let (evt_tx, evt_rx) = mpsc::channel::<PlcConnectionEvent>();
-            let join = thread::spawn(move || worker_main(cmd_rx, evt_tx));
+            let (backup_tx, backup_rx) = mpsc::channel::<FxProgramBackup>();
+            let (verify_tx, verify_rx) = mpsc::channel::<Result<VerifyReadResult, String>>();
+            let (verify_progress_tx, verify_progress_rx) = mpsc::channel::<(String, f32)>();
+            let (restore_tx, restore_rx) = mpsc::channel::<Result<RestoreBackupOutcome, String>>();
+            let (restore_progress_tx, restore_progress_rx) = mpsc::channel::<(String, f32)>();
+            let join = thread::spawn(move || {
+                worker_main(
+                    cmd_rx,
+                    evt_tx,
+                    backup_tx,
+                    verify_tx,
+                    verify_progress_tx,
+                    restore_tx,
+                    restore_progress_tx,
+                )
+            });
             if self.pending_poll_plan != DynamicPollPlan::default() {
                 let _ = cmd_tx.send(ConnCmd::SetPollPlan(self.pending_poll_plan.clone()));
             }
             self.worker = Some(WorkerHandle {
                 cmd_tx,
                 evt_rx,
+                backup_rx,
+                verify_rx,
+                verify_progress_rx,
+                restore_rx,
+                restore_progress_rx,
                 join: Some(join),
             });
         }
@@ -429,6 +585,7 @@ impl PlcConnectionManager {
     }
 
     pub fn connect(&mut self, cfg: PlcConnectionConfig) {
+        self.last_config = cfg.clone();
         let port_hint = if cfg.port.trim().is_empty() {
             "Auto".to_string()
         } else {
@@ -516,6 +673,7 @@ impl PlcConnectionManager {
     }
 
     pub fn poll_events(&mut self) -> Vec<PlcConnectionEvent> {
+        self.drain_internal_channels();
         let mut events = Vec::new();
         if let Some(ref w) = self.worker {
             while let Ok(ev) = w.evt_rx.try_recv() {
@@ -559,12 +717,118 @@ impl PlcConnectionManager {
         max_bytes: usize,
         fallback: PlcConnectionConfig,
     ) -> Result<(), String> {
+        self.last_config = fallback.clone();
         let tx = self.ensure_worker();
         tx.send(ConnCmd::ReadProgramAsync {
             max_bytes,
             fallback,
         })
         .map_err(|_| "Connection worker stopped".to_string())
+    }
+
+    /// Trigger a non-blocking PLC program read for Verify / Compare without overwriting
+    /// the active editor document. Poll completion via [`Self::poll_verify_result`].
+    pub fn request_verify_read(&mut self, target: PlcTarget) -> Result<(), String> {
+        let fallback = self.last_config.clone();
+        self.request_verify_read_with_config(target, fallback)
+    }
+
+    /// Like [`Self::request_verify_read`], supplying an explicit fallback [`PlcConnectionConfig`].
+    pub fn request_verify_read_with_config(
+        &mut self,
+        target: PlcTarget,
+        fallback: PlcConnectionConfig,
+    ) -> Result<(), String> {
+        if self.verify_in_progress {
+            return Ok(());
+        }
+        self.last_config = fallback.clone();
+        self.verify_in_progress = true;
+        self.verify_progress = Some(("Reading PLC program for verify...".to_string(), 0.05));
+        let tx = self.ensure_worker();
+        if tx
+            .send(ConnCmd::VerifyReadAsync {
+                max_bytes: target.max_program_bytes(),
+                fallback,
+            })
+            .is_err()
+        {
+            self.verify_in_progress = false;
+            self.verify_progress = None;
+            return Err("Connection worker stopped".to_string());
+        }
+        Ok(())
+    }
+
+    /// Non-blocking poll for completion of [`Self::request_verify_read`].
+    pub fn poll_verify_result(&mut self) -> Option<Result<VerifyReadResult, String>> {
+        self.drain_internal_channels();
+        let mut latest = None;
+        if let Some(ref w) = self.worker {
+            while let Ok(res) = w.verify_rx.try_recv() {
+                latest = Some(res);
+            }
+        }
+        if latest.is_some() {
+            self.verify_in_progress = false;
+            self.verify_progress = None;
+        }
+        latest
+    }
+
+    /// Trigger a non-blocking restore of a previously captured [`FxProgramBackup`] back to the PLC
+    /// (stopping the PLC if running, writing & readback-verifying, then restoring RUN).
+    /// Poll completion via [`Self::poll_restore_result`].
+    pub fn request_restore_backup(&mut self, backup: FxProgramBackup) -> Result<(), String> {
+        let fallback = self.last_config.clone();
+        self.request_restore_backup_checked(backup, true, fallback)
+    }
+
+    /// Like [`Self::request_restore_backup`], allowing explicit control over `force_stop`
+    /// and fallback [`PlcConnectionConfig`].
+    pub fn request_restore_backup_checked(
+        &mut self,
+        backup: FxProgramBackup,
+        force_stop: bool,
+        fallback: PlcConnectionConfig,
+    ) -> Result<(), String> {
+        if self.restore_in_progress {
+            return Err("A backup restore transfer is already in progress".to_string());
+        }
+        let program_bytes = normalize_fx_backup_bytes(&backup.bytes)?;
+        self.last_config = fallback.clone();
+        self.restore_in_progress = true;
+        self.restore_progress = Some(("Preparing backup restore...".to_string(), 0.03));
+        let tx = self.ensure_worker();
+        if tx
+            .send(ConnCmd::RestoreBackupAsync {
+                program_bytes,
+                force_stop,
+                fallback,
+            })
+            .is_err()
+        {
+            self.restore_in_progress = false;
+            self.restore_progress = None;
+            return Err("Connection worker stopped".to_string());
+        }
+        Ok(())
+    }
+
+    /// Non-blocking poll for completion of [`Self::request_restore_backup`].
+    pub fn poll_restore_result(&mut self) -> Option<Result<RestoreBackupOutcome, String>> {
+        self.drain_internal_channels();
+        let mut latest = None;
+        if let Some(ref w) = self.worker {
+            while let Ok(res) = w.restore_rx.try_recv() {
+                latest = Some(res);
+            }
+        }
+        if latest.is_some() {
+            self.restore_in_progress = false;
+            self.restore_progress = None;
+        }
+        latest
     }
 
     #[allow(dead_code)]
@@ -608,6 +872,7 @@ impl PlcConnectionManager {
         force_stop: bool,
         fallback: PlcConnectionConfig,
     ) -> Result<WriteProgramOutcome, String> {
+        self.last_config = fallback.clone();
         let (reply, rx) = mpsc::sync_channel(1);
         let tx = self.ensure_worker();
         tx.send(ConnCmd::WriteProgramChecked {
@@ -618,8 +883,11 @@ impl PlcConnectionManager {
             reply,
         })
         .map_err(|_| "Connection worker stopped".to_string())?;
-        rx.recv()
-            .map_err(|_| "Connection worker closed before replying".to_string())?
+        let res = rx
+            .recv()
+            .map_err(|_| "Connection worker closed before replying".to_string())?;
+        self.drain_internal_channels();
+        res
     }
 
     pub fn start_write_program_async(
@@ -629,6 +897,7 @@ impl PlcConnectionManager {
         force_stop: bool,
         fallback: PlcConnectionConfig,
     ) -> Result<(), String> {
+        self.last_config = fallback.clone();
         let tx = self.ensure_worker();
         tx.send(ConnCmd::WriteProgramAsync {
             program_bytes,
@@ -824,6 +1093,11 @@ struct WorkerState {
     cached_extra_words: BTreeMap<String, i32>,
     cached_extra_bits: BTreeMap<String, bool>,
     evt_tx: Sender<PlcConnectionEvent>,
+    backup_tx: Sender<FxProgramBackup>,
+    verify_tx: Sender<Result<VerifyReadResult, String>>,
+    verify_progress_tx: Sender<(String, f32)>,
+    restore_tx: Sender<Result<RestoreBackupOutcome, String>>,
+    restore_progress_tx: Sender<(String, f32)>,
 }
 
 impl WorkerState {
@@ -1346,6 +1620,84 @@ impl WorkerState {
                 });
                 let _ = self.evt_tx.send(PlcConnectionEvent::UploadFinished(res));
             }
+            ConnCmd::VerifyReadAsync {
+                max_bytes,
+                fallback,
+            } => {
+                let prog_tx = self.verify_progress_tx.clone();
+                let _ = prog_tx.send(("Connecting to PLC...".to_string(), 0.05));
+                let res = self.with_session(&fallback, |c, port, baud| {
+                    let bytes = c.read_program_until_end_with_progress(
+                        max_bytes.min(FX_MAX_PROGRAM_BYTES),
+                        |p| {
+                            let _ = prog_tx.send((p.stage, p.fraction.clamp(0.0, 1.0)));
+                        },
+                    )?;
+                    Ok(VerifyReadResult {
+                        bytes,
+                        port: port.to_string(),
+                        baud,
+                    })
+                });
+                let _ = self.verify_tx.send(res);
+            }
+            ConnCmd::RestoreBackupAsync {
+                program_bytes,
+                force_stop,
+                fallback,
+            } => {
+                let prog_tx = self.restore_progress_tx.clone();
+                let _ = prog_tx.send(("Checking PLC RUN/STOP status...".to_string(), 0.05));
+                let mut final_status: Option<FxStatus> = None;
+                let res = self
+                    .with_session(&fallback, |c, port, baud| {
+                        let status = c.read_status()?;
+                        if status != FxStatus::Stop {
+                            if !force_stop {
+                                final_status = Some(status);
+                                return Ok(RestoreBackupOutcome::NeedsStopConfirm(status.label()));
+                            }
+                            let _ = prog_tx.send(("Stopping PLC...".to_string(), 0.10));
+                            stop_plc_for_write(c, &mut final_status)?;
+                        }
+
+                        let report = c.write_program_checked_with_progress(
+                            &program_bytes,
+                            None,
+                            |p| {
+                                let _ = prog_tx.send((
+                                    format!("Restoring backup: {}", p.stage),
+                                    p.fraction.clamp(0.0, 0.96),
+                                ));
+                            },
+                        )?;
+                        let _ = prog_tx.send(("Starting PLC RUN...".to_string(), 0.98));
+                        thread::sleep(Duration::from_millis(150));
+                        let run_res = c.request_run();
+                        let remote_running = matches!(&run_res, Ok(FxStatus::Run));
+                        let status_label = match &run_res {
+                            Ok(st) => {
+                                final_status = Some(*st);
+                                st.label()
+                            }
+                            Err(e) => format!("RUN check failed ({})", e),
+                        };
+                        let _ = prog_tx.send(("Restore complete".to_string(), 1.0));
+                        Ok(RestoreBackupOutcome::Restored {
+                            bytes_written: report.bytes_written,
+                            port: port.to_string(),
+                            baud,
+                            status_label,
+                            remote_running,
+                            warnings: report.warnings,
+                        })
+                    })
+                    .map_err(clean_write_error);
+                if let Some(st) = final_status {
+                    self.update_status(st);
+                }
+                let _ = self.restore_tx.send(res);
+            }
             ConnCmd::ReadStatus { fallback, reply } => {
                 let res = self.with_session(&fallback, |c, _, _| c.read_status());
                 if let Ok(st) = res {
@@ -1381,6 +1733,7 @@ impl WorkerState {
                 reply,
             } => {
                 let mut final_status: Option<FxStatus> = None;
+                let mut captured_backup: Option<FxProgramBackup> = None;
                 let res = self
                     .with_session(&fallback, |c, port, baud| {
                         let status = c.read_status()?;
@@ -1396,6 +1749,7 @@ impl WorkerState {
                             &program_bytes,
                             custom_header.as_ref(),
                         )?;
+                        captured_backup = report.backup;
                         thread::sleep(Duration::from_millis(150));
                         let run_res = c.request_run();
                         let remote_running = matches!(&run_res, Ok(FxStatus::Run));
@@ -1416,6 +1770,9 @@ impl WorkerState {
                         })
                     })
                     .map_err(clean_write_error);
+                if let Some(backup) = captured_backup {
+                    let _ = self.backup_tx.send(backup);
+                }
                 if let Some(st) = final_status {
                     self.update_status(st);
                 }
@@ -1437,6 +1794,7 @@ impl WorkerState {
                     fraction: 0.03,
                 });
                 let mut final_status: Option<FxStatus> = None;
+                let mut captured_backup: Option<FxProgramBackup> = None;
                 let res = self
                     .with_session(&fallback, |c, port, baud| {
                         let status = c.read_status()?;
@@ -1468,6 +1826,7 @@ impl WorkerState {
                                 });
                             },
                         )?;
+                        captured_backup = report.backup;
                         let _ = ev_tx.send(PlcConnectionEvent::TransferProgress {
                             direction: TransferDirection::DownloadToPlc,
                             stage: "Starting PLC RUN...".to_string(),
@@ -1502,6 +1861,9 @@ impl WorkerState {
                         })
                     })
                     .map_err(clean_write_error);
+                if let Some(backup) = captured_backup {
+                    let _ = self.backup_tx.send(backup);
+                }
                 if let Some(st) = final_status {
                     self.update_status(st);
                 }
@@ -1586,7 +1948,15 @@ impl WorkerState {
     }
 }
 
-fn worker_main(cmd_rx: Receiver<ConnCmd>, evt_tx: Sender<PlcConnectionEvent>) {
+fn worker_main(
+    cmd_rx: Receiver<ConnCmd>,
+    evt_tx: Sender<PlcConnectionEvent>,
+    backup_tx: Sender<FxProgramBackup>,
+    verify_tx: Sender<Result<VerifyReadResult, String>>,
+    verify_progress_tx: Sender<(String, f32)>,
+    restore_tx: Sender<Result<RestoreBackupOutcome, String>>,
+    restore_progress_tx: Sender<(String, f32)>,
+) {
     let mut st = WorkerState {
         client: None,
         active_info: None,
@@ -1606,6 +1976,11 @@ fn worker_main(cmd_rx: Receiver<ConnCmd>, evt_tx: Sender<PlcConnectionEvent>) {
         cached_extra_words: BTreeMap::new(),
         cached_extra_bits: BTreeMap::new(),
         evt_tx,
+        backup_tx,
+        verify_tx,
+        verify_progress_tx,
+        restore_tx,
+        restore_progress_tx,
     };
 
     loop {
@@ -1874,5 +2249,58 @@ mod tests {
         let mut client_stop = FxClient::new(QueueTransport { rx: rx_stop });
         let mut final_st3 = None;
         assert!(stop_plc_for_write(&mut client_stop, &mut final_st3).is_ok());
+    }
+
+    #[test]
+    fn normalize_fx_backup_bytes_trims_trailing_flash_padding_and_rejects_invalid() {
+        // Exact program ending with END (0F 00)
+        let exact = vec![0x00, 0x24, 0x00, 0xC5, 0x0F, 0x00];
+        assert_eq!(normalize_fx_backup_bytes(&exact).unwrap(), exact);
+
+        // Padded 32-byte backup snapshot with trailing 0xFF after END
+        let mut padded = exact.clone();
+        padded.resize(32, 0xFF);
+        assert_eq!(normalize_fx_backup_bytes(&padded).unwrap(), exact);
+
+        // Empty, odd-length, or missing END are rejected cleanly
+        assert!(normalize_fx_backup_bytes(&[]).is_err());
+        assert!(normalize_fx_backup_bytes(&[0x00, 0x24, 0x0F]).is_err());
+        assert!(normalize_fx_backup_bytes(&[0x00, 0x24, 0x00, 0xC5, 0xFF, 0xFF]).is_err());
+    }
+
+    #[test]
+    fn backup_cache_and_restore_validation_work_without_spawning_worker() {
+        let mut mgr = PlcConnectionManager::new();
+        assert!(!mgr.has_backup());
+        assert!(mgr.last_backup().is_none());
+        assert!(!mgr.is_verify_in_progress());
+        assert!(!mgr.is_restore_in_progress());
+        assert!(mgr.poll_verify_result().is_none());
+        assert!(mgr.poll_restore_result().is_none());
+
+        let backup = FxProgramBackup {
+            model_id: Some("6266".to_string()),
+            start_addr: 0x805C,
+            bytes: vec![0x00, 0x24, 0x00, 0xC5, 0x0F, 0x00, 0xFF, 0xFF],
+            checksum: 0x02F6,
+        };
+        mgr.set_last_backup(Some(backup.clone()));
+        assert!(mgr.has_backup());
+        assert_eq!(mgr.last_backup(), Some(&backup));
+        mgr.clear_last_backup();
+        assert!(!mgr.has_backup());
+
+        // Attempting to restore an invalid backup (missing END) fails synchronously
+        // without spawning the background worker thread.
+        let invalid_backup = FxProgramBackup {
+            model_id: None,
+            start_addr: 0x805C,
+            bytes: vec![0x00, 0x24, 0xFF, 0xFF],
+            checksum: 0,
+        };
+        let err = mgr.request_restore_backup(invalid_backup).unwrap_err();
+        assert!(err.contains("END"));
+        assert!(mgr.worker.is_none());
+        assert!(!mgr.is_restore_in_progress());
     }
 }

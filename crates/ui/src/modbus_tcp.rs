@@ -462,6 +462,19 @@ pub fn probe_modbus_tcp(cfg: &FactoryIoConfig) -> Result<BridgeProbeResult, Stri
                 (MB_FC_READ_DISCRETE_INPUTS, cfg.di_modbus_base)
             } else if cfg.ai_count > 0 {
                 (MB_FC_READ_INPUT_REGISTERS, cfg.ai_modbus_base)
+            } else if let Some(rule) = cfg
+                .custom_mappings
+                .iter()
+                .find(|r| r.enabled && r.count > 0)
+            {
+                match rule.kind {
+                    ModbusMapKind::InputRegister => (MB_FC_READ_INPUT_REGISTERS, rule.modbus_addr),
+                    ModbusMapKind::DiscreteInput => (MB_FC_READ_DISCRETE_INPUTS, rule.modbus_addr),
+                    ModbusMapKind::HoldingRegister => {
+                        (MB_FC_READ_HOLDING_REGISTERS, rule.modbus_addr)
+                    }
+                    ModbusMapKind::Coil => (MB_FC_READ_COILS, rule.modbus_addr),
+                }
             } else {
                 (MB_FC_READ_COILS, 0)
             };
@@ -551,6 +564,14 @@ pub fn collect_custom_mappings_from_simulator(
         if !rule.enabled || rule.count == 0 {
             continue;
         }
+        if cfg.role == ModbusTcpRole::Client
+            && matches!(
+                rule.kind,
+                ModbusMapKind::DiscreteInput | ModbusMapKind::InputRegister
+            )
+        {
+            continue;
+        }
         for i in 0..rule.count as usize {
             let Some(dev) = offset_plc_device(&rule.plc_device, i) else {
                 continue;
@@ -627,6 +648,10 @@ impl ModbusTcpBridgeHandle {
             guard.rx_count = 0;
             guard.error_count = 0;
             guard.latency_ms = 0;
+            guard.custom_bits_in.clear();
+            guard.custom_bits_out.clear();
+            guard.custom_words_in.clear();
+            guard.custom_words_out.clear();
             guard.status_text = match cfg.role {
                 ModbusTcpRole::Client => format!("Connecting to {}:{}...", cfg.host, cfg.port),
                 ModbusTcpRole::Server => format!("Starting server on {}:{}...", cfg.host, cfg.port),
@@ -1144,13 +1169,18 @@ fn read_mbap_frame(stream: &mut TcpStream) -> io::Result<Option<(u16, u8, Vec<u8
     Ok(Some((tx_id, unit_id, pdu)))
 }
 
+enum ClientExchangeOutcome {
+    Response(Vec<u8>),
+    Exception { fc: u8, code: u8 },
+}
+
 fn client_exchange(
     stream: &mut TcpStream,
     tx_id: &mut u16,
     unit_id: u8,
     pdu: &[u8],
     shared: &Arc<Mutex<FactoryIoShared>>,
-) -> io::Result<Vec<u8>> {
+) -> io::Result<ClientExchangeOutcome> {
     *tx_id = tx_id.wrapping_add(1);
     let req_tx_id = *tx_id;
     let frame = build_mbap_frame(req_tx_id, unit_id, pdu);
@@ -1185,13 +1215,12 @@ fn client_exchange(
     }
     if (resp_pdu[0] & 0x80) != 0 {
         let ex_code = resp_pdu.get(1).copied().unwrap_or(0);
-        return Err(io::Error::other(format!(
-            "Modbus exception FC 0x{:02X} code 0x{:02X}",
-            resp_pdu[0] & 0x7F,
-            ex_code
-        )));
+        return Ok(ClientExchangeOutcome::Exception {
+            fc: resp_pdu[0] & 0x7F,
+            code: ex_code,
+        });
     }
-    Ok(resp_pdu)
+    Ok(ClientExchangeOutcome::Response(resp_pdu))
 }
 
 // =============================================================================
@@ -1275,11 +1304,11 @@ fn run_client_worker(
             let poll_res = client_poll_cycle(&mut stream, &mut tx_id, &cfg, &shared);
 
             match poll_res {
-                Ok(()) => {
+                Ok(ex_opt) => {
                     let elapsed_ms = cycle_start.elapsed().as_millis().min(u32::MAX as u128) as u32;
                     if let Ok(mut guard) = shared.lock() {
                         guard.latency_ms = elapsed_ms;
-                        guard.last_error = None;
+                        guard.last_error = ex_opt;
                     }
                     let target = Duration::from_millis(cfg.poll_interval_ms);
                     if let Some(rem) = target.checked_sub(cycle_start.elapsed()) {
@@ -1317,7 +1346,18 @@ fn client_poll_cycle(
     tx_id: &mut u16,
     cfg: &FactoryIoConfig,
     shared: &Arc<Mutex<FactoryIoShared>>,
-) -> io::Result<()> {
+) -> io::Result<Option<String>> {
+    let mut last_exception: Option<String> = None;
+    let mut record_exception = |fc: u8, addr: u16, code: u8| {
+        if let Ok(mut guard) = shared.lock() {
+            guard.error_count = guard.error_count.saturating_add(1);
+        }
+        last_exception = Some(format!(
+            "Modbus exception FC 0x{:02X} @ {} (code 0x{:02X})",
+            fc, addr, code
+        ));
+    };
+
     // 1. Read Discrete Inputs (FC 0x02) -> X0..X27
     if cfg.di_count > 0 {
         let req = encode_read_pdu(
@@ -1325,20 +1365,26 @@ fn client_poll_cycle(
             cfg.di_modbus_base,
             cfg.di_count as u16,
         );
-        let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
-        let expected_bytes = cfg.di_count.div_ceil(8);
-        if resp[0] != MB_FC_READ_DISCRETE_INPUTS
-            || resp.len() < 2 + expected_bytes
-            || (resp[1] as usize) < expected_bytes
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Malformed FC 0x02 response",
-            ));
-        }
-        if let Ok(mut guard) = shared.lock() {
-            for i in 0..cfg.di_count {
-                guard.discrete_inputs[i] = (resp[2 + (i / 8)] & (1u8 << (i % 8))) != 0;
+        match client_exchange(stream, tx_id, cfg.unit_id, &req, shared)? {
+            ClientExchangeOutcome::Response(resp) => {
+                let expected_bytes = cfg.di_count.div_ceil(8);
+                if resp[0] != MB_FC_READ_DISCRETE_INPUTS
+                    || resp.len() < 2 + expected_bytes
+                    || (resp[1] as usize) < expected_bytes
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Malformed FC 0x02 response",
+                    ));
+                }
+                if let Ok(mut guard) = shared.lock() {
+                    for i in 0..cfg.di_count {
+                        guard.discrete_inputs[i] = (resp[2 + (i / 8)] & (1u8 << (i % 8))) != 0;
+                    }
+                }
+            }
+            ClientExchangeOutcome::Exception { fc, code } => {
+                record_exception(fc, cfg.di_modbus_base, code);
             }
         }
     }
@@ -1350,21 +1396,27 @@ fn client_poll_cycle(
             cfg.ai_modbus_base,
             cfg.ai_count as u16,
         );
-        let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
-        let expected_bytes = cfg.ai_count * 2;
-        if resp[0] != MB_FC_READ_INPUT_REGISTERS
-            || resp.len() < 2 + expected_bytes
-            || (resp[1] as usize) < expected_bytes
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Malformed FC 0x04 response",
-            ));
-        }
-        if let Ok(mut guard) = shared.lock() {
-            for i in 0..cfg.ai_count {
-                let off = 2 + i * 2;
-                guard.input_regs[i] = i16::from_be_bytes([resp[off], resp[off + 1]]) as i32;
+        match client_exchange(stream, tx_id, cfg.unit_id, &req, shared)? {
+            ClientExchangeOutcome::Response(resp) => {
+                let expected_bytes = cfg.ai_count * 2;
+                if resp[0] != MB_FC_READ_INPUT_REGISTERS
+                    || resp.len() < 2 + expected_bytes
+                    || (resp[1] as usize) < expected_bytes
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Malformed FC 0x04 response",
+                    ));
+                }
+                if let Ok(mut guard) = shared.lock() {
+                    for i in 0..cfg.ai_count {
+                        let off = 2 + i * 2;
+                        guard.input_regs[i] = i16::from_be_bytes([resp[off], resp[off + 1]]) as i32;
+                    }
+                }
+            }
+            ClientExchangeOutcome::Exception { fc, code } => {
+                record_exception(fc, cfg.ai_modbus_base, code);
             }
         }
     }
@@ -1382,24 +1434,36 @@ fn client_poll_cycle(
     // 3. Write Multiple Coils (FC 0x0F) <- Y0..Y17
     if !coils_snap.is_empty() {
         let req = encode_write_coils_pdu(cfg.do_modbus_base, &coils_snap);
-        let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
-        if resp[0] != MB_FC_WRITE_MULTIPLE_COILS {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Malformed FC 0x0F response",
-            ));
+        match client_exchange(stream, tx_id, cfg.unit_id, &req, shared)? {
+            ClientExchangeOutcome::Response(resp) => {
+                if resp[0] != MB_FC_WRITE_MULTIPLE_COILS {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Malformed FC 0x0F response",
+                    ));
+                }
+            }
+            ClientExchangeOutcome::Exception { fc, code } => {
+                record_exception(fc, cfg.do_modbus_base, code);
+            }
         }
     }
 
     // 4. Write Multiple Registers (FC 0x10) <- D[ao_reg_base..]
     if !regs_snap.is_empty() {
         let req = encode_write_regs_pdu(cfg.ao_modbus_base, &regs_snap);
-        let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
-        if resp[0] != MB_FC_WRITE_MULTIPLE_REGISTERS {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Malformed FC 0x10 response",
-            ));
+        match client_exchange(stream, tx_id, cfg.unit_id, &req, shared)? {
+            ClientExchangeOutcome::Response(resp) => {
+                if resp[0] != MB_FC_WRITE_MULTIPLE_REGISTERS {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Malformed FC 0x10 response",
+                    ));
+                }
+            }
+            ClientExchangeOutcome::Exception { fc, code } => {
+                record_exception(fc, cfg.ao_modbus_base, code);
+            }
         }
     }
 
@@ -1412,46 +1476,58 @@ fn client_poll_cycle(
         match rule.kind {
             ModbusMapKind::DiscreteInput => {
                 let req = encode_read_pdu(MB_FC_READ_DISCRETE_INPUTS, rule.modbus_addr, rule.count);
-                let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
-                let expected_bytes = cnt.div_ceil(8);
-                if resp[0] != MB_FC_READ_DISCRETE_INPUTS
-                    || resp.len() < 2 + expected_bytes
-                    || (resp[1] as usize) < expected_bytes
-                {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "Malformed custom FC 0x02 response",
-                    ));
-                }
-                if let Ok(mut guard) = shared.lock() {
-                    for i in 0..cnt {
-                        let bit = (resp[2 + (i / 8)] & (1u8 << (i % 8))) != 0;
-                        if let Some(dev) = offset_plc_device(&rule.plc_device, i) {
-                            guard.custom_bits_in.insert(dev, bit);
+                match client_exchange(stream, tx_id, cfg.unit_id, &req, shared)? {
+                    ClientExchangeOutcome::Response(resp) => {
+                        let expected_bytes = cnt.div_ceil(8);
+                        if resp[0] != MB_FC_READ_DISCRETE_INPUTS
+                            || resp.len() < 2 + expected_bytes
+                            || (resp[1] as usize) < expected_bytes
+                        {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "Malformed custom FC 0x02 response",
+                            ));
                         }
+                        if let Ok(mut guard) = shared.lock() {
+                            for i in 0..cnt {
+                                let bit = (resp[2 + (i / 8)] & (1u8 << (i % 8))) != 0;
+                                if let Some(dev) = offset_plc_device(&rule.plc_device, i) {
+                                    guard.custom_bits_in.insert(dev, bit);
+                                }
+                            }
+                        }
+                    }
+                    ClientExchangeOutcome::Exception { fc, code } => {
+                        record_exception(fc, rule.modbus_addr, code);
                     }
                 }
             }
             ModbusMapKind::InputRegister => {
                 let req = encode_read_pdu(MB_FC_READ_INPUT_REGISTERS, rule.modbus_addr, rule.count);
-                let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
-                let expected_bytes = cnt * 2;
-                if resp[0] != MB_FC_READ_INPUT_REGISTERS
-                    || resp.len() < 2 + expected_bytes
-                    || (resp[1] as usize) < expected_bytes
-                {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "Malformed custom FC 0x04 response",
-                    ));
-                }
-                if let Ok(mut guard) = shared.lock() {
-                    for i in 0..cnt {
-                        let off = 2 + i * 2;
-                        let w = i16::from_be_bytes([resp[off], resp[off + 1]]);
-                        if let Some(dev) = offset_plc_device(&rule.plc_device, i) {
-                            guard.custom_words_in.insert(dev, w);
+                match client_exchange(stream, tx_id, cfg.unit_id, &req, shared)? {
+                    ClientExchangeOutcome::Response(resp) => {
+                        let expected_bytes = cnt * 2;
+                        if resp[0] != MB_FC_READ_INPUT_REGISTERS
+                            || resp.len() < 2 + expected_bytes
+                            || (resp[1] as usize) < expected_bytes
+                        {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "Malformed custom FC 0x04 response",
+                            ));
                         }
+                        if let Ok(mut guard) = shared.lock() {
+                            for i in 0..cnt {
+                                let off = 2 + i * 2;
+                                let w = i16::from_be_bytes([resp[off], resp[off + 1]]);
+                                if let Some(dev) = offset_plc_device(&rule.plc_device, i) {
+                                    guard.custom_words_in.insert(dev, w);
+                                }
+                            }
+                        }
+                    }
+                    ClientExchangeOutcome::Exception { fc, code } => {
+                        record_exception(fc, rule.modbus_addr, code);
                     }
                 }
             }
@@ -1468,12 +1544,18 @@ fn client_poll_cycle(
                     vec![false; cnt]
                 };
                 let req = encode_write_coils_pdu(rule.modbus_addr, &bits);
-                let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
-                if resp[0] != MB_FC_WRITE_MULTIPLE_COILS {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "Malformed custom FC 0x0F response",
-                    ));
+                match client_exchange(stream, tx_id, cfg.unit_id, &req, shared)? {
+                    ClientExchangeOutcome::Response(resp) => {
+                        if resp[0] != MB_FC_WRITE_MULTIPLE_COILS {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "Malformed custom FC 0x0F response",
+                            ));
+                        }
+                    }
+                    ClientExchangeOutcome::Exception { fc, code } => {
+                        record_exception(fc, rule.modbus_addr, code);
+                    }
                 }
             }
             ModbusMapKind::HoldingRegister => {
@@ -1490,18 +1572,24 @@ fn client_poll_cycle(
                     vec![0; cnt]
                 };
                 let req = encode_write_regs_pdu(rule.modbus_addr, &regs);
-                let resp = client_exchange(stream, tx_id, cfg.unit_id, &req, shared)?;
-                if resp[0] != MB_FC_WRITE_MULTIPLE_REGISTERS {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "Malformed custom FC 0x10 response",
-                    ));
+                match client_exchange(stream, tx_id, cfg.unit_id, &req, shared)? {
+                    ClientExchangeOutcome::Response(resp) => {
+                        if resp[0] != MB_FC_WRITE_MULTIPLE_REGISTERS {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "Malformed custom FC 0x10 response",
+                            ));
+                        }
+                    }
+                    ClientExchangeOutcome::Exception { fc, code } => {
+                        record_exception(fc, rule.modbus_addr, code);
+                    }
                 }
             }
         }
     }
 
-    Ok(())
+    Ok(last_exception)
 }
 
 // =============================================================================
@@ -2279,5 +2367,209 @@ mod tests {
             guard.error_count >= 1,
             "error_count should be incremented on connection failure"
         );
+    }
+
+    #[test]
+    fn test_client_custom_fc04_ir10_loopback_and_exception_tolerance() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock custom FC04 server");
+        let port = listener.local_addr().unwrap().port();
+        let mock_stop = Arc::new(AtomicBool::new(false));
+        let mock_stop_srv = Arc::clone(&mock_stop);
+
+        let srv_thread = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept custom FC04 client");
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+            while !mock_stop_srv.load(Ordering::Relaxed) {
+                match read_mbap_frame(&mut stream) {
+                    Ok(None) => continue,
+                    Ok(Some((tx_id, unit_id, pdu))) => {
+                        let fc = pdu[0];
+                        let start = u16::from_be_bytes([pdu[1], pdu[2]]);
+                        let count = u16::from_be_bytes([pdu[3], pdu[4]]);
+                        let resp_pdu = match (fc, start, count) {
+                            (MB_FC_READ_INPUT_REGISTERS, 10, 2) => {
+                                let w0 = 1234i16.to_be_bytes();
+                                let w1 = (-56i16).to_be_bytes();
+                                vec![MB_FC_READ_INPUT_REGISTERS, 4, w0[0], w0[1], w1[0], w1[1]]
+                            }
+                            (MB_FC_READ_DISCRETE_INPUTS, _, _)
+                            | (MB_FC_READ_INPUT_REGISTERS, 0, _) => {
+                                vec![fc | 0x80, MB_EX_ILLEGAL_DATA_ADDRESS]
+                            }
+                            _ => vec![fc | 0x80, MB_EX_ILLEGAL_FUNCTION],
+                        };
+                        let frame = build_mbap_frame(tx_id, unit_id, &resp_pdu);
+                        if stream.write_all(&frame).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let mut bridge = ModbusTcpBridgeHandle::new();
+        let client_cfg = FactoryIoConfig {
+            role: ModbusTcpRole::Client,
+            host: "127.0.0.1".to_string(),
+            port,
+            poll_interval_ms: 15,
+            di_count: 8,
+            ai_count: 4,
+            do_count: 0,
+            ao_count: 0,
+            custom_mappings: vec![ModbusMappingRule {
+                enabled: true,
+                kind: ModbusMapKind::InputRegister,
+                modbus_addr: 10,
+                count: 2,
+                plc_device: "D110".to_string(),
+                label: "Input Reg (FC04)".to_string(),
+            }],
+            ..FactoryIoConfig::default()
+        };
+        bridge.start(client_cfg);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            let shared = bridge.shared();
+            let g = shared.lock().unwrap();
+            if g.custom_words_in.get("D110").copied() == Some(1234)
+                && g.custom_words_in.get("D111").copied() == Some(-56)
+                && g.last_error.is_some()
+            {
+                break;
+            }
+            drop(g);
+            thread::sleep(Duration::from_millis(15));
+        }
+
+        let mut sim = fxladder_core::PlcSimulator::new();
+        {
+            let shared = bridge.shared();
+            let g = shared.lock().unwrap();
+            assert!(
+                g.connected,
+                "Client should remain connected despite non-fatal Modbus exceptions"
+            );
+            assert_eq!(g.custom_words_in.get("D110").copied(), Some(1234));
+            assert_eq!(g.custom_words_in.get("D111").copied(), Some(-56));
+            assert!(
+                g.last_error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("0x02")),
+                "Expected last_error to mention exception code 0x02, got {:?}",
+                g.last_error
+            );
+            assert!(
+                g.error_count >= 1,
+                "Expected error_count >= 1, got {}",
+                g.error_count
+            );
+            apply_custom_mappings_to_simulator(&g, &mut sim);
+        }
+
+        assert_eq!(sim.read_word("D110"), 1234);
+        assert_eq!(sim.read_word("D111"), -56);
+
+        bridge.stop();
+        mock_stop.store(true, Ordering::SeqCst);
+        let _ = srv_thread.join();
+    }
+
+    #[test]
+    fn test_probe_uses_custom_fc04_rule_when_standard_inputs_disabled() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock probe custom server");
+        let port = listener.local_addr().unwrap().port();
+        let received = Arc::new(Mutex::new(None::<(u8, u16)>));
+        let received_srv = Arc::clone(&received);
+
+        let srv_thread = thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                if let Ok(Some((tx_id, unit_id, pdu))) = read_mbap_frame(&mut stream) {
+                    let fc = pdu[0];
+                    let addr = u16::from_be_bytes([pdu[1], pdu[2]]);
+                    *received_srv.lock().unwrap() = Some((fc, addr));
+                    let resp_pdu = if fc == MB_FC_READ_INPUT_REGISTERS {
+                        let w = 42i16.to_be_bytes();
+                        vec![MB_FC_READ_INPUT_REGISTERS, 2, w[0], w[1]]
+                    } else {
+                        vec![fc | 0x80, MB_EX_ILLEGAL_FUNCTION]
+                    };
+                    let resp = build_mbap_frame(tx_id, unit_id, &resp_pdu);
+                    let _ = stream.write_all(&resp);
+                }
+            }
+        });
+
+        let client_cfg = FactoryIoConfig {
+            role: ModbusTcpRole::Client,
+            host: "127.0.0.1".to_string(),
+            port,
+            io_timeout_ms: 500,
+            di_count: 0,
+            ai_count: 0,
+            custom_mappings: vec![ModbusMappingRule {
+                enabled: true,
+                kind: ModbusMapKind::InputRegister,
+                modbus_addr: 10,
+                count: 1,
+                plc_device: "D110".to_string(),
+                label: "Input Reg (FC04)".to_string(),
+            }],
+            ..FactoryIoConfig::default()
+        };
+
+        let res = probe_modbus_tcp(&client_cfg).expect("custom FC04 probe should succeed");
+        let _ = srv_thread.join();
+
+        assert_eq!(
+            *received.lock().unwrap(),
+            Some((MB_FC_READ_INPUT_REGISTERS, 10))
+        );
+        assert!(
+            res.detail.contains("FC 0x04 @ 10 OK"),
+            "Unexpected probe detail: {}",
+            res.detail
+        );
+    }
+
+    #[test]
+    fn test_bridge_start_clears_stale_custom_maps() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("pick closed ephemeral port");
+        let closed_port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let mut bridge = ModbusTcpBridgeHandle::new();
+        {
+            let shared = bridge.shared();
+            let mut g = shared.lock().unwrap();
+            g.custom_words_in.insert("D110".to_string(), 999);
+            g.custom_words_out.insert("D200".to_string(), 888);
+            g.custom_bits_in.insert("M0".to_string(), true);
+            g.custom_bits_out.insert("M1".to_string(), true);
+        }
+
+        let cfg = FactoryIoConfig {
+            role: ModbusTcpRole::Client,
+            host: "127.0.0.1".to_string(),
+            port: closed_port,
+            io_timeout_ms: 100,
+            auto_reconnect: false,
+            ..FactoryIoConfig::default()
+        };
+        bridge.start(cfg);
+
+        {
+            let shared = bridge.shared();
+            let g = shared.lock().unwrap();
+            assert!(g.custom_words_in.is_empty());
+            assert!(g.custom_words_out.is_empty());
+            assert!(g.custom_bits_in.is_empty());
+            assert!(g.custom_bits_out.is_empty());
+        }
+
+        bridge.stop();
     }
 }

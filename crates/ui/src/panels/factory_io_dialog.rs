@@ -11,8 +11,8 @@ use crate::modbus_tcp::{
     MAX_FACTORY_IO_DI, MAX_FACTORY_IO_DO,
 };
 use crate::panels::dialog_style::{
-    dialog_section_card, dialog_status_banner, dialog_window_frame, draw_dialog_header,
-    primary_button, secondary_button, DialogAccent,
+    dialog_section_card, dialog_status_banner, dialog_window_frame, draw_dialog_header_closable,
+    primary_button, secondary_button, segmented_tabs, DialogAccent,
 };
 use crate::theme::ThemePalette;
 
@@ -218,7 +218,6 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
         .unwrap_or_default();
 
     let palette = app.theme.palette();
-    let mut open = app.show_factory_io_dialog;
     let mut close_clicked = false;
     let mut toggle_bridge = false;
     let mut restart_bridge = false;
@@ -234,8 +233,8 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
     let scroll_max_h = (ctx.content_rect().height() - 210.0).clamp(240.0, 480.0);
 
     Window::new("PKS Factory Simulator — Modbus TCP Bridge")
+        .title_bar(false)
         .order(egui::Order::Foreground)
-        .open(&mut open)
         .frame(dialog_window_frame(palette, DialogAccent::Blue))
         .min_width(target_w)
         .default_width(target_w)
@@ -247,14 +246,16 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 7.0);
 
             // 1. Pinned Dialog Header
-            draw_dialog_header(
+            if draw_dialog_header_closable(
                 ui,
                 palette,
                 DialogAccent::Blue,
                 "PKS SIM",
                 "PKS Factory Simulator Bridge",
                 Some("Dual-Role Modbus TCP Bridge for Mitsubishi FX Local Simulator (default 127.0.0.1:1502)"),
-            );
+            ) {
+                close_clicked = true;
+            }
 
             // 2. Pinned Live Status Banner
             let active_role = app
@@ -266,14 +267,25 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
                     .peer_addr
                     .clone()
                     .unwrap_or_else(|| format!("{}:{}", app.factory_io_cfg.host, app.factory_io_cfg.port));
-                (
-                    DialogAccent::Green,
-                    format!("● Connected ({}) — {}", active_role.short_label(), peer),
-                    format!(
-                        "TX: {}  ·  RX: {}  ·  Err: {}  ·  Latency: {} ms",
-                        snap.tx_count, snap.rx_count, snap.error_count, snap.latency_ms
-                    ),
-                )
+                if let Some(ref err) = snap.last_error {
+                    (
+                        DialogAccent::Orange,
+                        format!("● Connected ({}) — {}", active_role.short_label(), peer),
+                        format!(
+                            "TX: {}  ·  RX: {}  ·  Err: {}  ·  Latency: {} ms  ·  ⚠ {}",
+                            snap.tx_count, snap.rx_count, snap.error_count, snap.latency_ms, err
+                        ),
+                    )
+                } else {
+                    (
+                        DialogAccent::Green,
+                        format!("● Connected ({}) — {}", active_role.short_label(), peer),
+                        format!(
+                            "TX: {}  ·  RX: {}  ·  Err: {}  ·  Latency: {} ms",
+                            snap.tx_count, snap.rx_count, snap.error_count, snap.latency_ms
+                        ),
+                    )
+                }
             } else if is_running && snap.listening {
                 (
                     DialogAccent::Orange,
@@ -384,62 +396,26 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
             } else {
                 "I/O Mapping".to_string()
             };
-            let monitor_tab_label = if is_running && snap.connected {
-                "● Live Monitor".to_string()
+            let monitor_live = is_running && snap.connected;
+            let monitor_tab_label = if monitor_live {
+                "● Live Monitor"
             } else {
-                "Live Monitor".to_string()
+                "Live Monitor"
             };
-
-            egui::Frame::NONE
-                .fill(palette.pill_bg)
-                .stroke(Stroke::new(1.0, palette.card_border))
-                .corner_radius(CornerRadius::same(5))
-                .inner_margin(Margin::symmetric(4, 4))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.columns(3, |cols| {
-                        let tabs: [(u8, String, bool); 3] = [
-                            (0, "Connection".to_string(), false),
-                            (1, mapping_tab_label, false),
-                            (2, monitor_tab_label, is_running && snap.connected),
-                        ];
-                        for (col_idx, (tab_id, label, live_green)) in tabs.into_iter().enumerate() {
-                            let selected = app.factory_io_dialog_tab == tab_id;
-                            let text_col = if selected {
-                                if live_green {
-                                    palette.accent_ok
-                                } else {
-                                    palette.text_primary
-                                }
-                            } else if live_green {
-                                palette.accent_ok
-                            } else {
-                                palette.rung_text_dim
-                            };
-                            let btn = egui::Button::new(
-                                RichText::new(label)
-                                    .strong()
-                                    .size(11.0)
-                                    .color(text_col),
-                            )
-                            .fill(if selected {
-                                palette.tab_selected_bg
-                            } else {
-                                Color32::TRANSPARENT
-                            })
-                            .stroke(if selected {
-                                Stroke::new(1.1, palette.accent_heading)
-                            } else {
-                                Stroke::NONE
-                            })
-                            .corner_radius(CornerRadius::same(4))
-                            .min_size(Vec2::new(cols[col_idx].available_width(), 26.0));
-                            if cols[col_idx].add(btn).clicked() {
-                                app.factory_io_dialog_tab = tab_id;
-                            }
-                        }
-                    });
-                });
+            let tabs = [
+                (0u8, "Connection", None),
+                (1u8, mapping_tab_label.as_str(), None),
+                (
+                    2u8,
+                    monitor_tab_label,
+                    if monitor_live {
+                        Some(palette.accent_ok)
+                    } else {
+                        None
+                    },
+                ),
+            ];
+            segmented_tabs(ui, palette, &tabs, &mut app.factory_io_dialog_tab);
 
             // 4. Scrollable Tab Body (keeps Header + Footer pinned)
             egui::ScrollArea::vertical()
@@ -478,26 +454,8 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
 
             ui.separator();
 
-            // 5. Pinned Footer Action Bar
+            // 5. Pinned Footer Action Bar (standardized: secondary actions left, [Close] [Primary CTA] right)
             ui.horizontal(|ui| {
-                let (cta_label, cta_accent) = if is_running {
-                    match active_role {
-                        ModbusTcpRole::Client => ("Disconnect", DialogAccent::Red),
-                        ModbusTcpRole::Server => ("Stop Server", DialogAccent::Red),
-                    }
-                } else {
-                    match app.factory_io_cfg.role {
-                        ModbusTcpRole::Client => ("Connect", DialogAccent::Blue),
-                        ModbusTcpRole::Server => ("Start Server", DialogAccent::Blue),
-                    }
-                };
-                if ui
-                    .add(primary_button(cta_label, palette, cta_accent, 114.0))
-                    .clicked()
-                {
-                    toggle_bridge = true;
-                }
-
                 let test_enabled = !(is_running && active_role == ModbusTcpRole::Server);
                 let test_tip = if !test_enabled {
                     "Server is already bound to this port — stop server first to probe port availability"
@@ -519,26 +477,43 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
                     run_probe = true;
                 }
 
-                if is_running
-                    && ui
+                if is_running {
+                    if ui
                         .add(secondary_button("Apply & Reconnect", palette, 128.0))
                         .on_hover_text("Restart the Modbus TCP bridge with current settings")
                         .clicked()
+                    {
+                        restart_bridge = true;
+                    }
+                } else if ui
+                    .add(secondary_button("Reset Defaults", palette, 108.0))
+                    .on_hover_text("Restore default PKS Factory Simulator settings (127.0.0.1:1502)")
+                    .clicked()
                 {
-                    restart_bridge = true;
+                    reset_defaults = true;
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (cta_label, cta_accent) = if is_running {
+                        match active_role {
+                            ModbusTcpRole::Client => ("Disconnect", DialogAccent::Red),
+                            ModbusTcpRole::Server => ("Stop Server", DialogAccent::Red),
+                        }
+                    } else {
+                        match app.factory_io_cfg.role {
+                            ModbusTcpRole::Client => ("Connect", DialogAccent::Blue),
+                            ModbusTcpRole::Server => ("Start Server", DialogAccent::Blue),
+                        }
+                    };
+                    if ui
+                        .add(primary_button(cta_label, palette, cta_accent, 114.0))
+                        .clicked()
+                    {
+                        toggle_bridge = true;
+                    }
+
                     if ui.add(secondary_button("Close", palette, 72.0)).clicked() {
                         close_clicked = true;
-                    }
-                    if !is_running
-                        && ui
-                            .add(secondary_button("Reset Defaults", palette, 108.0))
-                            .on_hover_text("Restore default PKS Factory Simulator settings (127.0.0.1:1502)")
-                            .clicked()
-                    {
-                        reset_defaults = true;
                     }
                 });
             });
@@ -573,7 +548,7 @@ pub fn render(ctx: &egui::Context, app: &mut CanvasApp) {
     } else if toggle_bridge {
         app.toggle_factory_io_bridge();
     }
-    if close_clicked || !open {
+    if close_clicked {
         app.show_factory_io_dialog = false;
     }
 }
@@ -1422,6 +1397,42 @@ fn render_mapping_tab(
                         *config_changed = true;
                     }
 
+                    let add_ir_btn = egui::Button::new(
+                        RichText::new("+ Input Reg (FC04)")
+                            .size(10.5)
+                            .strong()
+                            .color(palette.accent_ok),
+                    )
+                    .fill(palette.card_bg)
+                    .stroke(Stroke::new(1.0, palette.accent_ok))
+                    .corner_radius(CornerRadius::same(4));
+                    if ui.add(add_ir_btn).clicked() {
+                        let (next_mb, next_dev) = if let Some(last) = app
+                            .factory_io_cfg
+                            .custom_mappings
+                            .iter()
+                            .rev()
+                            .find(|r| r.kind == ModbusMapKind::InputRegister)
+                        {
+                            let mb = last.modbus_addr.saturating_add(last.count);
+                            let dev = offset_plc_device(&last.plc_device, last.count as usize)
+                                .filter(|d| d.starts_with('D'))
+                                .unwrap_or_else(|| "D110".to_string());
+                            (mb, dev)
+                        } else {
+                            (10, "D110".to_string())
+                        };
+                        app.factory_io_cfg.custom_mappings.push(ModbusMappingRule {
+                            enabled: true,
+                            kind: ModbusMapKind::InputRegister,
+                            modbus_addr: next_mb,
+                            count: 1,
+                            plc_device: next_dev,
+                            label: "Input Reg (FC04)".to_string(),
+                        });
+                        *config_changed = true;
+                    }
+
                     if !app.factory_io_cfg.custom_mappings.is_empty() {
                         let clear_btn = egui::Button::new(
                             RichText::new("Clear All")
@@ -1697,6 +1708,7 @@ fn render_live_monitor_tab(
     );
 
     // Card 3: Custom Mapping Live Values (when configured)
+    let active_role = app.factory_io_bridge.active_role().unwrap_or(norm.role);
     let active_custom: Vec<&ModbusMappingRule> = norm
         .custom_mappings
         .iter()
@@ -1737,7 +1749,40 @@ fn render_live_monitor_tab(
                             continue;
                         };
                         match rule.kind {
-                            ModbusMapKind::Coil | ModbusMapKind::DiscreteInput => {
+                            ModbusMapKind::DiscreteInput => {
+                                let bit = if active_role == ModbusTcpRole::Client {
+                                    snap.custom_bits_in
+                                        .get(&dev)
+                                        .or_else(|| snap.custom_bits_out.get(&dev))
+                                } else {
+                                    snap.custom_bits_out
+                                        .get(&dev)
+                                        .or_else(|| snap.custom_bits_in.get(&dev))
+                                }
+                                .copied()
+                                .unwrap_or(false);
+                                let on_col = Color32::from_rgb(21, 128, 61);
+                                let (bg, fg, border) = if bit {
+                                    (on_col, Color32::WHITE, on_col)
+                                } else {
+                                    (palette.card_bg, palette.rung_text_dim, palette.card_border)
+                                };
+                                egui::Frame::NONE
+                                    .fill(bg)
+                                    .stroke(Stroke::new(1.0, border))
+                                    .corner_radius(CornerRadius::same(3))
+                                    .inner_margin(Margin::symmetric(4, 1))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(dev)
+                                                .monospace()
+                                                .strong()
+                                                .size(9.5)
+                                                .color(fg),
+                                        );
+                                    });
+                            }
+                            ModbusMapKind::Coil => {
                                 let bit = snap
                                     .custom_bits_out
                                     .get(&dev)
@@ -1765,7 +1810,45 @@ fn render_live_monitor_tab(
                                         );
                                     });
                             }
-                            ModbusMapKind::HoldingRegister | ModbusMapKind::InputRegister => {
+                            ModbusMapKind::InputRegister => {
+                                let word = if active_role == ModbusTcpRole::Client {
+                                    snap.custom_words_in
+                                        .get(&dev)
+                                        .or_else(|| snap.custom_words_out.get(&dev))
+                                } else {
+                                    snap.custom_words_out
+                                        .get(&dev)
+                                        .or_else(|| snap.custom_words_in.get(&dev))
+                                }
+                                .copied()
+                                .unwrap_or(0);
+                                egui::Frame::NONE
+                                    .fill(palette.card_bg)
+                                    .stroke(Stroke::new(1.0, palette.card_border))
+                                    .corner_radius(CornerRadius::same(3))
+                                    .inner_margin(Margin::symmetric(5, 1))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(format!("{}={}", dev, word))
+                                                .monospace()
+                                                .size(9.5)
+                                                .color(if word != 0 {
+                                                    palette.accent_ok
+                                                } else {
+                                                    palette.text_primary
+                                                }),
+                                        );
+                                    })
+                                    .response
+                                    .on_hover_text(format!(
+                                        "FC04 IR{} → {} = {} (0x{:04X})",
+                                        rule.modbus_addr as usize + i,
+                                        dev,
+                                        word,
+                                        word as u16
+                                    ));
+                            }
+                            ModbusMapKind::HoldingRegister => {
                                 let word = snap
                                     .custom_words_out
                                     .get(&dev)
@@ -1788,7 +1871,15 @@ fn render_live_monitor_tab(
                                                     palette.text_primary
                                                 }),
                                         );
-                                    });
+                                    })
+                                    .response
+                                    .on_hover_text(format!(
+                                        "HR{} → {} = {} (0x{:04X})",
+                                        rule.modbus_addr as usize + i,
+                                        dev,
+                                        word,
+                                        word as u16
+                                    ));
                             }
                         }
                     }

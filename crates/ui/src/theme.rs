@@ -363,7 +363,7 @@ impl AppTheme {
                 banner_bg: Color32::from_rgb(235, 241, 248),
                 banner_border: Color32::from_rgb(185, 198, 218),
                 banner_title: Color32::from_rgb(18, 85, 165),
-                banner_sub: Color32::from_rgb(25, 125, 65),
+                banner_sub: Color32::from_rgb(78, 92, 115),
                 wire_idle: Color32::from_rgb(90, 105, 128),
                 wire_energized: Color32::from_rgb(220, 32, 20),
                 wire_glow: Color32::from_rgba_unmultiplied(235, 45, 30, 42),
@@ -450,6 +450,7 @@ pub fn configure_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
 
     let font_candidates: &[(&str, &str, bool)] = &[
+        // Linux (Debian/Ubuntu/Fedora/Arch)
         ("noto_sans", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", false),
         ("noto_thai", "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf", false),
         ("dejavu_sans", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", false),
@@ -457,6 +458,19 @@ pub fn configure_fonts(ctx: &egui::Context) {
         ("noto_sym2", "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", false),
         ("dejavu_mono", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", true),
         ("noto_mono", "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf", true),
+        // Windows
+        ("win_segoe", r"C:\Windows\Fonts\segoeui.ttf", false),
+        ("win_leelawadee", r"C:\Windows\Fonts\leelawui.ttf", false),
+        ("win_tahoma", r"C:\Windows\Fonts\tahoma.ttf", false),
+        ("win_seguisym", r"C:\Windows\Fonts\seguisym.ttf", false),
+        ("win_consolas", r"C:\Windows\Fonts\consola.ttf", true),
+        // macOS
+        ("mac_arial_uni", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf", false),
+        ("mac_thonburi", "/System/Library/Fonts/Supplemental/Thonburi.ttc", false),
+        ("mac_thonburi_sys", "/System/Library/Fonts/Thonburi.ttc", false),
+        ("mac_apple_sym", "/System/Library/Fonts/Apple Symbols.ttf", false),
+        ("mac_sf_mono", "/System/Library/Fonts/SFNSMono.ttf", true),
+        ("mac_menlo", "/System/Library/Fonts/Menlo.ttc", true),
     ];
 
     for &(name, path, is_mono) in font_candidates {

@@ -22,7 +22,6 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
     }
 
     let palette = app.theme.palette();
-    let mut open = app.show_plc_connection_dialog;
     let mut close_clicked = false;
     let mut settings_changed = false;
     let mut trigger_refresh = false;
@@ -37,8 +36,8 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
 
     Window::new(format!("PLC Connection Setup — {}", target.display_label()))
         .id(egui::Id::unique("plc_connection_setup_window"))
+        .title_bar(false)
         .order(egui::Order::Foreground)
-        .open(&mut open)
         .frame(dialog_style::dialog_window_frame(palette, DialogAccent::Blue))
         .min_width(target_w)
         .default_width(target_w)
@@ -49,14 +48,16 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
 
-            dialog_style::draw_dialog_header(
+            if dialog_style::draw_dialog_header_closable(
                 ui,
                 palette,
                 DialogAccent::Blue,
                 "PLC LINK",
                 "PLC Connection Setup",
                 Some(&format!("{} · Serial 7E1 Session", target.display_label())),
-            );
+            ) {
+                close_clicked = true;
+            }
 
             // 1. Live Connection Status Banner
             let (banner_accent, title_line, detail_line) = match app.plc_conn.state() {
@@ -471,7 +472,7 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                 }
             });
 
-            // 4. Primary Action Row
+            // 4. Primary Action Row (standardized: [Close] [Primary CTA] right-aligned)
             ui.separator();
             ui.horizontal(|ui| {
                 let is_active = app.plc_conn.is_connected()
@@ -482,17 +483,17 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
                     ("Connect", DialogAccent::Blue)
                 };
 
-                if ui
-                    .add_enabled(
-                        !app.plc_conn_scan_in_progress,
-                        dialog_style::primary_button(btn_lbl, palette, btn_accent, 124.0),
-                    )
-                    .clicked()
-                {
-                    trigger_toggle_connect = true;
-                }
-
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            !app.plc_conn_scan_in_progress,
+                            dialog_style::primary_button(btn_lbl, palette, btn_accent, 124.0),
+                        )
+                        .clicked()
+                    {
+                        trigger_toggle_connect = true;
+                    }
+
                     if ui
                         .add(dialog_style::secondary_button("Close", palette, 78.0))
                         .clicked()
@@ -503,7 +504,7 @@ pub fn render_plc_connection_dialog(ctx: &egui::Context, app: &mut CanvasApp) {
             });
         });
 
-    if close_clicked || !open {
+    if close_clicked {
         app.show_plc_connection_dialog = false;
     }
 

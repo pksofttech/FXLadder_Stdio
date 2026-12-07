@@ -163,8 +163,27 @@ impl ProgramValidationReport {
     }
 }
 
-fn is_terminal_output_tag(tag: TypeTag) -> bool {
-    tag.is_right_aligned() || matches!(tag, TypeTag::Ton)
+fn is_terminal_output_element(el: &LadderElement) -> bool {
+    el.is_right_aligned() || matches!(el.element_type, TypeTag::Ton)
+}
+
+fn last_meaningful_element(path: &[LadderElement]) -> Option<&LadderElement> {
+    path.iter()
+        .rev()
+        .find(|e| !matches!(e.element_type, TypeTag::Comment | TypeTag::Wire))
+}
+
+fn element_contains_terminal_output(el: &LadderElement) -> bool {
+    if is_terminal_output_element(el) {
+        return true;
+    }
+    if el.element_type == TypeTag::Branch {
+        return el
+            .branch_paths
+            .iter()
+            .any(|path| path.iter().any(element_contains_terminal_output));
+    }
+    false
 }
 
 /// Returns `true` when `elem` is a `Branch` whose every path is non-empty and ends
@@ -174,8 +193,8 @@ pub fn is_parallel_output_branch(elem: &LadderElement) -> bool {
         return false;
     }
     elem.branch_paths.iter().all(|path| {
-        path.last()
-            .map(|last| is_terminal_output_tag(last.element_type) || is_parallel_output_branch(last))
+        last_meaningful_element(path)
+            .map(|last| is_terminal_output_element(last) || is_parallel_output_branch(last))
             .unwrap_or(false)
     })
 }
@@ -1746,7 +1765,13 @@ fn walk_sequence(
     issues: &mut Vec<ValidationIssue>,
 ) {
     for (idx, el) in elements.iter().enumerate() {
-        let has_more = idx + 1 < elements.len();
+        if el.element_type == TypeTag::Comment {
+            continue;
+        }
+        let next_meaningful_after = elements[idx + 1..]
+            .iter()
+            .find(|e| e.element_type != TypeTag::Comment);
+        let has_more = next_meaningful_after.is_some();
 
         // Check R08 / R09 / R10 when a normal coil was already seen earlier in series
         if let Some(prev_id) = seen_normal_coil {
@@ -1817,8 +1842,8 @@ fn walk_sequence(
                     });
                 }
 
-                let next_downstream = if has_more {
-                    Some(elements[idx + 1].id)
+                let next_downstream = if let Some(next_el) = next_meaningful_after {
+                    Some(next_el.id)
                 } else {
                     downstream_after_branch
                 };
@@ -1826,30 +1851,39 @@ fn walk_sequence(
                 // R21.3 & R25: Terminal branch containing any Coil must have every path end in a terminal output
                 if downstream_after_branch.is_none() && !has_more && branch_contains_any_coil(el) {
                     for path in &el.branch_paths {
-                        if let Some(last) = path.last() {
-                            if !(last.element_type.is_right_aligned()
+                        if path_is_pure_wire(path) {
+                            if let Some(last) = path.last() {
+                                issues.push(ValidationIssue {
+                                    rule_id: "R25",
+                                    severity: ValidationSeverity::Error,
+                                    rung_idx,
+                                    element_ids: vec![last.id],
+                                    message: "Coil-free bypass wire reaches right rail without passing through any Coil".to_string(),
+                                    suggestion: "Remove the bypass wire or add a terminal Coil/output to this branch path".to_string(),
+                                });
+                            }
+                        } else if let Some(last) = last_meaningful_element(path) {
+                            if !(is_terminal_output_element(last)
                                 || is_parallel_output_branch(last))
                             {
-                                if path_is_pure_wire(path) {
-                                    issues.push(ValidationIssue {
-                                        rule_id: "R25",
-                                        severity: ValidationSeverity::Error,
-                                        rung_idx,
-                                        element_ids: vec![last.id],
-                                        message: "Coil-free bypass wire reaches right rail without passing through any Coil".to_string(),
-                                        suggestion: "Remove the bypass wire or add a terminal Coil/output to this branch path".to_string(),
-                                    });
-                                } else {
-                                    issues.push(ValidationIssue {
-                                        rule_id: "R21",
-                                        severity: ValidationSeverity::Error,
-                                        rung_idx,
-                                        element_ids: vec![last.id],
-                                        message: "Parallel output branch path must terminate in an output connected to the right rail".to_string(),
-                                        suggestion: "Add a terminal Coil/output to this branch path or separate the branches".to_string(),
-                                    });
-                                }
+                                issues.push(ValidationIssue {
+                                    rule_id: "R21",
+                                    severity: ValidationSeverity::Error,
+                                    rung_idx,
+                                    element_ids: vec![last.id],
+                                    message: "Parallel output branch path must terminate in an output connected to the right rail".to_string(),
+                                    suggestion: "Add a terminal Coil/output to this branch path or separate the branches".to_string(),
+                                });
                             }
+                        } else if let Some(last) = path.last() {
+                            issues.push(ValidationIssue {
+                                rule_id: "R21",
+                                severity: ValidationSeverity::Error,
+                                rung_idx,
+                                element_ids: vec![last.id],
+                                message: "Parallel output branch path must terminate in an output connected to the right rail".to_string(),
+                                suggestion: "Add a terminal Coil/output to this branch path or separate the branches".to_string(),
+                            });
                         }
                     }
                 }
@@ -1920,9 +1954,7 @@ fn walk_sequence(
 }
 
 fn rung_has_terminal_output(rung: &Rung) -> bool {
-    rung.elements
-        .iter()
-        .any(|el| is_terminal_output_tag(el.element_type) || is_parallel_output_branch(el))
+    rung.elements.iter().any(element_contains_terminal_output)
 }
 
 /// Validate an entire [`LadderProgram`] under `STRICT_EDITOR` policy (R01–R20, L01–L09).
@@ -2127,15 +2159,14 @@ pub fn validate_program(program: &LadderProgram) -> ProgramValidationReport {
             .unwrap_or(&[]);
         let normals = coils.normal.get(&tag).map(Vec::as_slice).unwrap_or(&[]);
 
-        let has_sr_pair = !sets.is_empty() && !resets.is_empty();
         let has_mixed_normal = (!sets.is_empty() || !resets.is_empty()) && !normals.is_empty();
-        if has_sr_pair || has_mixed_normal {
+        if has_mixed_normal {
             let is_phys_out = is_physical_output_address(&tag);
             let mut by_rung: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
             for &(r_idx, id) in sets.iter().chain(resets.iter()).chain(normals.iter()) {
                 by_rung.entry(r_idx).or_default().push(id);
             }
-            if has_mixed_normal && is_phys_out {
+            if is_phys_out {
                 for (r_idx, ids) in by_rung {
                     issues.push(ValidationIssue {
                         rule_id: "R29",
@@ -2150,17 +2181,10 @@ pub fn validate_program(program: &LadderProgram) -> ProgramValidationReport {
                     });
                 }
             } else {
-                let msg = if has_mixed_normal {
-                    format!(
-                        "Tag '{}' mixes Set/Reset latch with a Normal Coil",
-                        tag
-                    )
-                } else {
-                    format!(
-                        "Tag '{}' has both Set (S) and Reset (R) coils — verify scan order precedence",
-                        tag
-                    )
-                };
+                let msg = format!(
+                    "Tag '{}' mixes Set/Reset latch with a Normal Coil",
+                    tag
+                );
                 for (r_idx, ids) in by_rung {
                     issues.push(ValidationIssue {
                         rule_id: "R18",
@@ -2169,6 +2193,33 @@ pub fn validate_program(program: &LadderProgram) -> ProgramValidationReport {
                         element_ids: ids,
                         message: msg.clone(),
                         suggestion: "Review Set/Reset precedence and avoid mixing Normal Coils with S/R on the same tag".to_string(),
+                    });
+                }
+            }
+        } else if !sets.is_empty() && !resets.is_empty() {
+            // Pure SET + RST pairs on separate networks are standard PLC latch patterns (no warning).
+            // Warn with R18 only when both SET and RST for the same tag appear on the same network.
+            let mut sets_by_rung: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
+            for &(r_idx, id) in sets {
+                sets_by_rung.entry(r_idx).or_default().push(id);
+            }
+            let mut resets_by_rung: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
+            for &(r_idx, id) in resets {
+                resets_by_rung.entry(r_idx).or_default().push(id);
+            }
+            for (r_idx, mut ids) in sets_by_rung {
+                if let Some(reset_ids) = resets_by_rung.get(&r_idx) {
+                    ids.extend_from_slice(reset_ids);
+                    issues.push(ValidationIssue {
+                        rule_id: "R18",
+                        severity: ValidationSeverity::Warning,
+                        rung_idx: r_idx,
+                        element_ids: ids,
+                        message: format!(
+                            "Tag '{}' has both Set (S) and Reset (R) coils in the same network — verify scan order precedence",
+                            tag
+                        ),
+                        suggestion: "Separate Set (S) and Reset (R) into distinct networks or verify parallel branch order".to_string(),
                     });
                 }
             }
@@ -2825,7 +2876,7 @@ mod tests {
             .iter()
             .any(|i| i.rule_id == "R29" && i.severity == ValidationSeverity::Error));
 
-        // Pure SetLatch + ResetUnlatch pair on %QX0.0 -> R18 WARNING (allowed to compile!)
+        // Pure SetLatch + ResetUnlatch pair on %QX0.0 across separate rungs -> clean (no R18/R29)
         let p_sr = prog_with_rungs(vec![
             rung_with(
                 0,
@@ -2843,11 +2894,16 @@ mod tests {
             ),
         ]);
         let r_sr = validate_program(&p_sr);
-        assert!(r_sr.can_compile(), "pure S/R pair on %QX0.0 should warn (R18), not error");
-        assert!(r_sr
-            .issues
-            .iter()
-            .any(|i| i.rule_id == "R18" && i.severity == ValidationSeverity::Warning));
+        assert!(
+            r_sr.can_compile() && r_sr.error_count() == 0,
+            "pure S/R pair across separate rungs on %QX0.0 should pass cleanly: {:?}",
+            r_sr.issues
+        );
+        assert!(
+            !r_sr.issues.iter().any(|i| i.rule_id == "R18"),
+            "pure S/R pair across separate rungs should not emit R18: {:?}",
+            r_sr.issues
+        );
 
         // Mixing Normal Coil + SetLatch on %QX0.0 -> R29 ERROR
         let p_mix = prog_with_rungs(vec![
@@ -2872,6 +2928,110 @@ mod tests {
             .issues
             .iter()
             .any(|i| i.rule_id == "R29" && i.severity == ValidationSeverity::Error));
+    }
+
+    #[test]
+    fn r18_set_reset_policy_exempts_separate_rungs_and_warns_same_rung_or_mixed() {
+        // 1. SET M0 on rung 0 + RST M0 on rung 1 -> 0 errors, 0 warnings (no R18)
+        let p_separate = prog_with_rungs(vec![
+            rung_with(
+                0,
+                vec![
+                    LadderElement::new_contact(1, "X0", "START", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(2, "M0", "LATCH", CoilMode::SetLatch),
+                ],
+            ),
+            rung_with(
+                1,
+                vec![
+                    LadderElement::new_contact(3, "X1", "STOP", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(4, "M0", "LATCH", CoilMode::ResetUnlatch),
+                ],
+            ),
+        ]);
+        let r_separate = validate_program(&p_separate);
+        assert!(r_separate.can_compile());
+        assert_eq!(
+            r_separate.error_count(),
+            0,
+            "separate SET/RST rungs should have 0 errors: {:?}",
+            r_separate.issues
+        );
+        assert_eq!(
+            r_separate.warning_count(),
+            0,
+            "separate SET/RST rungs should have 0 warnings: {:?}",
+            r_separate.issues
+        );
+        assert!(!r_separate.issues.iter().any(|i| i.rule_id == "R18"));
+
+        // 2. SET M0 and RST M0 on the same rung (parallel output branch) -> R18 Warning with both IDs
+        let same_rung_branch = LadderElement::new_branch(
+            10,
+            vec![
+                vec![
+                    LadderElement::new_contact(11, "X0", "START", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(12, "M0", "LATCH", CoilMode::SetLatch),
+                ],
+                vec![
+                    LadderElement::new_contact(13, "X1", "STOP", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(14, "M0", "LATCH", CoilMode::ResetUnlatch),
+                ],
+            ],
+        );
+        let p_same_rung = prog_with_rungs(vec![rung_with(0, vec![same_rung_branch])]);
+        let r_same_rung = validate_program(&p_same_rung);
+        assert!(
+            r_same_rung.can_compile(),
+            "same-rung SET/RST should warn (R18), not error: {:?}",
+            r_same_rung.issues
+        );
+        let same_rung_r18: Vec<&ValidationIssue> = r_same_rung
+            .issues
+            .iter()
+            .filter(|i| i.rule_id == "R18" && i.severity == ValidationSeverity::Warning)
+            .collect();
+        assert_eq!(
+            same_rung_r18.len(),
+            1,
+            "expected exactly one R18 warning for same-rung SET/RST: {:?}",
+            r_same_rung.issues
+        );
+        assert_eq!(same_rung_r18[0].rung_idx, 0);
+        assert!(same_rung_r18[0].element_ids.contains(&12));
+        assert!(same_rung_r18[0].element_ids.contains(&14));
+
+        // 3. OUT M0 on rung 0 + SET M0 on rung 1 -> R18 Warning
+        let p_mixed = prog_with_rungs(vec![
+            rung_with(
+                0,
+                vec![
+                    LadderElement::new_contact(21, "X0", "A", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(22, "M0", "LATCH", CoilMode::Normal),
+                ],
+            ),
+            rung_with(
+                1,
+                vec![
+                    LadderElement::new_contact(23, "X1", "B", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(24, "M0", "LATCH", CoilMode::SetLatch),
+                ],
+            ),
+        ]);
+        let r_mixed = validate_program(&p_mixed);
+        assert!(
+            r_mixed.can_compile(),
+            "mixing Normal + SetLatch on M0 should warn (R18), not error: {:?}",
+            r_mixed.issues
+        );
+        assert!(
+            r_mixed
+                .issues
+                .iter()
+                .any(|i| i.rule_id == "R18" && i.severity == ValidationSeverity::Warning),
+            "mixing Normal + SetLatch on M0 should emit R18 warning: {:?}",
+            r_mixed.issues
+        );
     }
 
     #[test]
@@ -3318,15 +3478,16 @@ mod tests {
     fn fx_func_validation_passes_defaults_and_rejects_bad_operands() {
         use crate::ladder::{FxFuncOp, FxFuncParams};
 
-        // All 26 default FX3U instructions must validate cleanly
+        // All 75 default FX3U instructions must validate cleanly
         for op in FxFuncOp::ALL {
-            let p = prog_with_rungs(vec![rung_with(
-                0,
-                vec![
-                    LadderElement::new_contact(1, "X0", "EN", ContactMode::NormallyOpen),
-                    LadderElement::new_fx_func(2, op),
-                ],
-            )]);
+            let mut elems = vec![
+                LadderElement::new_contact(1, "X0", "EN", ContactMode::NormallyOpen),
+                LadderElement::new_fx_func(2, op),
+            ];
+            if op.is_inline_compare() {
+                elems.push(LadderElement::new_coil(3, "Y0", "OUT", CoilMode::Normal));
+            }
+            let p = prog_with_rungs(vec![rung_with(0, elems)]);
             let rep = validate_program(&p);
             assert!(
                 rep.can_compile(),
@@ -3724,5 +3885,156 @@ mod tests {
                 rep_fx3u.issues
             );
         }
+    }
+
+    #[test]
+    fn r02_exempt_when_rung_has_output_with_coil_as_contact_in_branches() {
+        // 1. Self-holding latch: Branch([[Contact(X0)], [Contact(Y0)]]) + Coil(Y0) -> 0 errors (no R02)
+        let latch_br = LadderElement::new_branch(
+            10,
+            vec![
+                vec![LadderElement::new_contact(1, "X0", "START", ContactMode::NormallyOpen)],
+                vec![LadderElement::new_contact(2, "Y0", "RUN", ContactMode::NormallyOpen)],
+            ],
+        );
+        let p_latch = prog_with_rungs(vec![rung_with(
+            0,
+            vec![
+                latch_br,
+                LadderElement::new_coil(3, "Y0", "RUN", CoilMode::Normal),
+            ],
+        )]);
+        let rep_latch = validate_program(&p_latch);
+        assert!(
+            rep_latch.can_compile() && rep_latch.error_count() == 0,
+            "Self-holding latch should have 0 errors, got: {:?}",
+            rep_latch.issues
+        );
+        assert!(!rep_latch.issues.iter().any(|i| i.rule_id == "R02"));
+
+        // 2. Parallel output branch with coil-as-contact driving Coil and Ton:
+        // Contact(Y0) + Branch([[Contact(M0), Coil(Y1)], [Contact(Y0), Ton(T0)]]) -> 0 errors (no R02, no R21)
+        let parallel_out_br = LadderElement::new_branch(
+            20,
+            vec![
+                vec![
+                    LadderElement::new_contact(21, "M0", "M0", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(22, "Y1", "Y1", CoilMode::Normal),
+                ],
+                vec![
+                    LadderElement::new_contact(23, "Y0", "RUN", ContactMode::NormallyOpen),
+                    LadderElement::new_ton(24, "T0", "T0", 1000),
+                ],
+            ],
+        );
+        let p_parallel = prog_with_rungs(vec![rung_with(
+            0,
+            vec![
+                LadderElement::new_contact(25, "Y0", "RUN", ContactMode::NormallyOpen),
+                parallel_out_br,
+            ],
+        )]);
+        let rep_parallel = validate_program(&p_parallel);
+        assert!(
+            rep_parallel.can_compile() && rep_parallel.error_count() == 0,
+            "Parallel output branch with Coil and Ton should have 0 errors, got: {:?}",
+            rep_parallel.issues
+        );
+        assert!(!rep_parallel.issues.iter().any(|i| i.rule_id == "R02" || i.rule_id == "R21"));
+
+        // 3. Parallel output branch with trailing Comment:
+        // Contact(Y0) + Branch([[Coil(Y1), Comment("note")], [Coil(Y2)]]) -> 0 errors (no R02, no R21)
+        let comment_out_br = LadderElement::new_branch(
+            30,
+            vec![
+                vec![
+                    LadderElement::new_coil(31, "Y1", "Y1", CoilMode::Normal),
+                    LadderElement::new_comment(32, "note"),
+                ],
+                vec![LadderElement::new_coil(33, "Y2", "Y2", CoilMode::Normal)],
+            ],
+        );
+        let p_comment = prog_with_rungs(vec![rung_with(
+            0,
+            vec![
+                LadderElement::new_contact(34, "Y0", "RUN", ContactMode::NormallyOpen),
+                comment_out_br,
+            ],
+        )]);
+        let rep_comment = validate_program(&p_comment);
+        assert!(
+            rep_comment.can_compile() && rep_comment.error_count() == 0,
+            "Parallel output branch with trailing Comment should have 0 errors, got: {:?}",
+            rep_comment.issues
+        );
+        assert!(!rep_comment.issues.iter().any(|i| i.rule_id == "R02" || i.rule_id == "R21"));
+
+        // 4. Mixed terminal branch: Branch([[Contact(X0), Coil(Y0)], [Contact(Y0)]])
+        // -> emits R21 on the incomplete path, and does NOT emit false R02 since Coil(Y0) is present.
+        let mixed_br = LadderElement::new_branch(
+            40,
+            vec![
+                vec![
+                    LadderElement::new_contact(41, "X0", "X0", ContactMode::NormallyOpen),
+                    LadderElement::new_coil(42, "Y0", "Y0", CoilMode::Normal),
+                ],
+                vec![LadderElement::new_contact(43, "Y0", "Y0", ContactMode::NormallyOpen)],
+            ],
+        );
+        let p_mixed = prog_with_rungs(vec![rung_with(0, vec![mixed_br])]);
+        let rep_mixed = validate_program(&p_mixed);
+        assert!(!rep_mixed.can_compile());
+        assert!(
+            rep_mixed
+                .issues
+                .iter()
+                .any(|i| i.rule_id == "R21" && i.severity == ValidationSeverity::Error && i.element_ids.contains(&43)),
+            "Expected R21 on incomplete path element 43, got: {:?}",
+            rep_mixed.issues
+        );
+        assert!(
+            !rep_mixed.issues.iter().any(|i| i.rule_id == "R02"),
+            "Should NOT emit false R02 when Coil(Y0) is present in branch, got: {:?}",
+            rep_mixed.issues
+        );
+    }
+
+    #[test]
+    fn r02_still_fires_when_rung_has_only_contacts_including_coil_address() {
+        // 1. [Contact(Y0)] -> emits R02
+        let p_single = prog_with_rungs(vec![rung_with(
+            0,
+            vec![LadderElement::new_contact(1, "Y0", "Y0", ContactMode::NormallyOpen)],
+        )]);
+        let rep_single = validate_program(&p_single);
+        assert!(!rep_single.can_compile());
+        assert!(
+            rep_single
+                .issues
+                .iter()
+                .any(|i| i.rule_id == "R02" && i.severity == ValidationSeverity::Error),
+            "Expected R02 for rung with only Contact(Y0), got: {:?}",
+            rep_single.issues
+        );
+
+        // 2. [Branch([[Contact(X0)], [Contact(Y0)]])] (no output anywhere) -> emits R02
+        let br_only_contacts = LadderElement::new_branch(
+            10,
+            vec![
+                vec![LadderElement::new_contact(2, "X0", "X0", ContactMode::NormallyOpen)],
+                vec![LadderElement::new_contact(3, "Y0", "Y0", ContactMode::NormallyOpen)],
+            ],
+        );
+        let p_branch = prog_with_rungs(vec![rung_with(0, vec![br_only_contacts])]);
+        let rep_branch = validate_program(&p_branch);
+        assert!(!rep_branch.can_compile());
+        assert!(
+            rep_branch
+                .issues
+                .iter()
+                .any(|i| i.rule_id == "R02" && i.severity == ValidationSeverity::Error),
+            "Expected R02 for branch with only contacts and no output, got: {:?}",
+            rep_branch.issues
+        );
     }
 }

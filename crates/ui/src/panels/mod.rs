@@ -1,4 +1,5 @@
 pub mod about_dialog;
+pub mod device_monitor_dialog;
 pub mod dialog_style;
 pub mod element_dialog;
 pub mod factory_io_dialog;
@@ -9,8 +10,10 @@ pub mod plc_connection_dialog;
 pub mod plc_diagnostics_dialog;
 pub mod plc_parameter_dialog;
 pub mod plc_rtc_dialog;
+pub mod plc_verify_dialog;
 pub mod right_panel;
 pub mod status_bar;
+pub mod symbol_table_dialog;
 pub mod timing_chart;
 pub mod toolbar;
 
